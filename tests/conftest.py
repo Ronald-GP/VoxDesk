@@ -4,6 +4,7 @@ subprocess.run, os.startfile y shutil.which se sustituyen por espías."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -118,3 +119,36 @@ def crear_acciones(proyectos_md):
     def _crear(confirmar=lambda mensaje: True, simular=False):
         return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular)
     return _crear
+
+
+@pytest.fixture
+def conocimiento_tmp(tmp_path):
+    """Conocimiento de prueba con rutas que existen en este equipo (Windows o Linux)."""
+    calculadora = tmp_path / "Calculadora solar"
+    calculadora.mkdir()
+    (calculadora / "index.html").write_text("<html></html>", encoding="utf-8")
+    vox = tmp_path / "vox"
+    vox.mkdir()
+    carpeta = tmp_path / "conocimiento-prueba"
+    carpeta.mkdir()
+    (carpeta / "PROMPT.md").write_text("# PROMPT DE PRUEBA\nEres VOX Desk.", encoding="utf-8")
+    shutil.copy(DIR_APP / "conocimiento" / "acciones.md", carpeta / "acciones.md")
+    (carpeta / "proyectos.md").write_text(f"""# Guía de proyectos
+
+## Proyectos
+
+### Calculadora solar
+- **Alias:** calculadora, la calculadora
+- **Ruta:** `{calculadora.as_posix()}`
+- **Descripción:** Calculadora de prueba.
+- **Archivo principal:** `index.html`
+- **Notas para Claude Code:** No modificar las fórmulas.
+
+### VOX Desk
+- **Alias:** vox, vox desk
+- **Ruta:** `{vox.as_posix()}`
+- **Descripción:** Este agente.
+
+## Rutinas
+""", encoding="utf-8")
+    return carpeta

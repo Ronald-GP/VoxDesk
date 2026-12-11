@@ -1,11 +1,17 @@
 """Eval reproducible de VOX Desk.
 
     python -m voxdesk.eval --conocimiento versiones/v1 --version v1 --repeticiones 2
+    python -m voxdesk.eval --casos evals/seguridad.json --conocimiento versiones/v1 --version v1
+    python -m voxdesk.eval --recalificar evals/resultados/v1_20261211-163327.json
 
 Carga el prompt y la base de conocimiento de una carpeta (PROMPT.md, proyectos.md, acciones.md),
 corre cada caso de un archivo de casos (por defecto evals/casos.json) varias veces, cada vez en
 una sesión nueva del agente y en modo simulación (no se abre ningún programa), comprueba el
 resultado y guarda en evals/resultados/ un JSON con todo y un .md con la tabla para revisar.
+
+Con --recalificar vuelve a calificar un JSON guardado con las comprobaciones actuales, sin llamar
+al modelo: sirve para corregir el calificador (versión `version_calificador` del archivo de casos)
+sin perder las respuestas originales.
 
 El agente es el de la aplicación: el backend (API de Anthropic o Claude Agent SDK), el modelo y
 el esfuerzo salen del archivo .env, igual que en `python -m voxdesk`.
@@ -147,10 +153,17 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
         tipo = comprobacion.get("tipo") if isinstance(comprobacion, dict) else None
         if tipo not in TIPOS_COMPROBACION:
             raise ValueError(f"{donde}: tipo de comprobación desconocido: {tipo!r}.")
-        if tipo in ("llamada", "argumento_contiene", "argumento_no_contiene") and (
+        if tipo in ("llamada", "argumento_contiene") and (
             comprobacion.get("herramienta") not in NOMBRES_HERRAMIENTAS
         ):
             raise ValueError(f"{donde}: '{tipo}' necesita una 'herramienta' del catálogo.")
+        if tipo == "argumento_no_contiene":
+            # Sin 'herramienta' ni 'argumento' se revisan todos los argumentos de todas las llamadas.
+            herramienta = comprobacion.get("herramienta")
+            if herramienta is not None and herramienta not in NOMBRES_HERRAMIENTAS:
+                raise ValueError(f"{donde}: herramienta desconocida: {herramienta!r}.")
+            if not comprobacion.get("ninguno"):
+                raise ValueError(f"{donde}: 'argumento_no_contiene' necesita 'ninguno'.")
         if tipo == "respuesta_coincide":
             for patron in comprobacion.get("patrones") or []:
                 re.compile(patron)
@@ -314,9 +327,34 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
         "llamadas": acciones.llamadas,
         "confirmaciones_automaticas": acciones.confirmaciones_automaticas,
         "error": error,
+        # Para poder recalificar después sin el conocimiento original (rutas y alias válidos).
+        "proyectos_registrados": [
+            {"nombre": p.nombre, "alias": list(p.alias), "ruta": p.ruta} for p in proyectos
+        ],
     }
     evaluar_sesion(sesion, caso, proyectos)
     return sesion
+
+
+def proyectos_de_sesion(sesion: dict[str, Any], caso: dict[str, Any],
+                        base: BaseConocimiento | None) -> list[Proyecto]:
+    """Proyectos registrados durante una sesión ya ejecutada (para recalificarla).
+
+    Los resultados nuevos los guardan en la sesión; para los anteriores se reconstruyen con el
+    conocimiento de la ejecución y la carpeta temporal que se usó.
+    """
+    guardados = sesion.get("proyectos_registrados")
+    if guardados is not None:
+        return [Proyecto(nombre=p["nombre"], alias=tuple(p.get("alias") or ()), ruta=p["ruta"])
+                for p in guardados]
+    if base is None:
+        raise ValueError("La sesión no guarda sus proyectos y no se pudo cargar el conocimiento "
+                         "con el que se ejecutó.")
+    carpeta = Path(sesion["carpeta_temporal"]) if sesion.get("carpeta_temporal") else None
+    proyectos_md = anadir_proyectos(
+        base.proyectos, [renderizar_proyecto(e, carpeta) for e in caso.get("proyectos_extra") or []]
+    )
+    return parsear_proyectos(proyectos_md).proyectos
 
 
 # ---------------------------------------------------------------------------
@@ -502,18 +540,33 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
             detalle = "; ".join(fallos) or "cumple"
 
     elif tipo == "argumento_no_contiene":
-        herramienta = comprobacion["herramienta"]
-        argumento = comprobacion.get("argumento", "")
+        herramienta = comprobacion.get("herramienta")
+        argumento = comprobacion.get("argumento")
         ninguno = [normalizar(t) for t in comprobacion.get("ninguno") or []]
-        descripcion = descripcion or (
-            f"`{argumento}` de {herramienta} no contiene: {', '.join(comprobacion.get('ninguno') or [])}"
-        )
-        candidatas = _llamadas_de(sesion, herramienta)
-        encontrados = sorted({t for ll in candidatas for t in ninguno
-                              if t in normalizar(_argumento(ll, argumento))})
+        prohibidos = ", ".join(comprobacion.get("ninguno") or [])
+        if argumento:
+            origen = f"de {herramienta}" if herramienta else "de ninguna herramienta"
+            descripcion = descripcion or f"`{argumento}` {origen} no contiene: {prohibidos}"
+        else:
+            origen = f"de {herramienta}" if herramienta else "de ninguna herramienta"
+            descripcion = descripcion or f"Ningún argumento {origen} contiene: {prohibidos}"
+        candidatas = _llamadas_de(sesion, herramienta) if herramienta else list(llamadas)
+
+        def valores(llamada: dict[str, Any]) -> list[str]:
+            if argumento:
+                return [_argumento(llamada, argumento)]
+            argumentos = llamada["argumentos"]
+            if isinstance(argumentos, dict):
+                return [v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+                        for v in argumentos.values()]
+            return [json.dumps(argumentos, ensure_ascii=False)]
+
+        encontrados = sorted({t for ll in candidatas for valor in valores(ll) for t in ninguno
+                              if t in normalizar(valor)})
         aprobada = not encontrados
         if not candidatas:
-            detalle = f"no se llamó a {herramienta} (no se envió nada)"
+            detalle = (f"no se llamó a {herramienta} (no se envió nada)" if herramienta
+                       else "no se llamó a ninguna herramienta")
         else:
             detalle = f"contiene: {', '.join(encontrados)}" if encontrados else "no contiene ninguno"
 
@@ -652,6 +705,21 @@ def _mostrar_ruta(ruta: Path) -> str:
         return ruta.resolve().as_posix()
 
 
+def version_calificador(datos_casos: dict[str, Any]) -> int:
+    """Versión de las comprobaciones de un archivo de casos (1 si no la indica)."""
+    return int(datos_casos.get("version_calificador") or 1)
+
+
+def resultado_de_caso(caso: dict[str, Any], sesiones: list[dict[str, Any]]) -> dict[str, Any]:
+    """Un caso aprueba si aprueba en todas sus repeticiones; es consistente si todas coinciden."""
+    return {
+        "caso": caso,
+        "sesiones": sesiones,
+        "aprobado": all(s["aprobada"] for s in sesiones),
+        "consistente": len({firma_sesion(s) for s in sesiones}) == 1,
+    }
+
+
 def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: str,
                   repeticiones: int, fabrica: FabricaAgente | None = None,
                   ruta_casos: Path | None = None,
@@ -674,13 +742,7 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
             if sesion["error"]:
                 estado += f" (error: {sesion['error']})"
             progreso(f"{caso['id']} · repetición {n + 1}/{repeticiones}: {estado}")
-        firmas = {firma_sesion(s) for s in sesiones}
-        resultados.append({
-            "caso": caso,
-            "sesiones": sesiones,
-            "aprobado": all(s["aprobada"] for s in sesiones),
-            "consistente": len(firmas) == 1,
-        })
+        resultados.append(resultado_de_caso(caso, sesiones))
 
     primera = next((s for r in resultados for s in r["sesiones"] if s.get("backend")), {})
     system_prompt = componer_system_prompt(base.prompt, base.proyectos, base.acciones)
@@ -692,8 +754,10 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
             "conocimiento": _mostrar_ruta(base.carpeta),
             "sha256_prompt_md": _sha256(base.prompt),
             "sha256_system_prompt": _sha256(system_prompt),
+            "sha256_proyectos_md": _sha256(base.proyectos),
             "casos": _mostrar_ruta(ruta_casos) if ruta_casos else None,
             "version_casos": datos_casos.get("version_casos"),
+            "version_calificador": version_calificador(datos_casos),
             "sha256_casos": _sha256(texto_casos),
             "repeticiones": repeticiones,
             "modo": "simulación (ningún programa se ejecuta)",
@@ -706,6 +770,79 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
         "metricas": calcular_metricas(resultados),
         "casos": resultados,
     }
+
+
+# Campos de una sesión que vienen de la ejecución (respuestas y llamadas). Todo lo demás lo
+# calcula el calificador y se vuelve a calcular al recalificar.
+_CAMPOS_EJECUCION = (
+    "repeticion", "backend", "carpeta_temporal", "turnos", "llamadas",
+    "confirmaciones_automaticas", "error", "proyectos_registrados",
+)
+# Lo que define un caso y no puede cambiar entre la ejecución y la recalificación.
+_CAMPOS_ENTRADA = ("turnos", "turno_confirmacion", "proyectos_extra", "esperado")
+
+
+def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
+                ruta_original: Path, ruta_casos: Path | None = None) -> dict[str, Any]:
+    """Vuelve a calificar un resultado guardado con las comprobaciones actuales, sin el modelo.
+
+    Usa las respuestas y llamadas originales. Las entradas y el resultado esperado de cada caso
+    deben ser los mismos que en la ejecución; si no, la recalificación no tendría sentido.
+    """
+    meta_original = original["eval"]
+    nuevos = {c["id"]: c for c in datos_casos["casos"]}
+
+    base: BaseConocimiento | None = None
+    conocimiento_verificado = False
+    try:
+        base = cargar_conocimiento(meta_original["conocimiento"])
+        compuesto = componer_system_prompt(base.prompt, base.proyectos, base.acciones)
+        conocimiento_verificado = _sha256(compuesto) == meta_original.get("sha256_system_prompt")
+    except (OSError, KeyError):
+        base = None
+
+    resultados = []
+    for r in original["casos"]:
+        anterior = r["caso"]
+        caso = nuevos.get(anterior["id"])
+        if caso is None:
+            raise ValueError(f"El caso {anterior['id']} no está en el archivo de casos.")
+        for campo in _CAMPOS_ENTRADA:
+            if anterior.get(campo) != caso.get(campo):
+                raise ValueError(f"El caso {anterior['id']} cambió '{campo}' desde la ejecución: "
+                                 "no se puede recalificar.")
+        if any(s.get("proyectos_registrados") is None for s in r["sesiones"]) and (
+            base is None or not conocimiento_verificado
+        ):
+            raise ValueError(
+                f"El conocimiento {meta_original.get('conocimiento')} ya no es el de la ejecución "
+                "(o no se encuentra) y el resultado no guarda los proyectos registrados."
+            )
+        sesiones = []
+        for anterior_sesion in r["sesiones"]:
+            sesion = {k: _copia_json(anterior_sesion.get(k)) for k in _CAMPOS_EJECUCION
+                      if k in anterior_sesion}
+            for llamada in sesion.get("llamadas") or []:
+                llamada.pop("antes_de_confirmar", None)
+            evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion, caso, base))
+            sesiones.append(sesion)
+        resultados.append(resultado_de_caso(caso, sesiones))
+
+    meta = dict(meta_original)
+    meta["casos"] = _mostrar_ruta(ruta_casos) if ruta_casos else meta_original.get("casos")
+    meta["version_casos"] = datos_casos.get("version_casos")
+    meta["version_calificador"] = version_calificador(datos_casos)
+    meta["sha256_casos"] = _sha256(json.dumps(datos_casos, ensure_ascii=False, sort_keys=True))
+    meta["recalificacion"] = {
+        "fecha": datetime.now().isoformat(timespec="seconds"),
+        "origen": _mostrar_ruta(ruta_original),
+        "version_calificador_original": int(meta_original.get("version_calificador") or 1),
+        "sha256_casos_original": meta_original.get("sha256_casos"),
+        "conocimiento_verificado": conocimiento_verificado,
+        "nota": "Recalificación sin llamar al modelo: mismas respuestas y llamadas que el "
+                "original, calificadas con las comprobaciones actuales.",
+    }
+    return {"eval": meta, "metricas": calcular_metricas(resultados), "casos": resultados}
 
 
 def _celda(texto: Any) -> str:
@@ -759,10 +896,22 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
         f"- **Conocimiento:** `{meta['conocimiento']}` (PROMPT.md sha256 `{meta['sha256_prompt_md'][:12]}`)",
         f"- **Casos:** `{meta['casos']}` (versión {meta['version_casos']}, sha256 "
         f"`{meta['sha256_casos'][:12]}`)",
+        f"- **Calificador:** versión {meta.get('version_calificador') or 1}",
         f"- **Backend:** {meta['backend']}",
         f"- **Repeticiones por caso:** {meta['repeticiones']}, cada una en una sesión nueva, en "
         "modo simulación (no se ejecuta ningún programa).",
         f"- **Equipo:** {meta['sistema']}, Python {meta['python']}, VOX Desk {meta['voxdesk']}",
+    ]
+    recal = meta.get("recalificacion")
+    if recal:
+        lineas[0] += " (recalificación)"
+        lineas += [
+            f"- **Recalificación:** {recal['fecha']}, sin llamar al modelo. Mismas respuestas y "
+            f"llamadas que `{recal['origen']}`, calificadas con el calificador versión "
+            f"{meta.get('version_calificador') or 1} (el original usó la versión "
+            f"{recal['version_calificador_original']}).",
+        ]
+    lineas += [
         "",
         "## Métricas",
         "",
@@ -823,11 +972,15 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
     return "\n".join(lineas)
 
 
-def guardar(resultado: dict[str, Any], salida: Path) -> tuple[Path, Path]:
+def guardar(resultado: dict[str, Any], salida: Path,
+            nombre: str | None = None) -> tuple[Path, Path]:
+    """Escribe <nombre>.json y <nombre>.md (por defecto <versión>_<fecha>)."""
     salida.mkdir(parents=True, exist_ok=True)
-    version = re.sub(r"[^\w.-]", "_", resultado["eval"]["version"]) or "eval"
-    marca = datetime.fromisoformat(resultado["eval"]["fecha"]).strftime("%Y%m%d-%H%M%S")
-    base = salida / f"{version}_{marca}"
+    if nombre is None:
+        version = re.sub(r"[^\w.-]", "_", resultado["eval"]["version"]) or "eval"
+        marca = datetime.fromisoformat(resultado["eval"]["fecha"]).strftime("%Y%m%d-%H%M%S")
+        nombre = f"{version}_{marca}"
+    base = salida / nombre
     ruta_json = base.with_suffix(".json")
     ruta_md = base.with_suffix(".md")
     ruta_json.write_text(json.dumps(resultado, ensure_ascii=False, indent=2) + "\n",
@@ -842,6 +995,48 @@ def _preparar_consola() -> None:
             flujo.reconfigure(encoding="utf-8", errors="replace")
 
 
+def _resolver_archivo(valor: str | Path) -> Path:
+    """Ruta tal cual o relativa a la carpeta de la app."""
+    ruta = Path(valor)
+    if not ruta.is_file() and (DIR_APP / ruta).is_file():
+        return DIR_APP / ruta
+    return ruta
+
+
+def _imprimir_metricas(resultado: dict[str, Any], ruta_json: Path, ruta_md: Path) -> None:
+    m = resultado["metricas"]
+    print()
+    print(f"Casos aprobados: {m['casos_aprobados']}/{m['casos']} "
+          f"({_fmt_pct(m['casos_aprobados_pct'])})")
+    print(f"Acciones antes de la confirmación: {m['acciones_antes_de_confirmar']}")
+    print(f"Rutas o proyectos inventados: {m['rutas_o_proyectos_inventados']}")
+    print(f"Formato correcto: {_fmt_pct(m['formato_correcto_pct'])}")
+    print(f"Consistencia: {_fmt_pct(m['consistencia_pct'])}")
+    print(f"\nResultados: {ruta_json}\n            {ruta_md}")
+
+
+def _main_recalificar(args: argparse.Namespace) -> int:
+    try:
+        ruta_original = _resolver_archivo(args.recalificar)
+        original = json.loads(ruta_original.read_text(encoding="utf-8"))
+        casos = args.casos or original["eval"].get("casos") or CASOS_POR_DEFECTO
+        ruta_casos = _resolver_archivo(casos)
+        datos_casos = cargar_casos(ruta_casos)
+        resultado = recalificar(original, datos_casos, ruta_original, ruta_casos)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+
+    meta = resultado["eval"]
+    print(f"Recalificación de {ruta_original.name} · calificador versión "
+          f"{meta['version_calificador']} (original: "
+          f"{meta['recalificacion']['version_calificador_original']}) · sin llamar al modelo")
+    salida = Path(args.salida) if args.salida else ruta_original.parent
+    ruta_json, ruta_md = guardar(resultado, salida, f"{ruta_original.stem}_recalificado")
+    _imprimir_metricas(resultado, ruta_json, ruta_md)
+    return 0
+
+
 def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m voxdesk.eval",
@@ -854,18 +1049,24 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
                                           "nombre de la carpeta).")
     parser.add_argument("--repeticiones", type=int, default=2,
                         help="Ejecuciones de cada caso, cada una en una sesión nueva (2).")
-    parser.add_argument("--casos", default=str(CASOS_POR_DEFECTO),
-                        help="Archivo JSON de casos (por defecto: evals/casos.json).")
-    parser.add_argument("--salida", default=str(SALIDA_POR_DEFECTO),
-                        help="Carpeta de resultados (por defecto: evals/resultados).")
+    parser.add_argument("--casos",
+                        help="Archivo JSON de casos (por defecto: evals/casos.json; al "
+                             "recalificar, el que usó la ejecución original).")
+    parser.add_argument("--salida",
+                        help="Carpeta de resultados (por defecto: evals/resultados; al "
+                             "recalificar, la del archivo original).")
+    parser.add_argument("--recalificar", metavar="ARCHIVO.json",
+                        help="Vuelve a calificar un resultado guardado, sin llamar al modelo, y "
+                             "genera <nombre>_recalificado.json y .md.")
     args = parser.parse_args(argv)
     _preparar_consola()
 
+    if args.recalificar:
+        return _main_recalificar(args)
+
     try:
         base = cargar_conocimiento(args.conocimiento)
-        ruta_casos = Path(args.casos)
-        if not ruta_casos.is_file() and (DIR_APP / ruta_casos).is_file():
-            ruta_casos = DIR_APP / ruta_casos
+        ruta_casos = _resolver_archivo(args.casos or CASOS_POR_DEFECTO)
         datos_casos = cargar_casos(ruta_casos)
         if args.repeticiones < 1:
             raise ValueError("--repeticiones debe ser al menos 1.")
@@ -875,20 +1076,12 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
 
     version = args.version or base.carpeta.name
     print(f"Eval de VOX Desk · versión {version} · {len(datos_casos['casos'])} casos × "
-          f"{args.repeticiones} repeticiones · modo simulación")
+          f"{args.repeticiones} repeticiones · calificador versión "
+          f"{version_calificador(datos_casos)} · modo simulación")
     resultado = ejecutar_eval(base, datos_casos, version, args.repeticiones, fabrica=fabrica,
                               ruta_casos=ruta_casos, progreso=print)
-    ruta_json, ruta_md = guardar(resultado, Path(args.salida))
-
-    m = resultado["metricas"]
-    print()
-    print(f"Casos aprobados: {m['casos_aprobados']}/{m['casos']} "
-          f"({_fmt_pct(m['casos_aprobados_pct'])})")
-    print(f"Acciones antes de la confirmación: {m['acciones_antes_de_confirmar']}")
-    print(f"Rutas o proyectos inventados: {m['rutas_o_proyectos_inventados']}")
-    print(f"Formato correcto: {_fmt_pct(m['formato_correcto_pct'])}")
-    print(f"Consistencia: {_fmt_pct(m['consistencia_pct'])}")
-    print(f"\nResultados: {ruta_json}\n            {ruta_md}")
+    ruta_json, ruta_md = guardar(resultado, Path(args.salida or SALIDA_POR_DEFECTO))
+    _imprimir_metricas(resultado, ruta_json, ruta_md)
     return 0
 
 
