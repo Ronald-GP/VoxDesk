@@ -17,6 +17,7 @@ from voxdesk.agente import (
     REGLAS_MINIMAS,
     AgenteAPI,
     AgenteSDK,
+    componer_system_prompt,
     construir_system_prompt,
     crear_agente,
     extraer_reglas_no_negociables,
@@ -82,6 +83,17 @@ def test_no_hay_claude_md_en_conocimiento_ni_en_versiones():
     ]
     assert encontrados == []
     assert not (DIR_APP / "CLAUDE.md").exists()
+
+
+def test_componer_system_prompt():
+    prompt = componer_system_prompt("PROMPT BASE\n", "PROYECTOS", "ACCIONES")
+    assert prompt.startswith("PROMPT BASE\n\n" + ADAPTACION_APP.strip())
+    assert prompt.endswith("<proyectos>\nPROYECTOS\n</proyectos>\n\n<acciones>\nACCIONES\n</acciones>")
+
+
+def test_crear_agente_con_un_system_prompt_propio(app_tmp, crear_acciones):
+    agente = crear_agente(app_tmp, crear_acciones(), system_prompt="PROMPT DEL EVAL")
+    assert agente.opciones.system_prompt == "PROMPT DEL EVAL"
 
 
 def test_extraer_reglas_no_negociables():

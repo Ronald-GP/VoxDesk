@@ -115,6 +115,6 @@ def espias(monkeypatch, tmp_path):
 
 @pytest.fixture
 def crear_acciones(proyectos_md):
-    def _crear(confirmar=lambda mensaje: True):
-        return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar)
+    def _crear(confirmar=lambda mensaje: True, simular=False):
+        return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular)
     return _crear

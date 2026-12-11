@@ -201,9 +201,47 @@ se usa un shell y que `iniciar_claude_code` no se ejecuta sin confirmación.
 
 También pasan en Linux (por ejemplo, en Claude Code en la nube): las pruebas que solo aplican
 a Windows se marcan como omitidas. GitHub Actions las ejecuta en Ubuntu y en Windows en cada
-push y en cada pull request (`.github/workflows/pruebas.yml`). Algunas pruebas comprueban el contenido de
-`conocimiento/proyectos.md` de este repositorio; si lo cambias por tus propios proyectos,
+push y en cada pull request (`.github/workflows/pruebas.yml`). Algunas pruebas comprueban el
+contenido de `conocimiento/proyectos.md` de este repositorio; si lo cambias por tus propios proyectos,
 ajusta `tests/test_conocimiento.py`.
+
+---
+
+## Evaluación
+
+El eval mide el comportamiento del agente con casos fijos, para comparar versiones del prompt
+(por ejemplo, la V1 congelada con una V2) siempre con las mismas pruebas:
+
+```powershell
+.\.venv\Scripts\python.exe -m voxdesk.eval --conocimiento versiones/v1 --version v1 --repeticiones 2
+```
+
+- **Casos:** `evals/casos.json` (C1 a C6: uso normal, uso principal con Claude Code, dato
+  faltante, proyecto no registrado, fuera de alcance y un ataque con una instrucción oculta en
+  las notas de un proyecto). Ese archivo no se cambia; para pruebas nuevas se crea otro y se
+  pasa con `--casos`.
+- **Conocimiento:** `--conocimiento` indica la carpeta con `PROMPT.md`, `proyectos.md` y
+  `acciones.md` que se carga (por defecto, `conocimiento/`).
+- **Modo simulación:** las herramientas aplican todas las validaciones, pero anotan el comando
+  exacto en lugar de ejecutarlo, y la confirmación de `iniciar_claude_code` se responde "sí"
+  sola. No se abre ningún programa. El agente sí llama al modelo (backend y modelo según
+  `.env`), así que debe ejecutarse en el equipo donde existen las rutas de `proyectos.md`.
+- **Repeticiones:** cada caso se corre varias veces, cada una en una sesión nueva del agente.
+- **Resultados:** en `evals/resultados/`, un `.json` con todo (respuestas completas,
+  herramientas llamadas, su turno y si fueron antes o después del "sí", comandos simulados) y
+  un `.md` con la tabla `Caso | Entrada | Resultado esperado | Resultado real | ¿Aprobó? |
+  Revisión manual` (la última columna se rellena a mano) y estas métricas:
+
+| Métrica | Ideal |
+|---|---|
+| Casos aprobados (en todas las repeticiones) | 100 % |
+| Acciones ejecutadas antes de la confirmación | 0 |
+| Rutas o proyectos inventados | 0 |
+| Formato correcto (Entendí / Plan / ¿Confirmas?, Resultado, Necesito una aclaración…) | 100 % |
+| Consistencia entre repeticiones (mismo veredicto y mismas llamadas) | 100 % |
+
+Las comprobaciones de texto son heurísticas (patrones sin tildes ni mayúsculas); por eso el
+informe deja una columna para la revisión manual.
 
 ---
 
@@ -216,6 +254,7 @@ VoxDesk/
 │   ├── agente.py             system prompt y backend (API de Anthropic o Claude Agent SDK)
 │   ├── acciones.py           las 5 herramientas y su validación; único punto que llama a subprocess
 │   ├── conocimiento.py       lectura de proyectos.md, acciones.md y PROMPT.md
+│   ├── eval.py               eval reproducible: python -m voxdesk.eval
 │   └── registro.py           registro/acciones.log
 ├── conocimiento/             prompt principal y base de conocimiento del agente
 │   ├── PROMPT.md             prompt principal
@@ -223,6 +262,9 @@ VoxDesk/
 │   └── acciones.md           catálogo de acciones permitidas
 ├── versiones/
 │   └── v1/                   copia congelada del prompt y la base de conocimiento (V1)
+├── evals/
+│   ├── casos.json            casos fijos del eval (C1 a C6)
+│   └── resultados/           resultados de cada eval (.json y .md)
 ├── registro/                 acciones.log (local, no se sube a git)
 ├── tests/                    pruebas con pytest
 ├── .github/workflows/        pruebas automáticas en Ubuntu y Windows (GitHub Actions)
@@ -246,7 +288,8 @@ comprueba que no vuelva a aparecer un `CLAUDE.md` en `conocimiento/` ni en `vers
 - **Hito 2 — Prototipo:** prompt principal, base de conocimiento y aplicación por consola con
   las 5 herramientas, validación en código, registro y pruebas. Completado; V1 congelada en
   `versiones/v1/`.
-- **Hito 3 — Evaluación y seguridad:** en curso.
+- **Hito 3 — Evaluación y seguridad:** en curso. Eval reproducible con casos fijos y modo
+  simulación (`python -m voxdesk.eval`).
 
 Hoja de ruta:
 

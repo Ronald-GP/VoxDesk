@@ -95,8 +95,16 @@ def construir_system_prompt(dir_app: Path) -> str:
     if proyectos is None or acciones is None:
         raise FileNotFoundError("Faltan conocimiento/proyectos.md o conocimiento/acciones.md.")
 
+    return componer_system_prompt(base, proyectos, acciones)
+
+
+def componer_system_prompt(prompt: str, proyectos: str, acciones: str) -> str:
+    """Prompt principal + adaptación a la app + proyectos.md + acciones.md, ya leídos.
+
+    La usan la app y el eval (que carga el conocimiento de otra carpeta, p. ej. versiones/v1).
+    """
     return "\n\n".join((
-        base.strip(),
+        prompt.strip(),
         ADAPTACION_APP.strip(),
         f"<proyectos>\n{proyectos.strip()}\n</proyectos>",
         f"<acciones>\n{acciones.strip()}\n</acciones>",
@@ -332,9 +340,12 @@ def leer_configuracion(dir_app: Path) -> dict[str, str]:
     return {k: v for k, v in dotenv_values(archivo).items() if v is not None}
 
 
-def crear_agente(dir_app: Path, acciones: Acciones) -> AgenteAPI | AgenteSDK:
+def crear_agente(dir_app: Path, acciones: Acciones,
+                 system_prompt: str | None = None) -> AgenteAPI | AgenteSDK:
+    """Backend según .env. `system_prompt` sustituye al de conocimiento/ (lo usa el eval)."""
     config = leer_configuracion(dir_app)
-    system_prompt = construir_system_prompt(dir_app)
+    if system_prompt is None:
+        system_prompt = construir_system_prompt(dir_app)
     modelo = config.get("VOXDESK_MODELO", "").strip() or MODELO_POR_DEFECTO
     esfuerzo = config.get("VOXDESK_ESFUERZO", "").strip().lower() or ESFUERZO_POR_DEFECTO
     if esfuerzo not in ESFUERZOS:

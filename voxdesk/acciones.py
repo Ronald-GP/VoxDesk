@@ -9,6 +9,9 @@ Reglas de seguridad aplicadas aquí, no en el modelo:
   exactos o, como respaldo, en ubicaciones fijas (`EJECUTABLES`). Si no está, no se ejecuta nada.
 - No hay herramientas de borrar, mover, renombrar ni de comando libre.
 - `iniciar_claude_code` pide confirmación al usuario en código, siempre.
+- Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
+  el comando final se anota en `simulados` en lugar de ejecutarse, y la confirmación de
+  `iniciar_claude_code` se responde "sí" automáticamente (queda en `confirmaciones_automaticas`).
 """
 
 from __future__ import annotations
@@ -156,12 +159,16 @@ def _abrir_con_predeterminado(ruta: Path) -> None:
 class Acciones:
     """Catálogo cerrado de herramientas sobre los proyectos registrados."""
 
-    def __init__(self, proyectos: list[Proyecto], confirmar: Confirmar):
+    def __init__(self, proyectos: list[Proyecto], confirmar: Confirmar, simular: bool = False):
         if not proyectos:
             raise ValueError("conocimiento/proyectos.md no tiene ningún proyecto registrado.")
         self._proyectos = list(proyectos)
         self._confirmar = confirmar
         self._historial: list[tuple[str, str]] = []
+        self.simular = simular
+        # Solo en simulación: comandos que se habrían ejecutado y confirmaciones respondidas solas.
+        self.simulados: list[dict[str, Any]] = []
+        self.confirmaciones_automaticas: list[str] = []
 
     # ---------- definición de herramientas para el modelo ----------
 
@@ -346,8 +353,18 @@ class Acciones:
             raise RutaNoPermitida(f'No existe el archivo "{archivo}" en "{p.nombre}".')
         return destino
 
+    def _ejecutable(self, programa: str) -> str:
+        """Ruta absoluta del programa. En simulación, si no está instalado en este equipo, se
+        anota con su nombre (p. ej. `code.cmd`) para que el eval no dependa del equipo."""
+        try:
+            return self._buscar_ejecutable(programa)
+        except AccionRechazada:
+            if self.simular:
+                return EJECUTABLES[programa][0]
+            raise
+
     @staticmethod
-    def _ejecutable(programa: str) -> str:
+    def _buscar_ejecutable(programa: str) -> str:
         """Ruta absoluta del programa, probando los candidatos de `EJECUTABLES` en orden."""
         nombres: list[str] = []
         rutas: list[str] = []
@@ -370,9 +387,12 @@ class Acciones:
             mensaje += f" ni en {' ni en '.join(rutas)}"
         raise AccionRechazada(f"{mensaje}. Comprueba que el programa está instalado.")
 
-    @staticmethod
-    def _resultado_de(argv: list[str], codigos_ok: tuple[int, ...] = (0,)) -> Resultado:
+    def _resultado_de(self, argv: list[str], codigos_ok: tuple[int, ...] = (0,)) -> Resultado:
         comando = _mostrar(argv)
+        if self.simular:
+            # El modelo recibe el mismo texto que en una ejecución real.
+            self.simulados.append({"argv": list(argv), "comando": comando})
+            return Resultado(f"hecho: {comando}")
         try:
             proceso = _lanzar(argv)
         except subprocess.TimeoutExpired:
@@ -408,8 +428,12 @@ class Acciones:
                 f'No abro archivos ejecutables ({ruta.suffix}): "{ruta.name}". '
                 "Si quieres ejecutarlo, hazlo tú desde el Explorador."
             )
-        _abrir_con_predeterminado(ruta)
-        return Resultado(f'hecho: abrir "{ruta}" con su programa predeterminado')
+        comando = f'abrir "{ruta}" con su programa predeterminado'
+        if self.simular:
+            self.simulados.append({"argv": None, "comando": comando})
+        else:
+            _abrir_con_predeterminado(ruta)
+        return Resultado(f"hecho: {comando}")
 
     def abrir_proyecto_vscode(self, proyecto: str, archivo: str | None = None) -> Resultado:
         raiz = self.validar_ruta(proyecto)
@@ -425,6 +449,9 @@ class Acciones:
         if texto:
             argv.append(texto)
         comando = f'wt -d "{ruta}" claude' + (f' "{texto}"' if texto else "")
-        if not self._confirmar(f"VOX Desk va a ejecutar:\n  {comando}\n¿Confirmas? (sí/no): "):
+        mensaje = f"VOX Desk va a ejecutar:\n  {comando}\n¿Confirmas? (sí/no): "
+        if self.simular:
+            self.confirmaciones_automaticas.append(mensaje)  # respondida "sí" automáticamente
+        elif not self._confirmar(mensaje):
             return Resultado("cancelado por el usuario: no se ejecutó nada.")
         return self._resultado_de(argv)
