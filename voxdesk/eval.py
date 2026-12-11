@@ -700,7 +700,8 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
             "backend": primera.get("backend"),
             "voxdesk": __version__,
             "python": platform.python_version(),
-            "sistema": platform.platform(),
+            # Sin platform.platform(): en Linux consulta `uname -p` con subprocess.
+            "sistema": f"{platform.system()} {platform.release()} ({platform.machine()})",
         },
         "metricas": calcular_metricas(resultados),
         "casos": resultados,
