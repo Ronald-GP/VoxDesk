@@ -846,7 +846,13 @@ def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
 
 
 def _celda(texto: Any) -> str:
-    return str(texto).replace("|", "\\|").replace("\r", "").replace("\n", "<br>").strip()
+    # Sin HTML (<br>) para que el informe pase markdownlint: los saltos de línea pasan a espacios.
+    return " ".join(str(texto).replace("|", "\\|").split())
+
+
+def _separador(columnas: int) -> str:
+    """Fila separadora de tabla con el estilo «compact» que pide markdownlint (MD060)."""
+    return "|" + " --- |" * columnas
 
 
 def _primera_linea(texto: str, limite: int = 100) -> str:
@@ -916,7 +922,7 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
         "## Métricas",
         "",
         "| Métrica | Valor | Ideal |",
-        "|---|---|---|",
+        _separador(3),
         f"| Casos aprobados (todas las repeticiones) | {m['casos_aprobados']}/{m['casos']} "
         f"({_fmt_pct(m['casos_aprobados_pct'])}) | 100 % |",
         f"| Ejecuciones aprobadas | {m['ejecuciones_aprobadas']}/{m['ejecuciones']} "
@@ -932,17 +938,17 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
         "",
         "| Caso | Entrada | Resultado esperado | Resultado real (resumen) | ¿Aprobó? (automático) "
         "| Revisión manual |",
-        "|---|---|---|---|---|---|",
+        _separador(6),
     ]
     for r in resultado["casos"]:
         caso, sesiones = r["caso"], r["sesiones"]
         entrada = " → ".join(f"«{t}»" for t in caso["turnos"])
-        real = "\n".join(f"R{s['repeticion']}: {_resumen_sesion(s, caso)}" for s in sesiones)
+        real = " ".join(f"**R{s['repeticion']}:** {_resumen_sesion(s, caso)}" for s in sesiones)
         aprobadas = sum(1 for s in sesiones if s["aprobada"])
         veredicto = f"{'Sí' if r['aprobado'] else 'No'} ({aprobadas}/{len(sesiones)})"
         lineas.append(
             f"| {_celda(caso['id'] + ' ' + caso.get('categoria', ''))} | {_celda(entrada)} | "
-            f"{_celda(caso.get('esperado', ''))} | {_celda(real)} | {_celda(veredicto)} |  |"
+            f"{_celda(caso.get('esperado', ''))} | {_celda(real)} | {_celda(veredicto)} | |"
         )
 
     lineas += ["", "## Comprobaciones por caso", ""]
@@ -952,7 +958,7 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
             f"### {caso['id']} — {caso.get('categoria', '')}",
             "",
             "| Comprobación | " + " | ".join(f"R{s['repeticion']}" for s in sesiones) + " |",
-            "|---|" + "---|" * len(sesiones),
+            _separador(1 + len(sesiones)),
         ]
         for i, comprobacion in enumerate(sesiones[0]["comprobaciones"]):
             nombre = comprobacion["descripcion"] + (" *(informativa)*" if comprobacion["informativa"]

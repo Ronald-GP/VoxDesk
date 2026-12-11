@@ -82,7 +82,18 @@ def test_no_hay_claude_md_en_conocimiento_ni_en_versiones():
         if p.name.lower() == "claude.md"
     ]
     assert encontrados == []
-    assert not (DIR_APP / "CLAUDE.md").exists()
+
+
+def test_claude_md_de_la_raiz_no_es_el_prompt_de_vox_desk():
+    """La raíz puede tener un CLAUDE.md con reglas de desarrollo, nunca el prompt del agente."""
+    raiz = DIR_APP / "CLAUDE.md"
+    if not raiz.exists():
+        return
+    texto = raiz.read_text(encoding="utf-8")
+    prompt = (DIR_APP / "conocimiento" / "PROMPT.md").read_text(encoding="utf-8")
+    assert "Eres **VOX Desk**" not in texto
+    assert prompt.splitlines()[0] not in texto
+    assert "## 1. ROL" not in texto
 
 
 def test_componer_system_prompt():

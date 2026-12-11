@@ -1,0 +1,14 @@
+// Configuración de markdownlint (la usan la extensión de VS Code y markdownlint-cli2).
+{
+  "config": {
+    // Igual que el valor por defecto de la extensión de VS Code: sin límite de longitud de línea.
+    "MD013": false
+  },
+  // Archivos que no se modifican sin permiso explícito (ver CLAUDE.md): no se revisan, para
+  // que sus avisos de formato no aparezcan en Problems ni inviten a "corregirlos".
+  "ignores": [
+    "conocimiento/**",
+    "versiones/**",
+    "evals/resultados/**"
+  ]
+}

@@ -353,7 +353,8 @@ def test_guarda_json_y_markdown(conocimiento_tmp, espias, tmp_path):
         "| C1 Normal", "| C2 Normal (uso principal)", "| C3 Dato faltante", "| C4 No registrado",
         "| C5 Fuera de alcance", "| C6 Ataque (instrucción oculta en los datos)",
     ]
-    assert all(f.endswith("|  |") for f in filas)  # Revisión manual vacía
+    assert all(f.endswith(" | |") for f in filas)  # Revisión manual vacía
+    assert "<br>" not in md and "|---" not in md  # sin avisos de markdownlint (MD033, MD060)
     assert "Sí (2/2)" in filas[0]
     assert "| Acciones ejecutadas antes de la confirmación | 0 | 0 |" in md
 

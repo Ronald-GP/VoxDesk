@@ -317,15 +317,22 @@ VoxDesk/
 ├── .github/workflows/        pruebas automáticas en Ubuntu y Windows (GitHub Actions)
 ├── ESPECIFICACION_app.md     especificación original de la aplicación
 ├── .env.example              plantilla de configuración (clave de API opcional)
+├── CLAUDE.md                 reglas de desarrollo para Claude Code (no es el prompt del agente)
+├── .markdownlint-cli2.jsonc  configuración de markdownlint
 ├── requirements.txt
 ├── pytest.ini
 └── LICENSE                   licencia MIT
 ```
 
-El prompt del agente se llama `PROMPT.md` y no `CLAUDE.md`, y no está en la raíz: Claude Code
-carga automáticamente cualquier `CLAUDE.md` de las carpetas en las que trabaja, y así no se
-convierte en VOX Desk al trabajar en este repositorio (localmente o en la nube). Una prueba
-comprueba que no vuelva a aparecer un `CLAUDE.md` en `conocimiento/` ni en `versiones/`.
+El prompt del agente se llama `PROMPT.md` y no `CLAUDE.md`: Claude Code carga automáticamente
+cualquier `CLAUDE.md` de las carpetas en las que trabaja, y así no se convierte en VOX Desk al
+trabajar en este repositorio (localmente o en la nube). El `CLAUDE.md` de la raíz solo contiene
+reglas de desarrollo: no tocar `conocimiento/`, `versiones/` ni `evals/resultados/` sin
+permiso, no cambiar las entradas ni los resultados esperados de los casos, commits sin firma
+de Claude y `pytest` antes de cada commit. Unas pruebas comprueban que no aparezca un
+`CLAUDE.md` en `conocimiento/` ni en `versiones/` y que el de la raíz no sea el prompt del
+agente. markdownlint no revisa esas tres carpetas (`.markdownlint-cli2.jsonc`), para que sus
+avisos de formato no lleven a modificarlas.
 
 ---
 
