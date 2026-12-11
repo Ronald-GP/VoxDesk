@@ -1,0 +1,120 @@
+"""Fixtures comunes. Ninguna prueba abre programas ni llama a la red:
+subprocess.run, os.startfile y shutil.which se sustituyen por espías."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from voxdesk import acciones as modulo_acciones
+from voxdesk.acciones import Acciones
+from voxdesk.conocimiento import parsear_proyectos
+
+DIR_APP = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def carpetas(tmp_path):
+    demo = tmp_path / "Proyecto demo"
+    (demo / "sub").mkdir(parents=True)
+    (demo / "index.html").write_text("<html></html>", encoding="utf-8")
+    (demo / "lanzar.bat").write_text("echo hola", encoding="utf-8")
+    (demo / "acceso.lnk").write_bytes(b"")
+    (demo / "sub" / "notas.txt").write_text("notas", encoding="utf-8")
+    fuera = tmp_path / "secreto.txt"
+    fuera.write_text("no tocar", encoding="utf-8")
+    return {"tmp": tmp_path, "demo": demo, "fuera": fuera}
+
+
+@pytest.fixture
+def proyectos_md(carpetas):
+    demo = carpetas["demo"].as_posix()
+    perdido = (carpetas["tmp"] / "no-existe").as_posix()
+    return f"""# Guía de proyectos
+
+## Proyectos
+
+### Proyecto demo
+- **Alias:** demo, el demo
+- **Ruta:** `{demo}`
+- **Descripción:** Proyecto de prueba.
+- **Archivo principal:** `index.html`
+- **Notas para Claude Code:** No tocar las fórmulas.
+
+### Proyecto perdido
+- **Alias:** perdido
+- **Ruta:** `{perdido}`  ← COMPLETAR/VERIFICAR
+- **Descripción:** Su carpeta no existe.
+
+### Proyecto raro
+- **Alias:** raro
+- **Ruta:** `C:/tmp/a&b`
+- **Descripción:** Ruta con metacaracteres de cmd.
+
+### (Plantilla — copia y completa)
+- **Alias:**
+- **Ruta:** `C:/...`
+
+## Rutinas
+
+### Inicio de jornada de programación
+- **Alias:** inicio de jornada, empezar a programar
+- **Pasos:** abrir el proyecto en VS Code → iniciar Claude Code sin instrucción.
+"""
+
+
+# Carpeta del PATH simulado: una ruta absoluta en el sistema donde corren las pruebas.
+BIN = "C:\\bin" if os.name == "nt" else "/opt/bin-simulado"
+
+# PATH simulado. Incluye el script `code` sin extensión que trae VS Code en su carpeta bin:
+# si el código buscara "code" a secas, lo encontraría y fallaría con WinError 193.
+PATH_SIMULADO = frozenset({"explorer.exe", "code", "code.cmd", "claude.cmd", "wt.exe"})
+
+
+@pytest.fixture
+def espias(monkeypatch, tmp_path):
+    """Registra cada llamada a subprocess.run y os.startfile en lugar de ejecutarla.
+
+    shutil.which busca en `llamadas["path"]` (nombres de archivo presentes en BIN) y
+    anota cada nombre consultado en `llamadas["which"]`. %APPDATA% y %USERPROFILE% apuntan a
+    carpetas vacías de la prueba, para que los respaldos de EJECUTABLES no encuentren los
+    programas reales del equipo.
+    """
+    entorno = tmp_path / "entorno"
+    appdata = entorno / "AppData" / "Roaming"
+    perfil = entorno / "perfil"
+    appdata.mkdir(parents=True)
+    perfil.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("USERPROFILE", str(perfil))
+    llamadas = {
+        "run": [], "startfile": [], "codigo": 0, "stderr": "",
+        "which": [], "path": set(PATH_SIMULADO),
+        "appdata": appdata, "perfil": perfil, "bin": BIN,
+    }
+
+    def run(argv, **kwargs):
+        llamadas["run"].append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, llamadas["codigo"], None, llamadas["stderr"])
+
+    def startfile(ruta):
+        llamadas["startfile"].append(ruta)
+
+    def which(nombre):
+        llamadas["which"].append(nombre)
+        return os.path.join(BIN, nombre) if nombre in llamadas["path"] else None
+
+    monkeypatch.setattr(modulo_acciones.subprocess, "run", run)
+    monkeypatch.setattr(modulo_acciones.os, "startfile", startfile, raising=False)
+    monkeypatch.setattr(modulo_acciones.shutil, "which", which)
+    return llamadas
+
+
+@pytest.fixture
+def crear_acciones(proyectos_md):
+    def _crear(confirmar=lambda mensaje: True):
+        return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar)
+    return _crear

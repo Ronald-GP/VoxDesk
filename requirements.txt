@@ -1,0 +1,6 @@
+# Fase 1 (núcleo sin voz). Las dependencias de voz (faster-whisper, sounddevice, numpy,
+# pyttsx3) se añaden en la fase de voz.
+anthropic>=2.17
+claude-agent-sdk>=0.2.189
+python-dotenv>=1.0
+pytest>=8.0

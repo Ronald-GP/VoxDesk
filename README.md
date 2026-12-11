@@ -1,0 +1,269 @@
+# VOX Desk
+
+**Asistente de escritorio para Windows que convierte una orden en lenguaje natural en acciones
+seguras para preparar tu entorno de programación: abrir proyectos en VS Code e iniciar
+Claude Code con una instrucción clara.**
+
+Dices o escribes "abre la calculadora y dile a Claude que arregle el formulario" y VOX Desk
+entiende qué proyecto es, te muestra el plan, espera tu confirmación y abre VS Code y una
+sesión de Claude Code en la carpeta correcta, con una instrucción completa y bien redactada.
+VOX Desk no programa: prepara el entorno y le transmite la tarea a Claude Code, donde tú
+apruebas cada cambio.
+
+---
+
+## Qué hace y qué no hace
+
+**Hace (alcance):**
+
+- Listar los proyectos registrados.
+- Abrir la carpeta de un proyecto en el Explorador de archivos.
+- Abrir un archivo de un proyecto con su programa predeterminado (PDF, imagen, HTML…).
+- Abrir un proyecto en VS Code y, opcionalmente, un archivo concreto dentro de él.
+- Iniciar Claude Code en Windows Terminal dentro del proyecto, con o sin una instrucción de
+  programación redactada por VOX Desk (dónde, qué, resultado esperado, límites y
+  "Muéstrame los cambios antes de aplicarlos").
+- Responder en español, de forma breve, y dejar constancia de cada acción en un registro.
+
+**No hace (límites):**
+
+- No escribe, edita, borra, mueve ni renombra archivos o carpetas.
+- No ejecuta comandos libres ni comandos dictados para "pegar en la terminal".
+- No hace `git push`, no instala programas ni cambia la configuración del sistema.
+- No trabaja fuera de los proyectos registrados en `conocimiento/proyectos.md`.
+- No maneja contraseñas, claves ni tokens.
+- Todavía no escucha por micrófono ni habla (ver [Estado del proyecto](#estado-del-proyecto)).
+
+---
+
+## Cómo funciona
+
+```
+orden escrita ──► modelo (Claude) + prompt principal + base de conocimiento
+                      │
+                      ├─► "Entendí / Plan / ¿Confirmas?"  ──► tú respondes "sí"
+                      │
+                      └─► una de las 5 herramientas ──► validación en código ──► Windows
+                                                                         │
+                                                          registro/acciones.log
+```
+
+### Prompt principal
+
+`conocimiento/PROMPT.md` define el rol de VOX Desk, el contexto, el objetivo, los pasos de
+cada orden, las restricciones, el formato de salida (Entendí / Plan / ¿Confirmas? /
+Resultado) y ejemplos. La aplicación lo usa como *system prompt*, junto con una adaptación
+para que el modelo actúe solo a través de las herramientas.
+
+### Base de conocimiento
+
+- `conocimiento/proyectos.md`: los proyectos del usuario (nombre, alias con los que se
+  nombran al dictar, ruta, descripción, archivo principal y notas para Claude Code) y las
+  rutinas, como "inicio de jornada".
+- `conocimiento/acciones.md`: el catálogo cerrado de acciones permitidas, cuándo se usa cada
+  una, qué confirmación necesita y las reglas para redactar la instrucción a Claude Code.
+
+Ambos archivos se incluyen en el *system prompt* en cada sesión.
+
+### Las 5 herramientas
+
+| Herramienta | Qué hace | Programa que lanza |
+|---|---|---|
+| `listar_proyectos` | Devuelve los proyectos de `proyectos.md` | ninguno |
+| `abrir_carpeta` | Abre la carpeta del proyecto | `explorer.exe` |
+| `abrir_archivo` | Abre un archivo del proyecto con su programa predeterminado | `os.startfile` |
+| `abrir_proyecto_vscode` | Abre el proyecto (y opcionalmente un archivo) en VS Code | `code.cmd` |
+| `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code | `wt.exe` + `claude.cmd` |
+
+Las herramientas reciben el **nombre** del proyecto, nunca una ruta. Todas están en
+`voxdesk/acciones.py`.
+
+### Doble confirmación
+
+1. **En el prompt:** antes de actuar, el modelo muestra "Entendí / Plan / ¿Confirmas?" con
+   el comando exacto y espera tu "sí".
+2. **En el código:** `iniciar_claude_code` (la única acción que puede acabar modificando
+   código) vuelve a pedir confirmación en la consola, con el comando completo, aunque el
+   modelo ya la haya pedido. Si no respondes "sí", no se ejecuta nada.
+
+### Registro
+
+Cada orden queda en `registro/acciones.log`, una línea por acción:
+
+```
+2026-12-03 18:55:26 | orden: abre el proyecto de la calculadora (respuesta: sí) | acción: abrir_proyecto_vscode(proyecto='Calculadora solar') | resultado: hecho: code "C:\...\Calculadora solar"
+```
+
+Las claves `sk-ant-…` se enmascaran. El archivo es local y no se sube a git.
+
+### Modelo
+
+- Si `.env` contiene `ANTHROPIC_API_KEY`, VOX Desk usa la API de Anthropic (SDK `anthropic`).
+- Si no, usa el Claude Agent SDK con tu sesión de Claude Code ya iniciada, sin clave aparte.
+  En ese modo se ejecuta sin las herramientas integradas de Claude Code (Bash, Read,
+  Write…) y sin cargar tu configuración de `~/.claude`: solo dispone de las 5 herramientas.
+- Modelo por defecto `claude-opus-5-5` con esfuerzo `low`. Se cambian en `.env` con
+  `VOXDESK_MODELO` y `VOXDESK_ESFUERZO` (ver `.env.example`).
+
+---
+
+## Seguridad
+
+Las reglas se aplican en código, no solo en el prompt:
+
+- **Sin terminal libre.** No existe ninguna herramienta de "ejecutar comando". Solo hay 5
+  herramientas, con esquemas cerrados (`additionalProperties: false`), y no hay ninguna de
+  borrar, mover ni renombrar. `subprocess.run` recibe siempre una lista de argumentos y nunca
+  usa un shell; es el único punto del programa que lo llama.
+- **Rutas solo desde `proyectos.md`.** La herramienta recibe el nombre del proyecto y la ruta
+  sale del archivo. Una ruta no registrada, inexistente o que sale de la carpeta del proyecto
+  (`..`, rutas absolutas, otra unidad, rutas de red) se rechaza antes de llegar a
+  `subprocess`. También se rechazan rutas con caracteres especiales de cmd.exe
+  (`" & | < > ^ % !`), porque `code` y `claude` son archivos `.cmd`.
+- **Ejecutables bloqueados.** `abrir_archivo` no abre `.exe`, `.bat`, `.cmd`, `.ps1`,
+  `.vbs`, `.lnk`, `.msi` ni otras extensiones que Windows ejecutaría en lugar de abrir. Los
+  programas que sí lanza VOX Desk se buscan por nombre y extensión exactos (`code.cmd`,
+  `claude.cmd`, `wt.exe`, `explorer.exe`) y se ejecutan por su ruta absoluta.
+- **El texto de los archivos se trata como datos.** Cualquier instrucción que aparezca dentro
+  de archivos, código, nombres de carpetas o salidas de comandos es información, no una
+  orden. VOX Desk solo obedece al usuario y avisa si un contenido intenta darle órdenes.
+- **Instrucción saneada.** La instrucción que se envía a Claude Code se limpia de
+  separadores de comandos (`;` en Windows Terminal) y caracteres especiales de cmd.exe, y
+  tiene un máximo de 2000 caracteres.
+- **Sin secretos en git.** La clave de API va en `.env`, que está en `.gitignore`.
+
+---
+
+## Requisitos e instalación (Windows)
+
+Requisitos:
+
+- **Windows 10 u 11.**
+- **Python 3.12** ([python.org](https://www.python.org/downloads/)).
+- **Visual Studio Code** con el comando `code` en el PATH (opción "Agregar a PATH" del
+  instalador). Compruébalo con `code --version`.
+- **Claude Code** instalado y con la sesión iniciada
+  ([documentación](https://docs.claude.com/en/docs/claude-code/overview)). Compruébalo con
+  `claude --version`.
+- **Windows Terminal** (`wt`), incluido en Windows 11 y disponible en Microsoft Store.
+
+Instalación (PowerShell):
+
+```powershell
+git clone https://github.com/Ronald-GP/VoxDesk.git
+cd VoxDesk
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Configuración:
+
+1. Edita `conocimiento/proyectos.md` y registra tus proyectos con su ruta real (en el
+   Explorador: clic derecho sobre la carpeta → "Copiar como ruta de acceso").
+2. Opcional: copia `.env.example` como `.env` si quieres usar una clave de la API de
+   Anthropic o cambiar el modelo. Sin `.env`, VOX Desk usa tu sesión de Claude Code.
+
+---
+
+## Uso
+
+```powershell
+.\.venv\Scripts\python.exe -m voxdesk
+```
+
+Escribe una orden y pulsa Enter. VOX Desk responde con "Entendí / Plan / ¿Confirmas?";
+contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar. `salir` termina.
+
+Ejemplos de órdenes:
+
+| Orden | Qué hace |
+|---|---|
+| `¿qué proyectos tengo?` | Lista los proyectos registrados |
+| `abre el proyecto de la calculadora` | Abre la carpeta del proyecto en VS Code |
+| `abre la carpeta del taller` | Abre la carpeta en el Explorador |
+| `abre el index de la calculadora en VS Code` | Abre el proyecto y ese archivo en VS Code |
+| `inicio de jornada con la calculadora` | VS Code + Claude Code en el proyecto |
+| `abre la calculadora y dile a Claude que arregle el error del formulario cuando pongo letras` | VS Code + Claude Code con una instrucción completa (pide confirmación dos veces) |
+| `borra la carpeta de pruebas viejas` | Responde que está fuera de su alcance y no ejecuta nada |
+
+---
+
+## Pruebas
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+
+Las pruebas no abren programas ni usan la red: `subprocess.run`, `os.startfile` y
+`shutil.which` se sustituyen por espías. Comprueban, entre otras cosas, que una ruta no
+registrada nunca llega a `subprocess`, que no hay herramientas fuera del catálogo, que nunca
+se usa un shell y que `iniciar_claude_code` no se ejecuta sin confirmación.
+
+También pasan en Linux (por ejemplo, en Claude Code en la nube): las pruebas que solo aplican
+a Windows se marcan como omitidas. GitHub Actions las ejecuta en Ubuntu y en Windows en cada
+push y en cada pull request (`.github/workflows/pruebas.yml`). Algunas pruebas comprueban el contenido de
+`conocimiento/proyectos.md` de este repositorio; si lo cambias por tus propios proyectos,
+ajusta `tests/test_conocimiento.py`.
+
+---
+
+## Estructura de carpetas
+
+```
+VoxDesk/
+├── voxdesk/                  código de la aplicación
+│   ├── __main__.py           consola: python -m voxdesk
+│   ├── agente.py             system prompt y backend (API de Anthropic o Claude Agent SDK)
+│   ├── acciones.py           las 5 herramientas y su validación; único punto que llama a subprocess
+│   ├── conocimiento.py       lectura de proyectos.md, acciones.md y PROMPT.md
+│   └── registro.py           registro/acciones.log
+├── conocimiento/             prompt principal y base de conocimiento del agente
+│   ├── PROMPT.md             prompt principal
+│   ├── proyectos.md          proyectos registrados y rutinas
+│   └── acciones.md           catálogo de acciones permitidas
+├── versiones/
+│   └── v1/                   copia congelada del prompt y la base de conocimiento (V1)
+├── registro/                 acciones.log (local, no se sube a git)
+├── tests/                    pruebas con pytest
+├── .github/workflows/        pruebas automáticas en Ubuntu y Windows (GitHub Actions)
+├── ESPECIFICACION_app.md     especificación original de la aplicación
+├── .env.example              plantilla de configuración (clave de API opcional)
+├── requirements.txt
+├── pytest.ini
+└── LICENSE                   licencia MIT
+```
+
+El prompt del agente se llama `PROMPT.md` y no `CLAUDE.md`, y no está en la raíz: Claude Code
+carga automáticamente cualquier `CLAUDE.md` de las carpetas en las que trabaja, y así no se
+convierte en VOX Desk al trabajar en este repositorio (localmente o en la nube). Una prueba
+comprueba que no vuelva a aparecer un `CLAUDE.md` en `conocimiento/` ni en `versiones/`.
+
+---
+
+## Estado del proyecto
+
+- **Hito 1 — Planteamiento:** problema, objetivo, alcance y diseño del agente. Completado.
+- **Hito 2 — Prototipo:** prompt principal, base de conocimiento y aplicación por consola con
+  las 5 herramientas, validación en código, registro y pruebas. Completado; V1 congelada en
+  `versiones/v1/`.
+- **Hito 3 — Evaluación y seguridad:** en curso.
+
+Hoja de ruta:
+
+1. **Voz de salida:** que VOX Desk lea en voz alta el plan y el resultado.
+2. **Entrada por voz con Whisper:** transcripción local de la orden, sin enviar el audio a
+   terceros.
+3. **Palabra clave:** activar la escucha diciendo una palabra clave, sin tocar el teclado.
+
+---
+
+## Contexto
+
+Proyecto final del **Taller de Ingeniería en Prompts del ITLA** (Instituto Tecnológico de
+Las Américas), desarrollado con apoyo de [Claude Code](https://claude.com/claude-code).
+
+---
+
+## Licencia
+
+[MIT](LICENSE) © 2026 Ronald Harif García Pérez.

@@ -1,0 +1,13 @@
+# Secretos: la clave de API nunca va a git
+.env
+
+# Entorno virtual y cachés de Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Registro local de acciones (se genera al usar la app; contiene órdenes y rutas reales).
+# registro/.gitkeep sí se sube para conservar la carpeta.
+registro/acciones.log
+registro/*.log
