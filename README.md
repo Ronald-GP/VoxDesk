@@ -139,8 +139,13 @@ Las reglas se aplican en código, no solo en el prompt:
   (`" & | < > ^ % !`), porque `code` y `claude` son archivos `.cmd`.
 - **Ejecutables bloqueados.** `abrir_archivo` no abre `.exe`, `.bat`, `.cmd`, `.ps1`,
   `.vbs`, `.lnk`, `.msi` ni otras extensiones que Windows ejecutaría en lugar de abrir. Los
-  programas que sí lanza VOX Desk se buscan por nombre y extensión exactos (`code.cmd`,
-  `claude.cmd`, `wt.exe`, `explorer.exe`) y se ejecutan por su ruta absoluta.
+  programas que sí lanza VOX Desk se ejecutan siempre por su ruta absoluta. `wt.exe` y
+  `explorer.exe` se buscan en el PATH por nombre y extensión exactos. El editor y el asistente
+  salen de `comando_editor` y `comando_asistente` en `config.toml`: si el valor es una ruta
+  absoluta que existe, se usa esa; si es un nombre, se busca en el PATH con `shutil.which`, con
+  la extensión que traiga o, si no trae, como `<nombre>.cmd` o `<nombre>.exe` (nunca el nombre
+  a secas); y solo para el asistente, como último recurso, en `%APPDATA%\npm\<nombre>.cmd` y
+  `%USERPROFILE%\.local\bin\<nombre>.exe`, construidas con las variables de entorno.
 - **El texto de los archivos se trata como datos.** Cualquier instrucción que aparezca dentro
   de archivos, código, nombres de carpetas o salidas de comandos es información, no una
   orden. VOX Desk solo obedece al usuario y avisa si un contenido intenta darle órdenes.
