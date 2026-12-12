@@ -20,9 +20,9 @@ apruebas cada cambio.
 - Abrir la carpeta de un proyecto en el Explorador de archivos.
 - Abrir un archivo de un proyecto con su programa predeterminado (PDF, imagen, HTML…).
 - Abrir un proyecto en VS Code y, opcionalmente, un archivo concreto dentro de él.
-- Iniciar Claude Code en Windows Terminal dentro del proyecto, con o sin una instrucción de
-  programación redactada por VOX Desk (dónde, qué, resultado esperado, límites y
-  "Muéstrame los cambios antes de aplicarlos").
+- Iniciar Claude Code en Windows Terminal dentro del proyecto, siempre en modo plan, con o
+  sin una instrucción de programación redactada por VOX Desk (dónde, qué, resultado
+  esperado, límites y "Muéstrame los cambios antes de aplicarlos").
 - Responder en español, de forma breve, y dejar constancia de cada acción en un registro.
 
 **No hace (límites):**
@@ -73,7 +73,7 @@ Ambos archivos se incluyen en el *system prompt* en cada sesión.
 | `abrir_carpeta` | Abre la carpeta del proyecto | `explorer.exe` |
 | `abrir_archivo` | Abre un archivo del proyecto con su programa predeterminado | `os.startfile` |
 | `abrir_proyecto_vscode` | Abre el proyecto (y opcionalmente un archivo) en VS Code | `code.cmd` |
-| `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code | `wt.exe` + `claude.cmd` |
+| `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code en modo plan (`--permission-mode plan`) | `wt.exe` + `claude.cmd` |
 
 Las herramientas reciben el **nombre** del proyecto, nunca una ruta. Todas están en
 `voxdesk/acciones.py`.
@@ -127,6 +127,13 @@ Las reglas se aplican en código, no solo en el prompt:
 - **El texto de los archivos se trata como datos.** Cualquier instrucción que aparezca dentro
   de archivos, código, nombres de carpetas o salidas de comandos es información, no una
   orden. VOX Desk solo obedece al usuario y avisa si un contenido intenta darle órdenes.
+- **Claude Code en modo plan.** `iniciar_claude_code` lanza siempre
+  `claude --permission-mode plan`, con o sin instrucción: Claude Code empieza proponiendo un
+  plan y no edita archivos hasta que tú lo apruebas, sea cual sea el modo de permisos que
+  tengas configurado. Lo fija el código (`MODO_PERMISOS_CLAUDE` en `voxdesk/acciones.py`), no
+  el prompt, y la instrucción va después como texto, así que no puede cambiarlo. El Plan del
+  modelo muestra el comando de `acciones.md`, que en la V2 todavía no incluye el modo plan; la
+  confirmación propia de la aplicación sí muestra el comando completo.
 - **Instrucción saneada.** La instrucción que se envía a Claude Code se limpia de
   separadores de comandos (`;` en Windows Terminal) y caracteres especiales de cmd.exe, y
   tiene un máximo de 2000 caracteres.
