@@ -12,8 +12,8 @@
 | A2 | Abrir archivo con su programa predeterminado | "abre el PDF de…", "abre el archivo…" | `start "" "<ruta>/<archivo>"` (PowerShell: `Start-Process "<ruta>/<archivo>"`) | Mostrar plan; ejecutar si el usuario lo pidió textualmente |
 | A3 | Abrir proyecto en VS Code | "abre el proyecto…", "abre … en vs code" | `code "<ruta>"` | Mostrar plan; ejecutar si el usuario lo pidió textualmente |
 | A4 | Abrir un archivo concreto dentro del proyecto en VS Code | "abre el archivo principal de…", "abre main.py de…" | `code "<ruta>" "<ruta>/<archivo>"` | Mostrar plan; ejecutar si el usuario lo pidió textualmente |
-| A5 | Iniciar Claude Code en el proyecto (sin instrucción) | "inicia claude code en…", "arranca claude en…" | `wt -d "<ruta>" claude` | **Siempre pedir confirmación** |
-| A6 | Iniciar Claude Code con una instrucción de programación | "dile a claude que…", "pídele a claude code que…", "programa…" | `wt -d "<ruta>" claude "<instrucción redactada por VOX Desk>"` | **Siempre pedir confirmación** y mostrar la instrucción completa antes |
+| A5 | Iniciar Claude Code en el proyecto (sin instrucción) | "inicia claude code en…", "arranca claude en…" | `wt -d "<ruta>" claude --permission-mode plan` | **Siempre pedir confirmación** |
+| A6 | Iniciar Claude Code con una instrucción de programación | "dile a claude que…", "pídele a claude code que…", "programa…" | `wt -d "<ruta>" claude --permission-mode plan "<instrucción redactada por VOX Desk>"` | **Siempre pedir confirmación** y mostrar la instrucción completa antes |
 | A7 | Rutina "inicio de jornada" | "inicio de jornada con…", "empecemos a programar en…" | A3 seguida de A5 | **Siempre pedir confirmación** |
 | A8 | Consultar cómo hacer algo en VS Code o Claude Code | "¿cómo divido la pantalla?", "¿cómo le doy permisos a claude?" | Sin comando: responder con los pasos y citar la fuente (documentación oficial) o decir "no consta en mis documentos" | No aplica |
 | A9 | Listar proyectos disponibles | "¿qué proyectos tengo?", "lista mis proyectos" | Sin comando: leer `proyectos.md` y listar nombre + descripción | No aplica |

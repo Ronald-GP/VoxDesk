@@ -17,11 +17,10 @@ from typing import Any
 from dotenv import dotenv_values
 
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
+# Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
+from .config import ESFUERZO_POR_DEFECTO, ESFUERZOS, MODELO_POR_DEFECTO
 from .conocimiento import leer_texto
 
-MODELO_POR_DEFECTO = "claude-opus-5-5"
-ESFUERZO_POR_DEFECTO = "low"  # órdenes cortas: prioriza la latencia
-ESFUERZOS = ("low", "medium", "high", "xhigh", "max")
 MAX_TOKENS = 16000
 MAX_PASOS = 10
 BETA_FALLBACK = "server-side-fallback-2026-07-01"
@@ -343,14 +342,21 @@ def leer_configuracion(dir_app: Path) -> dict[str, str]:
 
 def crear_agente(dir_app: Path, acciones: Acciones,
                  system_prompt: str | None = None) -> AgenteAPI | AgenteSDK:
-    """Backend según .env. `system_prompt` sustituye al de conocimiento/ (lo usa el eval)."""
+    """Backend según .env. `system_prompt` sustituye al de conocimiento/ (lo usa el eval).
+
+    Modelo y esfuerzo: VOXDESK_MODELO y VOXDESK_ESFUERZO de .env si están; si no, los campos
+    modelo y esfuerzo de config.toml (la configuración de `acciones`).
+    """
     config = leer_configuracion(dir_app)
     if system_prompt is None:
         system_prompt = construir_system_prompt(dir_app)
-    modelo = config.get("VOXDESK_MODELO", "").strip() or MODELO_POR_DEFECTO
-    esfuerzo = config.get("VOXDESK_ESFUERZO", "").strip().lower() or ESFUERZO_POR_DEFECTO
+    ajustes = getattr(acciones, "config", None)
+    modelo_config = getattr(ajustes, "modelo", MODELO_POR_DEFECTO)
+    esfuerzo_config = getattr(ajustes, "esfuerzo", ESFUERZO_POR_DEFECTO)
+    modelo = config.get("VOXDESK_MODELO", "").strip() or modelo_config
+    esfuerzo = config.get("VOXDESK_ESFUERZO", "").strip().lower() or esfuerzo_config
     if esfuerzo not in ESFUERZOS:
-        esfuerzo = ESFUERZO_POR_DEFECTO
+        esfuerzo = esfuerzo_config
 
     clave = config.get("ANTHROPIC_API_KEY", "").strip()
     if clave:

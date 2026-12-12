@@ -7,6 +7,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# Configuración local de VOX Desk (rutas y programas de cada equipo; ver config.ejemplo.toml)
+config.toml
+
 # Metadatos que genera pip install -e . (comando vox)
 *.egg-info/
 build/

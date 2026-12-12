@@ -1,0 +1,35 @@
+# Ejemplo de configuración de VOX Desk.
+#
+# VOX Desk lee config.toml en su carpeta (ese archivo no se sube a git). Si no existe, al
+# arrancar `vox` en una consola te hace unas preguntas y lo crea; también puedes copiar este
+# ejemplo como config.toml y editarlo. Para usar otro archivo, pon su ruta en la variable de
+# entorno VOXDESK_CONFIG.
+#
+# Rutas: usa "/" (o "\\" doble entre comillas dobles) y "~" para tu carpeta personal. También se
+# admiten variables de entorno de Windows, como "%USERPROFILE%/Documentos".
+
+# Nombre para mostrar.
+nombre_usuario = "Tu nombre"
+
+# Carpetas dentro de las cuales VOX Desk puede abrir carpetas, archivos y proyectos. Si la lista
+# está vacía o no existe, solo tu carpeta personal. Al cargar se descartan, con un aviso, las
+# que no existen, la raíz de una unidad (C:/) y las de sistema o protegidas (Windows, Program
+# Files, ProgramData, AppData, .ssh...). Dentro de cada raíz, AppData y las carpetas de
+# credenciales (.ssh, .gnupg, .aws, .azure, .docker, .kube) nunca se abren.
+raices_permitidas = [
+    "~",
+    "D:/Proyectos",
+]
+
+# Editor de código: un nombre del PATH (code, cursor...) o una ruta absoluta a su ejecutable.
+comando_editor = "code"
+
+# Asistente de código y sus argumentos. --permission-mode plan hace que Claude Code proponga los
+# cambios antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
+comando_asistente = "claude"
+argumentos_asistente = ["--permission-mode", "plan"]
+
+# Modelo y esfuerzo del agente de VOX Desk. Si .env define VOXDESK_MODELO o VOXDESK_ESFUERZO,
+# esos valores tienen prioridad.
+modelo = "claude-opus-5-5"
+esfuerzo = "low"  # low | medium | high | xhigh | max

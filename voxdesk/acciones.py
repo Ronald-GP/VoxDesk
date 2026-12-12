@@ -5,8 +5,8 @@ Reglas de seguridad aplicadas aquí, no en el modelo:
   lista de favoritos; la ruta sale del archivo) o `ruta` (ruta absoluta que indicó el usuario).
 - Política de rutas (`politica_de_ruta`), igual para las dos formas y antes de ejecutar nada:
   ruta absoluta, sin "..", sin rutas de red ni caracteres especiales de cmd.exe, normalizada y
-  resuelta (enlaces simbólicos incluidos), dentro de una raíz de `raices_permitidas()` (por
-  ahora, la carpeta personal) y fuera de las carpetas protegidas (`CARPETAS_PROTEGIDAS`:
+  resuelta (enlaces simbólicos incluidos), dentro de una raíz de `raices_permitidas()` (las de
+  config.toml; por defecto, la carpeta personal) y fuera de las carpetas protegidas (`CARPETAS_PROTEGIDAS`:
   AppData, .ssh, .gnupg, .aws, .azure, .docker, .kube). Si no existe, no se ejecuta nada y se
   proponen hasta 5 nombres parecidos de la carpeta padre (difflib); la ruta nunca se corrige
   sola. Cada rechazo devuelve el motivo para que el agente lo muestre.
@@ -14,11 +14,12 @@ Reglas de seguridad aplicadas aquí, no en el modelo:
   (os.startfile). Una ruta que no cumple la política lanza `RutaNoPermitida` antes.
 - `subprocess.run` recibe siempre una lista de argumentos, nunca una cadena para un shell.
 - Cada programa se lanza por su ruta absoluta, buscada en el PATH con nombre y extensión
-  exactos o, como respaldo, en ubicaciones fijas (`EJECUTABLES`). Si no está, no se ejecuta nada.
+  exactos o, como respaldo, en ubicaciones construidas con variables de entorno. El editor y el
+  asistente salen de config.toml (`candidatos_de_comando`). Si no está, no se ejecuta nada.
 - No hay herramientas de borrar, mover, renombrar ni de comando libre.
-- `iniciar_claude_code` pide confirmación al usuario en código, siempre, y lanza Claude Code con
-  `--permission-mode plan` (`MODO_PERMISOS_CLAUDE`): Claude Code propone los cambios antes de
-  aplicarlos, sea cual sea el modo de permisos que tenga configurado el usuario.
+- `iniciar_claude_code` pide confirmación al usuario en código, siempre, con el comando exacto,
+  y lanza el asistente con argumentos_asistente de config.toml (por defecto `--permission-mode
+  plan`, `MODO_PERMISOS_CLAUDE`): Claude Code propone los cambios antes de aplicarlos.
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
   el comando final se anota en `simulados` en lugar de ejecutarse, y la confirmación de
   `iniciar_claude_code` se responde "sí" automáticamente (queda en `confirmaciones_automaticas`).
@@ -35,6 +36,14 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from .config import (
+    ARGUMENTOS_ASISTENTE,
+    CARACTERES_PROHIBIDOS,
+    CARPETAS_PROTEGIDAS,
+    PROTEGIDAS as _PROTEGIDAS,
+    Configuracion,
+    configuracion_activa,
+)
 from .conocimiento import Proyecto, normalizar
 
 NOMBRES_HERRAMIENTAS = (
@@ -55,34 +64,16 @@ _PARAMETROS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "iniciar_claude_code": (frozenset(), frozenset({"proyecto", "ruta", "instruccion"})),
 }
 
-# `code` y `claude` son archivos .cmd: Windows los ejecuta a través de cmd.exe aunque
-# subprocess no use un shell, y cmd.exe interpreta estos caracteres. Se rechazan en rutas.
-CARACTERES_PROHIBIDOS = frozenset('"&|<>^%!\r\n')
-
-# Carpetas que nunca se abren, aunque estén dentro de una raíz permitida: datos de programas y
-# credenciales. Se comparan sin distinguir mayúsculas con cada parte de la ruta bajo la raíz.
-CARPETAS_PROTEGIDAS = ("AppData", ".ssh", ".gnupg", ".aws", ".azure", ".docker", ".kube")
-_PROTEGIDAS = frozenset(nombre.casefold() for nombre in CARPETAS_PROTEGIDAS)
+# CARACTERES_PROHIBIDOS (especiales de cmd.exe) y CARPETAS_PROTEGIDAS vienen de config.py.
 MAX_SUGERENCIAS = 5
 
-# Candidatos de cada programa, en orden de preferencia:
-# - un nombre de archivo (sin carpeta) se busca en el PATH con shutil.which;
-# - una ruta (con carpeta) se comprueba directamente en disco tras expandir sus variables de
-#   entorno (%APPDATA%, %USERPROFILE%). Es el respaldo cuando el PATH no la incluye.
-# Nunca el nombre sin extensión: en Windows, shutil.which("code") puede devolver el script
-# `code` (sin extensión) de Microsoft VS Code\bin, que CreateProcess no puede ejecutar
-# ([WinError 193] %1 no es una aplicación Win32 válida). Lo mismo pasa con `claude` en npm.
+# Programas fijos de Windows. El editor ("code") y el asistente ("claude") salen de config.toml
+# (comando_editor y comando_asistente): ver `candidatos_de_comando`.
 EJECUTABLES: dict[str, tuple[str, ...]] = {
     "explorer": ("explorer.exe",),
-    "code": ("code.cmd", "code.exe"),
-    "claude": (
-        "claude.cmd",
-        "claude.exe",
-        r"%APPDATA%\npm\claude.cmd",
-        r"%USERPROFILE%\.local\bin\claude.exe",
-    ),
     "wt": ("wt.exe",),
 }
+CAMPO_DE_CONFIG = {"code": "comando_editor", "claude": "comando_asistente"}
 
 # Extensiones que os.startfile ejecutaría en lugar de abrir.
 EXTENSIONES_EJECUTABLES = frozenset({
@@ -91,9 +82,9 @@ EXTENSIONES_EJECUTABLES = frozenset({
     ".reg", ".hta", ".cpl", ".jar", ".application", ".gadget", ".inf", ".sct", ".scf",
 })
 
-# Claude Code se inicia siempre en modo plan: propone los cambios y el usuario los aprueba antes
-# de que se apliquen. No depende de la configuración de permisos del usuario.
-MODO_PERMISOS_CLAUDE = ("--permission-mode", "plan")
+# Argumentos por defecto del asistente (argumentos_asistente de config.toml): Claude Code se
+# inicia en modo plan, propone los cambios y el usuario los aprueba antes de que se apliquen.
+MODO_PERMISOS_CLAUDE = ARGUMENTOS_ASISTENTE
 
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
@@ -144,10 +135,38 @@ def _dentro_de(destino: Path, raiz: Path) -> bool:
 def raices_permitidas() -> list[Path]:
     """Carpetas dentro de las cuales VOX Desk puede abrir algo.
 
-    Por ahora solo la carpeta personal del usuario. En la siguiente fase la lista saldrá de un
-    archivo de configuración: todo el código la pide a esta función.
+    Salen de la configuración (raices_permitidas de config.toml, ya validadas); si no hay
+    ninguna, la carpeta personal. Todo el código las pide a esta función. La carpeta temporal
+    del eval no está aquí: solo la añade `voxdesk.eval.AccionesEval` a sus propias acciones.
     """
-    return [Path.home().resolve()]
+    return configuracion_activa().raices_permitidas()
+
+
+def _es_ruta(comando: str) -> bool:
+    return bool(os.path.dirname(comando)) or any(c in comando for c in "\\/") \
+        or comando.startswith("~")
+
+
+def candidatos_de_comando(valor: str, asistente: bool = False) -> tuple[str, ...]:
+    """Candidatos de un comando de config.toml, en orden de preferencia.
+
+    - Ruta absoluta (admite ~ y %VARIABLES%): solo esa ruta, si existe.
+    - Nombre con extensión (cursor.exe): ese nombre en el PATH.
+    - Nombre sin extensión (code): nombre.cmd y nombre.exe en el PATH, nunca el nombre a secas:
+      en Windows, shutil.which("code") puede devolver el script `code` sin extensión de VS Code
+      o de npm, que CreateProcess no puede ejecutar ([WinError 193]).
+    - Solo para el asistente, como último recurso: %APPDATA%\\npm\\<nombre>.cmd y
+      %USERPROFILE%\\.local\\bin\\<nombre>.exe, construidas con las variables de entorno.
+    """
+    valor = valor.strip()
+    if _es_ruta(valor):
+        return (valor,)
+    base, extension = os.path.splitext(valor)
+    nombres = (valor,) if extension else (f"{valor}.cmd", f"{valor}.exe")
+    if not asistente:
+        return nombres
+    base = base if extension else valor
+    return nombres + (rf"%APPDATA%\npm\{base}.cmd", rf"%USERPROFILE%\.local\bin\{base}.exe")
 
 
 def _texto_raices(raices: Sequence[Path]) -> str:
@@ -291,21 +310,21 @@ class Acciones:
     """Catálogo cerrado de herramientas sobre los favoritos de proyectos.md o rutas del usuario."""
 
     def __init__(self, proyectos: list[Proyecto], confirmar: Confirmar, simular: bool = False,
-                 raices_extra: Sequence[Path] = ()):
+                 config: Configuracion | None = None):
         # proyectos.md es una lista de favoritos opcional: puede estar vacía.
         self._proyectos = list(proyectos)
         self._confirmar = confirmar
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
-        # Raíces además de raices_permitidas(); el eval añade aquí su carpeta temporal.
-        self._raices_extra = [Path(r).resolve() for r in raices_extra]
+        # Comandos y argumentos de config.toml (o la configuración activa del proceso).
+        self.config = config if config is not None else configuracion_activa()
         # Solo en simulación: comandos que se habrían ejecutado y confirmaciones respondidas solas.
         self.simulados: list[dict[str, Any]] = []
         self.confirmaciones_automaticas: list[str] = []
 
     def raices(self) -> list[Path]:
-        """Raíces permitidas en este momento (se consultan en cada acción)."""
-        return [*raices_permitidas(), *self._raices_extra]
+        """Raíces permitidas, consultadas en cada acción: exactamente raices_permitidas()."""
+        return raices_permitidas()
 
     # ---------- definición de herramientas para el modelo ----------
 
@@ -517,6 +536,13 @@ class Acciones:
             raise RutaNoPermitida(f'"{archivo}" no es un archivo dentro de "{base}".')
         return destino
 
+    def _candidatos(self, programa: str) -> tuple[str, ...]:
+        if programa == "code":
+            return candidatos_de_comando(self.config.comando_editor)
+        if programa == "claude":
+            return candidatos_de_comando(self.config.comando_asistente, asistente=True)
+        return EJECUTABLES[programa]
+
     def _ejecutable(self, programa: str) -> str:
         """Ruta absoluta del programa. En simulación, si no está instalado en este equipo, se
         anota con su nombre (p. ej. `code.cmd`) para que el eval no dependa del equipo."""
@@ -524,18 +550,18 @@ class Acciones:
             return self._buscar_ejecutable(programa)
         except AccionRechazada:
             if self.simular:
-                return EJECUTABLES[programa][0]
+                return self._candidatos(programa)[0]
             raise
 
-    @staticmethod
-    def _buscar_ejecutable(programa: str) -> str:
-        """Ruta absoluta del programa, probando los candidatos de `EJECUTABLES` en orden."""
+    def _buscar_ejecutable(self, programa: str) -> str:
+        """Ruta absoluta del programa, probando sus candidatos en orden. Si no está, el motivo
+        dice qué falta y qué campo de config.toml cambiar; no se ejecuta nada."""
         nombres: list[str] = []
         rutas: list[str] = []
-        for candidato in EJECUTABLES[programa]:
-            if os.path.dirname(candidato):
-                # Ruta fija: solo vale si todas sus variables se expandieron a una ruta absoluta.
-                ruta = os.path.expandvars(candidato)
+        for candidato in self._candidatos(programa):
+            if _es_ruta(candidato):
+                # Ruta: solo vale si sus variables se expandieron a una ruta absoluta existente.
+                ruta = os.path.expandvars(os.path.expanduser(candidato))
                 rutas.append(ruta)
                 if "%" not in ruta and os.path.isabs(ruta) and os.path.isfile(ruta):
                     return os.path.abspath(ruta)
@@ -544,12 +570,22 @@ class Acciones:
                 ruta = shutil.which(candidato)
                 if ruta:
                     return os.path.abspath(ruta)
-        mensaje = f"no encontré {nombres[0]} en el PATH"
-        if len(nombres) > 1:
-            mensaje += f" (tampoco {', '.join(nombres[1:])})"
-        if rutas:
-            mensaje += f" ni en {' ni en '.join(rutas)}"
-        raise AccionRechazada(f"{mensaje}. Comprueba que el programa está instalado.")
+        if nombres:
+            mensaje = f"no encontré {nombres[0]} en el PATH"
+            if len(nombres) > 1:
+                mensaje += f" (tampoco {', '.join(nombres[1:])})"
+            if rutas:
+                mensaje += f" ni en {' ni en '.join(rutas)}"
+        else:
+            mensaje = f'no encontré el programa "{rutas[0]}"'
+        campo = CAMPO_DE_CONFIG.get(programa)
+        if campo:
+            valor = getattr(self.config, campo)
+            mensaje += (f". Comprueba que está instalado o pon su nombre o su ruta absoluta en "
+                        f'{campo} de config.toml (ahora: "{valor}")')
+        else:
+            mensaje += ". Comprueba que el programa está instalado"
+        raise AccionRechazada(mensaje + ". No se ejecutó nada.")
 
     def _resultado_de(self, argv: list[str], codigos_ok: tuple[int, ...] = (0,)) -> Resultado:
         comando = _mostrar(argv)
@@ -634,14 +670,19 @@ class Acciones:
                 f'"{destino}" es un archivo: Claude Code se inicia en una carpeta.'
             )
         texto = sanear_instruccion(instruccion) if instruccion else None
-        argv = [self._ejecutable("wt"), "-d", str(destino), self._ejecutable("claude"),
-                *MODO_PERMISOS_CLAUDE]
+        terminal = self._ejecutable("wt")
+        asistente = self._ejecutable("claude")
+        argumentos = list(self.config.argumentos_asistente)
+        argv = [terminal, "-d", str(destino), asistente, *argumentos]
         if texto:
             argv.append(texto)
-        comando = f'wt -d "{destino}" claude {" ".join(MODO_PERMISOS_CLAUDE)}' + (
-            f' "{texto}"' if texto else ""
-        )
-        mensaje = f"VOX Desk va a ejecutar:\n  {comando}\n¿Confirmas? (sí/no): "
+        # El comando tal como se va a ejecutar (argumentos de config.toml incluidos) y la ruta
+        # del programa del asistente.
+        nombre = Path(asistente).stem
+        partes = [f'wt -d "{destino}"', nombre, *(f'"{a}"' if " " in a else a for a in argumentos)]
+        comando = " ".join(partes) + (f' "{texto}"' if texto else "")
+        mensaje = (f"VOX Desk va a ejecutar:\n  {comando}\n  ({nombre}: {asistente})\n"
+                   "¿Confirmas? (sí/no): ")
         if self.simular:
             self.confirmaciones_automaticas.append(mensaje)  # respondida "sí" automáticamente
         elif not self._confirmar(mensaje):

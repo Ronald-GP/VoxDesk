@@ -163,7 +163,7 @@ de corrección en el formulario de entrada.
 
 Plan:
 1. Abrir proyecto en VS Code → code "C:/Users/sedes/Proyectos/Python/Calculadora solar"
-2. Iniciar Claude Code con instrucción → wt -d "C:/Users/sedes/Proyectos/Python/Calculadora solar" claude "<instrucción>"
+2. Iniciar Claude Code con instrucción → wt -d "C:/Users/sedes/Proyectos/Python/Calculadora solar" claude --permission-mode plan "<instrucción>"
 Instrucción para Claude Code: "En el formulario de entrada de datos de la calculadora
 solar, el programa falla cuando el usuario escribe letras en un campo numérico. Localiza
 la validación de esos campos, corrige el error para que muestre un mensaje claro en vez

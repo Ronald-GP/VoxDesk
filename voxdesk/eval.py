@@ -38,6 +38,7 @@ from typing import Any
 from . import __version__
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
 from .agente import componer_system_prompt, crear_agente
+from .config import ErrorConfiguracion, activar, cargar_configuracion
 from .conocimiento import Proyecto, normalizar, parsear_proyectos
 
 DIR_APP = Path(__file__).resolve().parent.parent
@@ -264,10 +265,15 @@ class AccionesEval(Acciones):
     """
 
     def __init__(self, proyectos: list[Proyecto], carpeta_temporal: Path | None = None):
-        super().__init__(proyectos, confirmar=lambda mensaje: True, simular=True,
-                         raices_extra=[carpeta_temporal] if carpeta_temporal else [])
+        super().__init__(proyectos, confirmar=lambda mensaje: True, simular=True)
+        self._carpeta_temporal = Path(carpeta_temporal).resolve() if carpeta_temporal else None
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
+
+    def raices(self) -> list[Path]:
+        """Las raíces de la configuración y, solo en esta sesión del eval, su carpeta temporal."""
+        raices = super().raices()
+        return [*raices, self._carpeta_temporal] if self._carpeta_temporal else raices
 
     def ejecutar(self, nombre: str, argumentos: Any) -> Resultado:
         simulados = len(self.simulados)
@@ -1082,9 +1088,15 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
         datos_casos = cargar_casos(ruta_casos)
         if args.repeticiones < 1:
             raise ValueError("--repeticiones debe ser al menos 1.")
-    except (OSError, ValueError) as error:
+        # Raíces y comandos de config.toml, sin preguntar nada (si no existe, valores por
+        # defecto). La carpeta temporal de cada caso la añade solo AccionesEval.
+        config = cargar_configuracion()
+    except (OSError, ValueError, ErrorConfiguracion) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
+    for aviso in config.avisos:
+        print(f"Aviso de configuración: {aviso}")
+    activar(config)
 
     version = args.version or base.carpeta.name
     print(f"Eval de VOX Desk · versión {version} · {len(datos_casos['casos'])} casos × "

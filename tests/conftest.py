@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from voxdesk import acciones as modulo_acciones
+from voxdesk import config as modulo_config
 from voxdesk.acciones import Acciones
 from voxdesk.conocimiento import parsear_proyectos
 
@@ -29,6 +30,9 @@ def raices_de_prueba(monkeypatch, tmp_path):
     """
     raices = [Path(tempfile.gettempdir()).resolve(), tmp_path.resolve()]
     monkeypatch.setattr(modulo_acciones, "raices_permitidas", lambda: list(raices))
+    # Ninguna prueba lee el config.toml real del equipo ni hereda una configuración activada.
+    monkeypatch.setenv(modulo_config.VARIABLE_ENTORNO, str(tmp_path / "sin-config.toml"))
+    monkeypatch.setattr(modulo_config, "_activa", None)
     return raices
 
 
@@ -96,7 +100,7 @@ def espias(monkeypatch, tmp_path):
 
     shutil.which busca en `llamadas["path"]` (nombres de archivo presentes en BIN) y
     anota cada nombre consultado en `llamadas["which"]`. %APPDATA% y %USERPROFILE% apuntan a
-    carpetas vacías de la prueba, para que los respaldos de EJECUTABLES no encuentren los
+    carpetas vacías de la prueba, para que los respaldos de búsqueda no encuentren los
     programas reales del equipo.
     """
     entorno = tmp_path / "entorno"

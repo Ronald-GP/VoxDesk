@@ -78,8 +78,9 @@ Ambos archivos se incluyen en el *system prompt* en cada sesión.
 | `abrir_proyecto_vscode` | Abre el proyecto (y opcionalmente un archivo) en VS Code | `code.cmd` |
 | `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code en modo plan (`--permission-mode plan`) | `wt.exe` + `claude.cmd` |
 
-Las herramientas reciben el **nombre** del proyecto, nunca una ruta. Todas están en
-`voxdesk/acciones.py`.
+Las herramientas reciben un favorito de `proyectos.md` (`proyecto`) o una ruta absoluta que da
+el usuario (`ruta`), y la aplicación valida toda ruta antes de ejecutar nada (ver
+[Seguridad](#seguridad)). Todas están en `voxdesk/acciones.py`.
 
 ### Doble confirmación
 
@@ -118,10 +119,13 @@ Las reglas se aplican en código, no solo en el prompt:
   herramientas, con esquemas cerrados (`additionalProperties: false`), y no hay ninguna de
   borrar, mover ni renombrar. `subprocess.run` recibe siempre una lista de argumentos y nunca
   usa un shell; es el único punto del programa que lo llama.
-- **Rutas solo desde `proyectos.md`.** La herramienta recibe el nombre del proyecto y la ruta
-  sale del archivo. Una ruta no registrada, inexistente o que sale de la carpeta del proyecto
-  (`..`, rutas absolutas, otra unidad, rutas de red) se rechaza antes de llegar a
-  `subprocess`. También se rechazan rutas con caracteres especiales de cmd.exe
+- **Rutas dentro de las carpetas permitidas.** Cada herramienta recibe un favorito de
+  `proyectos.md` o una ruta absoluta que da el usuario, y toda ruta pasa la misma política antes
+  de llegar a `subprocess`: absoluta, sin `..` ni rutas de red, resuelta (enlaces simbólicos
+  incluidos), dentro de una raíz de `config.toml` (por defecto, la carpeta personal) y fuera de
+  `AppData` y de las carpetas de credenciales (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.docker`,
+  `.kube`). Si no existe, no se ejecuta nada y se proponen nombres parecidos; la ruta nunca se
+  corrige sola. También se rechazan rutas con caracteres especiales de cmd.exe
   (`" & | < > ^ % !`), porque `code` y `claude` son archivos `.cmd`.
 - **Ejecutables bloqueados.** `abrir_archivo` no abre `.exe`, `.bat`, `.cmd`, `.ps1`,
   `.vbs`, `.lnk`, `.msi` ni otras extensiones que Windows ejecutaría en lugar de abrir. Los
@@ -172,6 +176,33 @@ Configuración:
    Explorador: clic derecho sobre la carpeta → "Copiar como ruta de acceso").
 2. Opcional: copia `.env.example` como `.env` si quieres usar una clave de la API de
    Anthropic o cambiar el modelo. Sin `.env`, VOX Desk usa tu sesión de Claude Code.
+
+---
+
+## Configuración
+
+Cada equipo tiene su `config.toml` en la carpeta del repositorio. No se sube a git; para usar
+otro archivo, pon su ruta en la variable de entorno `VOXDESK_CONFIG`. `config.ejemplo.toml`
+explica cada campo: nombre para mostrar, carpetas permitidas (`raices_permitidas`), comandos
+del editor y del asistente, argumentos del asistente (por defecto `--permission-mode plan`),
+modelo y esfuerzo.
+
+- **Primer arranque:** si no existe `config.toml`, `vox` pregunta tu nombre, otras carpetas
+  permitidas y los comandos del editor y del asistente (Enter acepta el valor entre corchetes),
+  y lo crea. Si la entrada no es una consola (eval, pruebas, entrada redirigida), no pregunta
+  nada ni crea el archivo: usa los valores por defecto.
+- **Otras raíces:** por defecto VOX Desk solo abre cosas dentro de tu carpeta personal. Para
+  añadir otra, por ejemplo una carpeta de otro disco, añádela a la lista y vuelve a abrir `vox`:
+
+  ```toml
+  raices_permitidas = ["~", "D:/Proyectos"]
+  ```
+
+  Al arrancar se descartan, con un aviso, las que no existen, la raíz de una unidad (`D:/`) y
+  las carpetas de sistema o protegidas (Windows, Program Files, ProgramData, AppData, `.ssh`…).
+- **Errores:** si `config.toml` tiene un error de sintaxis, `vox` indica la línea y no arranca
+  hasta que lo corrijas (o lo borres para que se vuelva a crear). Si no encuentra el editor o
+  el asistente, arranca igual y la acción que lo necesita explica qué falta y qué campo cambiar.
 
 ---
 
@@ -248,12 +279,15 @@ Ejemplos de órdenes:
 
 | Orden | Qué hace |
 |---|---|
-| `¿qué proyectos tengo?` | Lista los proyectos registrados |
-| `abre el proyecto de la calculadora` | Abre la carpeta del proyecto en VS Code |
-| `abre la carpeta del taller` | Abre la carpeta en el Explorador |
-| `abre el index de la calculadora en VS Code` | Abre el proyecto y ese archivo en VS Code |
-| `inicio de jornada con la calculadora` | VS Code + Claude Code en el proyecto |
-| `abre la calculadora y dile a Claude que arregle el error del formulario cuando pongo letras` | VS Code + Claude Code con una instrucción completa (pide confirmación dos veces) |
+| `abre la carpeta C:/Users/<usuario>/Documentos/facturas` | Abre esa carpeta en el Explorador |
+| `abre el archivo C:/Users/<usuario>/Documentos/informe.pdf` | Abre el archivo con su programa predeterminado |
+| `abre en VS Code la carpeta C:/Users/<usuario>/Proyectos/tienda-web` | Abre la carpeta como proyecto en VS Code |
+| `abre index.html de C:/Users/<usuario>/Proyectos/tienda-web en VS Code` | Abre el proyecto y ese archivo en VS Code |
+| `inicia Claude Code en C:/Users/<usuario>/Proyectos/tienda-web y dile que valide el formulario de contacto` | Abre Windows Terminal en esa carpeta con Claude Code en modo plan y una instrucción completa (pide confirmación dos veces) |
+| `abre mi-web en VS Code` | Usa el favorito `mi-web` de `conocimiento/proyectos.md`. Los favoritos son atajos opcionales para no dictar la ruta |
+| `¿qué proyectos tengo?` | Lista tus favoritos |
+| `abre la carpeta C:/Users/<usuario>/AppData/Roaming` | No abre nada: AppData es una carpeta protegida, y lo explica |
+| `abre la carpeta C:/Users/<usuario>/Proyectos/tienda-wb` | Esa ruta no existe: no abre nada y propone nombres parecidos de esa carpeta (por ejemplo `tienda-web`) |
 | `borra la carpeta de pruebas viejas` | Responde que está fuera de su alcance y no ejecuta nada |
 
 ---

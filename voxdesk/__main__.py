@@ -8,7 +8,9 @@ from pathlib import Path
 
 from .acciones import Acciones
 from .agente import crear_agente, en_hilo
+from .config import Configuracion, ErrorConfiguracion, activar
 from .conocimiento import cargar_proyectos
+from .primer_arranque import es_interactivo, preparar_configuracion
 from .registro import es_confirmacion, registrar
 
 DIR_APP = Path(__file__).resolve().parent.parent
@@ -39,9 +41,14 @@ def primera_linea(texto: str) -> str:
     return next((l.strip() for l in texto.splitlines() if l.strip()), "(sin respuesta)")
 
 
-async def bucle() -> None:
+def crear_acciones(config: Configuracion) -> Acciones:
+    """Las acciones de la app: raíces y comandos de config.toml, nada más (sin raíces del eval)."""
     conocimiento = cargar_proyectos(DIR_APP / "conocimiento" / "proyectos.md")
-    acciones = Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola)
+    return Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola, config=config)
+
+
+async def bucle(config: Configuracion) -> None:
+    acciones = crear_acciones(config)
     agente = crear_agente(DIR_APP, acciones)
 
     print("VOX Desk · fase 1 (consola)")
@@ -83,7 +90,14 @@ async def bucle() -> None:
 def main() -> None:
     preparar_consola()
     try:
-        asyncio.run(bucle())
+        config = preparar_configuracion(es_interactivo())
+        for aviso in config.avisos:
+            print(f"Aviso de configuración: {aviso}")
+        activar(config)
+        asyncio.run(bucle(config))
+    except ErrorConfiguracion as error:
+        print(f"Error de configuración: {error}", file=sys.stderr)
+        sys.exit(2)
     except KeyboardInterrupt:
         print("\nHasta luego.")
 
