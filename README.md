@@ -172,13 +172,71 @@ Configuración:
 
 ---
 
+## Inicio rápido: comando vox
+
+Escribir `vox` en PowerShell abre VOX Desk desde cualquier carpeta, sin activar el `.venv`.
+
+**Instalación** (una sola vez, en PowerShell, desde la raíz del repositorio):
+
+1. Crea el `.venv` e instala VOX Desk en modo editable. Esto instala sus dependencias y crea el
+   comando `vox` definido en `pyproject.toml`. Si ya tienes el `.venv`, basta con la segunda
+   línea.
+
+   ```powershell
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -e .
+   ```
+
+2. Abre tu perfil de PowerShell (se crea vacío si no existe; si existe, no se borra nada):
+
+   ```powershell
+   if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force | Out-Null }
+   notepad $PROFILE
+   ```
+
+3. Añade al final esta función, cambia `<ruta-del-repo>` por la ruta de la carpeta del
+   repositorio y guarda:
+
+   ```powershell
+   function vox {
+       $exe = "<ruta-del-repo>\.venv\Scripts\vox.exe"
+       if (-not (Test-Path -LiteralPath $exe)) {
+           Write-Error "No encuentro $exe. Reinstala VOX Desk desde la carpeta del repositorio con: .\.venv\Scripts\python.exe -m pip install -e ."
+           return
+       }
+       & $exe @args
+   }
+   ```
+
+   Si la ruta tiene tildes o eñes, guarda el perfil como "UTF-8 con BOM": Windows PowerShell
+   5.1 lee los archivos sin BOM con otra codificación y no encontraría la ruta.
+
+**Uso:** abre una ventana nueva de PowerShell, escribe `vox` en cualquier carpeta, prueba con
+`¿qué proyectos tengo?` y termina con `salir`.
+
+**Límites:**
+
+- Solo funciona en PowerShell, que es el que carga `$PROFILE`; no en cmd ni en Git Bash. En
+  VS Code, elige PowerShell como terminal.
+- Si recreas el `.venv`, repite `.\.venv\Scripts\python.exe -m pip install -e .`.
+
+**Solución de problemas:**
+
+- `Get-Command vox` debe responder `Function`. Si no, el perfil no se cargó.
+- En las ventanas que ya estaban abiertas, carga el perfil con `. $PROFILE`.
+- Si PowerShell dice que la ejecución de scripts está deshabilitada, permite los scripts
+  locales con `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+---
+
 ## Uso
 
 ```powershell
 .\.venv\Scripts\python.exe -m voxdesk
 ```
 
-Atajo: tras instalar el paquete en modo editable (`.\.venv\Scripts\python.exe -m pip install -e .`), el comando `vox` de `pyproject.toml` hace lo mismo; para usarlo desde cualquier carpeta sin activar el `.venv`, define en tu perfil de PowerShell (`$PROFILE`) una función `vox` que llame a la ruta absoluta de `.venv\Scripts\vox.exe`.
+Si configuraste el comando `vox`, basta con escribir `vox` en cualquier carpeta (ver
+[Inicio rápido: comando vox](#inicio-rápido-comando-vox)).
 
 Escribe una orden y pulsa Enter. VOX Desk responde con "Entendí / Plan / ¿Confirmas?";
 contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar. `salir` termina.
