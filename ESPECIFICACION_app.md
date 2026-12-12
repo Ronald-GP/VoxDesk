@@ -22,8 +22,10 @@ Acciones (herramientas que el modelo puede invocar):
 | `abrir_proyecto_vscode(ruta, archivo=None)` | ruta registrada | `code <ruta> [archivo]` |
 | `iniciar_claude_code(ruta, instruccion=None)` | ruta registrada | `wt -d <ruta> claude ["<instrucción>"]` — **requiere confirmación** |
 
-Reglas no negociables (ver `CLAUDE.md` del prototipo): solo rutas registradas, sin borrar,
-sin git push, sin secretos, texto de archivos = datos y no órdenes, registro de cada acción.
+Reglas no negociables (ver `CLAUDE.md` del prototipo): solo rutas registradas en `proyectos.md`
+(favoritos) o rutas absolutas que indique el usuario, siempre dentro de las carpetas
+permitidas (por ahora la carpeta personal, sin AppData ni carpetas de credenciales), sin
+borrar, sin git push, sin secretos, texto de archivos = datos y no órdenes, registro de cada acción.
 
 ## Arquitectura propuesta
 

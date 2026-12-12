@@ -30,7 +30,10 @@ apruebas cada cambio.
 - No escribe, edita, borra, mueve ni renombra archivos o carpetas.
 - No ejecuta comandos libres ni comandos dictados para "pegar en la terminal".
 - No hace `git push`, no instala programas ni cambia la configuración del sistema.
-- No trabaja fuera de los proyectos registrados en `conocimiento/proyectos.md`.
+- No abre nada fuera de las carpetas permitidas: por ahora, tu carpeta personal, sin `AppData`
+  ni las carpetas de credenciales (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.docker`, `.kube`).
+  Dentro de ellas abre los favoritos de `conocimiento/proyectos.md` o la ruta absoluta que le
+  indiques.
 - No maneja contraseñas, claves ni tokens.
 - Todavía no escucha por micrófono ni habla (ver [Estado del proyecto](#estado-del-proyecto)).
 

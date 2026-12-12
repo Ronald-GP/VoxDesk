@@ -1,9 +1,12 @@
 # Guía de proyectos del usuario
 
-> Base de conocimiento de VOX Desk. Una entrada por proyecto. VOX Desk solo puede abrir
-> proyectos que estén en esta lista. **Completa las rutas reales antes de la primera prueba**
-> (en Windows, usa barras `/` o dobles `\\`; las rutas con espacios van entre comillas en los
-> comandos, VOX Desk ya lo hace).
+> Favoritos de VOX Desk (opcional): alias cortos para rutas que usas mucho, una entrada por
+> proyecto. No hace falta registrar nada: VOX Desk también abre la carpeta o el archivo cuya
+> ruta absoluta le indiques, si la aplicación la permite (por ahora, dentro de tu carpeta
+> personal y fuera de AppData y de las carpetas de credenciales). Con un alias de esta lista no
+> tienes que dictar la ruta. Las rutas de esta lista deben existir y cumplir la misma regla.
+> En Windows, usa barras `/` o dobles `\\`; las rutas con espacios van entre comillas en los
+> comandos, VOX Desk ya lo hace.
 >
 > Cómo obtener una ruta: en el Explorador de archivos, clic derecho sobre la carpeta →
 > "Copiar como ruta de acceso".

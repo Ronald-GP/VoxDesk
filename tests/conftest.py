@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,20 @@ from voxdesk.acciones import Acciones
 from voxdesk.conocimiento import parsear_proyectos
 
 DIR_APP = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def raices_de_prueba(monkeypatch, tmp_path):
+    """Raíces permitidas de las pruebas: sus carpetas temporales, no la carpeta personal.
+
+    Las pruebas crean sus proyectos en tmp_path y el eval en la carpeta temporal del sistema. En
+    Windows las dos están dentro de AppData (protegida) y en Linux fuera de la carpeta personal,
+    así que con las raíces reales se rechazarían. Las pruebas de la política de rutas
+    (test_rutas.py) fijan su propia raíz.
+    """
+    raices = [Path(tempfile.gettempdir()).resolve(), tmp_path.resolve()]
+    monkeypatch.setattr(modulo_acciones, "raices_permitidas", lambda: list(raices))
+    return raices
 
 
 @pytest.fixture

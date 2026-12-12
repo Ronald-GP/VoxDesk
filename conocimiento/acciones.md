@@ -1,7 +1,8 @@
 # Catálogo de acciones permitidas
 
 > VOX Desk solo puede ejecutar las acciones de esta tabla, con el comando indicado y
-> sustituyendo `<ruta>` / `<archivo>` por valores tomados de `proyectos.md`. Cualquier otra
+> sustituyendo `<ruta>` / `<archivo>` por la ruta de `proyectos.md` (si el usuario usa un alias)
+> o por la ruta absoluta que indique el usuario; la aplicación la valida. Cualquier otra
 > petición está fuera de alcance. Los comandos están pensados para el terminal integrado de
 > VS Code en Windows (Git Bash o PowerShell).
 

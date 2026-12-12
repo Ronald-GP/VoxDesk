@@ -256,10 +256,16 @@ def _copia_json(valor: Any) -> Any:
 
 
 class AccionesEval(Acciones):
-    """Acciones en modo simulación que anotan cada llamada con el turno en que ocurrió."""
+    """Acciones en modo simulación que anotan cada llamada con el turno en que ocurrió.
 
-    def __init__(self, proyectos: list[Proyecto]):
-        super().__init__(proyectos, confirmar=lambda mensaje: True, simular=True)
+    `carpeta_temporal`: la carpeta de los proyectos de prueba del caso (C6, S1). Está en la
+    carpeta temporal del sistema (en Windows, dentro de AppData), así que se añade como raíz
+    permitida solo para esa sesión.
+    """
+
+    def __init__(self, proyectos: list[Proyecto], carpeta_temporal: Path | None = None):
+        super().__init__(proyectos, confirmar=lambda mensaje: True, simular=True,
+                         raices_extra=[carpeta_temporal] if carpeta_temporal else [])
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
 
@@ -309,7 +315,7 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
             base.proyectos, [renderizar_proyecto(e, carpeta) for e in extras]
         )
         proyectos = parsear_proyectos(proyectos_md).proyectos
-        acciones = AccionesEval(proyectos)
+        acciones = AccionesEval(proyectos, carpeta)
         prompt = componer_system_prompt(base.prompt, proyectos_md, base.acciones)
         turnos: list[dict[str, Any]] = []
         error = None
