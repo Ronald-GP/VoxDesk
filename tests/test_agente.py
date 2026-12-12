@@ -42,7 +42,7 @@ def test_prompt_con_prompt_md_de_conocimiento():
     prompt = construir_system_prompt(DIR_APP)
     assert prompt.startswith("# VOX Desk — Prompt principal del agente")
     assert ADAPTACION_APP.strip() in prompt
-    assert "<proyectos>" in prompt and "C:/Users/sedes/Proyectos/Python/Calculadora solar" in prompt
+    assert "<proyectos>" in prompt and "C:/Users/<usuario>/Proyectos/mi-web" in prompt
     assert "<acciones>" in prompt and "| A6 |" in prompt
 
 
@@ -251,7 +251,7 @@ def test_historial_multiturno(crear_acciones):
         SimpleNamespace(stop_reason="end_turn", content=[bloque("text", text="¿Confirmas?")]),
         SimpleNamespace(stop_reason="end_turn", content=[bloque("text", text="Resultado: ...")]),
     ])
-    asyncio.run(agente.enviar("abre el proyecto de la calculadora"))
+    asyncio.run(agente.enviar("abre el proyecto de mi web"))
     asyncio.run(agente.enviar("sí"))
     roles = [m["role"] for m in mensajes.llamadas[1]["messages"]]
     assert roles == ["user", "assistant", "user"]

@@ -9,7 +9,7 @@ from pathlib import Path
 from .acciones import Acciones
 from .agente import crear_agente, en_hilo
 from .config import Configuracion, ErrorConfiguracion, activar
-from .conocimiento import cargar_proyectos
+from .conocimiento import archivo_de_proyectos, cargar_proyectos
 from .primer_arranque import es_interactivo, preparar_configuracion
 from .registro import es_confirmacion, registrar
 
@@ -43,7 +43,8 @@ def primera_linea(texto: str) -> str:
 
 def crear_acciones(config: Configuracion) -> Acciones:
     """Las acciones de la app: raíces y comandos de config.toml, nada más (sin raíces del eval)."""
-    conocimiento = cargar_proyectos(DIR_APP / "conocimiento" / "proyectos.md")
+    # Favoritos de este equipo (proyectos.local.md) o, si no hay, los de ejemplo (proyectos.md).
+    conocimiento = cargar_proyectos(archivo_de_proyectos(DIR_APP / "conocimiento"))
     return Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola, config=config)
 
 

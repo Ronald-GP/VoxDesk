@@ -1,4 +1,4 @@
-"""Lectura de proyectos.md y resolución de alias."""
+"""Lectura de proyectos.md (o proyectos.local.md) y resolución de alias."""
 
 from __future__ import annotations
 
@@ -6,36 +6,50 @@ from pathlib import Path
 
 import pytest
 
+from voxdesk import __main__ as modulo_main
+from voxdesk import conocimiento as modulo_conocimiento
+from voxdesk.agente import construir_system_prompt
 from voxdesk.conocimiento import (
+    archivo_de_proyectos,
     cargar_proyectos,
     leer_texto,
     normalizar,
     parsear_proyectos,
     resolver,
 )
+from voxdesk.config import Configuracion
+from voxdesk.eval import cargar_conocimiento
 
 DIR_APP = Path(__file__).resolve().parent.parent
+EJEMPLOS = DIR_APP / "conocimiento" / "proyectos.md"
 
 
 @pytest.fixture(scope="module")
 def reales():
-    return cargar_proyectos(DIR_APP / "conocimiento" / "proyectos.md")
+    """Los favoritos versionados: solo ejemplos genéricos."""
+    return cargar_proyectos(EJEMPLOS)
 
 
-def test_proyectos_reales_sin_plantilla(reales):
-    assert [p.nombre for p in reales.proyectos] == [
-        "Calculadora solar", "VOX Desk", "Taller de Ingeniería en Prompts",
-    ]
+def test_proyectos_de_ejemplo_sin_plantilla(reales):
+    assert [p.nombre for p in reales.proyectos] == ["Mi web", "Mi app"]
 
 
-def test_ruta_y_archivo_de_la_calculadora(reales):
-    calculadora = reales.proyectos[0]
-    assert calculadora.ruta == "C:/Users/sedes/Proyectos/Python/Calculadora solar"
-    assert calculadora.archivo_principal == "index.html"
-    assert "calculadora sedeste" in calculadora.alias
-    assert calculadora.notas.startswith("Proyecto web en HTML y JavaScript")
-    assert "index.html" in calculadora.notas
-    assert "Proyecto en Python" not in calculadora.notas
+def test_ruta_y_archivo_de_mi_web(reales):
+    web = reales.proyectos[0]
+    assert web.ruta == "C:/Users/<usuario>/Proyectos/mi-web"
+    assert web.archivo_principal == "index.html"
+    assert "mi-web" in web.alias
+    assert web.notas.startswith("Proyecto web en HTML y JavaScript")
+    assert "index.html" in web.notas
+
+
+def test_ejemplos_sin_datos_de_este_equipo(reales):
+    """Las rutas de proyectos.md son genéricas: ni el usuario ni la carpeta personal del equipo."""
+    texto = EJEMPLOS.read_text(encoding="utf-8")
+    assert Path.home().name not in texto
+    assert Path.home().as_posix() not in texto
+    for proyecto in reales.proyectos:
+        assert proyecto.ruta.startswith("C:/Users/<usuario>/Proyectos/")
 
 
 def test_rutina_inicio_de_jornada(reales):
@@ -51,28 +65,28 @@ def test_ruta_ignora_notas_fuera_de_los_backticks(proyectos_md, carpetas):
 
 
 @pytest.mark.parametrize("texto", [
-    "la calculadora",
-    "Calculadora Solar",
-    "calculadora sedeste",
-    "CALCULADORA",
-    "abre el proyecto de la calculadora",
-    "app de dimensionamiento",
+    "mi-web",
+    "Mi Web",
+    "la web",
+    "MI-WEB",
+    "abre el proyecto de mi web",
+    "quiero trabajar en mi web",
 ])
-def test_alias_de_la_calculadora(reales, texto):
-    assert [p.nombre for p in resolver(texto, reales.proyectos)] == ["Calculadora solar"]
+def test_alias_de_mi_web(reales, texto):
+    assert [p.nombre for p in resolver(texto, reales.proyectos)] == ["Mi web"]
 
 
 @pytest.mark.parametrize("texto, esperado", [
-    ("vox desk", "VOX Desk"),
-    ("el asistente", "VOX Desk"),
-    ("taller de ingenieria en prompts", "Taller de Ingeniería en Prompts"),
-    ("abre la carpeta del taller", "Taller de Ingeniería en Prompts"),
+    ("mi app", "Mi app"),
+    ("mi-app", "Mi app"),
+    ("abre la app en vs code", "Mi app"),
+    ("la app", "Mi app"),
 ])
 def test_otros_alias(reales, texto, esperado):
     assert [p.nombre for p in resolver(texto, reales.proyectos)] == [esperado]
 
 
-@pytest.mark.parametrize("texto", ["proyecto inexistente", "", "calculad", "voxdesktop"])
+@pytest.mark.parametrize("texto", ["proyecto inexistente", "", "mi-we", "miwebsite"])
 def test_sin_coincidencias(reales, texto):
     assert resolver(texto, reales.proyectos) == []
 
@@ -83,3 +97,84 @@ def test_normalizar():
 
 def test_leer_texto_inexistente(tmp_path):
     assert leer_texto(tmp_path / "no-existe.md") is None
+
+
+# ---------------------------------------------------------------- proyectos.local.md
+
+LOCAL = """# Favoritos de este equipo
+
+## Proyectos
+
+### Tienda
+- **Alias:** mi-tienda, la tienda
+- **Ruta:** `{ruta}`
+- **Descripción:** Favorito local de prueba.
+"""
+
+
+@pytest.fixture
+def app_local(tmp_path, monkeypatch):
+    """Copia mínima de la app con proyectos.md de ejemplo y el nombre real de proyectos.local.md
+    (la fixture automática de conftest.py lo cambia para que no se lea el del equipo)."""
+    monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.md")
+    carpeta = tmp_path / "conocimiento"
+    carpeta.mkdir()
+    for nombre in ("PROMPT.md", "proyectos.md", "acciones.md"):
+        (carpeta / nombre).write_bytes((DIR_APP / "conocimiento" / nombre).read_bytes())
+    tienda = tmp_path / "tienda"
+    tienda.mkdir()
+    return tmp_path, carpeta, tienda
+
+
+def _crear_local(carpeta: Path, tienda: Path) -> Path:
+    local = carpeta / "proyectos.local.md"
+    local.write_text(LOCAL.format(ruta=tienda.as_posix()), encoding="utf-8")
+    return local
+
+
+def test_con_proyectos_local_se_usan_sus_alias(app_local):
+    _, carpeta, tienda = app_local
+    local = _crear_local(carpeta, tienda)
+    assert archivo_de_proyectos(carpeta) == local
+    proyectos = cargar_proyectos(archivo_de_proyectos(carpeta)).proyectos
+    assert [p.nombre for p in resolver("abre mi-tienda", proyectos)] == ["Tienda"]
+    assert resolver("mi-web", proyectos) == []  # los ejemplos no se mezclan
+
+
+def test_sin_proyectos_local_se_usan_los_de_proyectos_md(app_local):
+    _, carpeta, _ = app_local
+    assert archivo_de_proyectos(carpeta) == carpeta / "proyectos.md"
+    proyectos = cargar_proyectos(archivo_de_proyectos(carpeta)).proyectos
+    assert [p.nombre for p in resolver("mi-web", proyectos)] == ["Mi web"]
+    assert resolver("mi-tienda", proyectos) == []
+
+
+def test_app_prompt_y_eval_usan_proyectos_local(app_local, monkeypatch):
+    dir_app, carpeta, tienda = app_local
+    _crear_local(carpeta, tienda)
+    prompt = construir_system_prompt(dir_app)
+    assert "### Tienda" in prompt and "### Mi web" not in prompt
+    monkeypatch.setattr(modulo_main, "DIR_APP", dir_app)
+    acciones = modulo_main.crear_acciones(Configuracion())
+    herramienta = next(h for h in acciones.herramientas() if h["name"] == "abrir_carpeta")
+    assert herramienta["input_schema"]["properties"]["proyecto"]["enum"] == ["Tienda"]
+    assert "### Tienda" in cargar_conocimiento(carpeta).proyectos
+
+
+def test_versiones_congeladas_no_usan_proyectos_local(app_local):
+    """Sin proyectos.local.md en la carpeta (versiones/v1, versiones/v2), el eval lee
+    proyectos.md tal cual."""
+    _, carpeta, _ = app_local
+    assert cargar_conocimiento(carpeta).proyectos == (carpeta / "proyectos.md").read_text(
+        encoding="utf-8")
+
+
+def test_las_pruebas_no_leen_el_proyectos_local_real():
+    """La fixture automática de conftest.py: nunca se usa conocimiento/proyectos.local.md."""
+    assert archivo_de_proyectos(DIR_APP / "conocimiento") == EJEMPLOS
+    assert EJEMPLOS.read_text(encoding="utf-8") in construir_system_prompt(DIR_APP)
+
+
+def test_proyectos_local_esta_en_gitignore():
+    lineas = (DIR_APP / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "conocimiento/proyectos.local.md" in lineas

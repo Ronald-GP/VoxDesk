@@ -10,6 +10,10 @@
 >
 > Cómo obtener una ruta: en el Explorador de archivos, clic derecho sobre la carpeta →
 > "Copiar como ruta de acceso".
+>
+> Las entradas de este archivo son ejemplos. Para tus favoritos, copia este archivo como
+> `proyectos.local.md` en esta misma carpeta (git lo ignora) y edítalo: si existe, VOX Desk lo
+> usa en lugar de este.
 
 ## Convenciones
 
@@ -23,26 +27,19 @@
 
 ## Proyectos
 
-### Calculadora solar
-- **Alias:** calculadora, la calculadora, calculadora solar, calculadora sedeste, app de dimensionamiento
-- **Ruta:** `C:/Users/sedes/Proyectos/Python/Calculadora solar`
-- **Descripción:** Calculadora de dimensionamiento de sistemas fotovoltaicos (híbrido y On-Grid), empaquetada como APK Android.
+### Mi web
+- **Alias:** mi-web, mi web, la web
+- **Ruta:** `C:/Users/<usuario>/Proyectos/mi-web`
+- **Descripción:** Sitio web de ejemplo.
 - **Archivo principal:** `index.html`
-- **Notas para Claude Code:** Proyecto web en HTML y JavaScript (no es Python); el archivo principal es `index.html`. No modificar las fórmulas de cálculo sin que el usuario lo pida expresamente; mostrar los cambios antes de aplicarlos.
+- **Notas para Claude Code:** Proyecto web en HTML y JavaScript; el archivo principal es `index.html`. No modificar el diseño sin que el usuario lo pida expresamente; mostrar los cambios antes de aplicarlos.
 
-### VOX Desk
-- **Alias:** vox, vox desk, el asistente, voxdesk
-- **Ruta:** `C:/Users/sedes/OneDrive/Desktop/Taller Ingeniería de prompts/voxdesk`
-- **Descripción:** Este mismo agente (prototipo del Hito 2 del Taller de Ingeniería en Prompts).
-- **Archivo principal:** `CLAUDE.md`
-- **Notas para Claude Code:** Solo editar los archivos de `conocimiento/` cuando el usuario lo pida.
-
-### Taller de Ingeniería en Prompts
-- **Alias:** taller, carpeta del taller, tareas del itla, el curso
-- **Ruta:** `C:/Users/sedes/OneDrive/Desktop/Taller Ingeniería de prompts`
-- **Descripción:** Documentos y entregas del taller (Hito 1, Hito 2, presentaciones del docente).
-- **Archivo principal:** `Hito 1 Proyecto Final VOX Desk.pdf`
-- **Notas para Claude Code:** Carpeta de documentos, no de código. Abrir, no modificar.
+### Mi app
+- **Alias:** mi-app, mi app, la app
+- **Ruta:** `C:/Users/<usuario>/Proyectos/mi-app`
+- **Descripción:** Aplicación de ejemplo en Python.
+- **Archivo principal:** `main.py`
+- **Notas para Claude Code:** Proyecto en Python. No modificar las pruebas sin que el usuario lo pida; mostrar los cambios antes de aplicarlos.
 
 ### (Plantilla — copia y completa)
 - **Alias:**

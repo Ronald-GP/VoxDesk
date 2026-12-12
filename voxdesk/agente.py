@@ -19,7 +19,7 @@ from dotenv import dotenv_values
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
 # Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
 from .config import ESFUERZO_POR_DEFECTO, ESFUERZOS, MODELO_POR_DEFECTO
-from .conocimiento import leer_texto
+from .conocimiento import archivo_de_proyectos, leer_texto
 
 MAX_TOKENS = 16000
 MAX_PASOS = 10
@@ -74,6 +74,8 @@ def extraer_reglas_no_negociables(especificacion: str) -> str | None:
 def construir_system_prompt(dir_app: Path) -> str:
     """conocimiento/PROMPT.md (o las reglas de la especificación) + proyectos.md + acciones.md.
 
+    Los favoritos son proyectos.local.md si existe y, si no, proyectos.md.
+
     El prompt no se llama CLAUDE.md a propósito: Claude Code carga automáticamente los
     CLAUDE.md de las carpetas en las que trabaja, y no debe convertirse en VOX Desk al
     trabajar en este repositorio.
@@ -90,7 +92,7 @@ def construir_system_prompt(dir_app: Path) -> str:
             "VS Code y Claude Code. Responde siempre en español y de forma breve.\n\n" + reglas
         )
 
-    proyectos = leer_texto(conocimiento / "proyectos.md")
+    proyectos = leer_texto(archivo_de_proyectos(conocimiento))
     acciones = leer_texto(conocimiento / "acciones.md")
     if proyectos is None or acciones is None:
         raise FileNotFoundError("Faltan conocimiento/proyectos.md o conocimiento/acciones.md.")

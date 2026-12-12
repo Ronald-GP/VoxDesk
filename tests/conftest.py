@@ -13,6 +13,7 @@ import pytest
 
 from voxdesk import acciones as modulo_acciones
 from voxdesk import config as modulo_config
+from voxdesk import conocimiento as modulo_conocimiento
 from voxdesk.acciones import Acciones
 from voxdesk.conocimiento import parsear_proyectos
 
@@ -33,6 +34,10 @@ def raices_de_prueba(monkeypatch, tmp_path):
     # Ninguna prueba lee el config.toml real del equipo ni hereda una configuración activada.
     monkeypatch.setenv(modulo_config.VARIABLE_ENTORNO, str(tmp_path / "sin-config.toml"))
     monkeypatch.setattr(modulo_config, "_activa", None)
+    # Ninguna prueba lee los favoritos reales de este equipo (conocimiento/proyectos.local.md):
+    # con este nombre nunca existe. Las pruebas de proyectos.local.md lo restauran en su carpeta
+    # temporal.
+    monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.nunca-en-pruebas.md")
     return raices
 
 

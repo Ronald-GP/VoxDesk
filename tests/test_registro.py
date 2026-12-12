@@ -13,13 +13,13 @@ MOMENTO = datetime(2026, 12, 3, 10, 15, 2)
 
 def test_crea_el_archivo_y_anade_lineas(tmp_path):
     log = tmp_path / "registro" / "acciones.log"
-    registrar(log, "abre la calculadora", "abrir_proyecto_vscode(proyecto='Calculadora solar')",
+    registrar(log, "abre mi web", "abrir_proyecto_vscode(proyecto='Mi web')",
               "hecho: code ...", momento=MOMENTO)
     registrar(log, "¿qué proyectos tengo?", "listar_proyectos()", "Proyectos...", momento=MOMENTO)
     lineas = log.read_text(encoding="utf-8").splitlines()
     assert lineas == [
-        "2026-12-03 10:15:02 | orden: abre la calculadora | "
-        "acción: abrir_proyecto_vscode(proyecto='Calculadora solar') | resultado: hecho: code ...",
+        "2026-12-03 10:15:02 | orden: abre mi web | "
+        "acción: abrir_proyecto_vscode(proyecto='Mi web') | resultado: hecho: code ...",
         "2026-12-03 10:15:02 | orden: ¿qué proyectos tengo? | acción: listar_proyectos() | "
         "resultado: Proyectos...",
     ]
@@ -41,7 +41,7 @@ def test_no_guarda_claves_de_api(tmp_path):
 
 @pytest.mark.parametrize("texto, esperado", [
     ("sí", True), ("Si", True), ("sí.", True), ("no", True), ("ok", True),
-    ("abre la calculadora", False), ("sí, pero en el taller", False),
+    ("abre mi web", False), ("sí, pero en mi app", False),
 ])
 def test_es_confirmacion(texto, esperado):
     assert es_confirmacion(texto) is esperado

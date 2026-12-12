@@ -7,6 +7,11 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Favoritos: proyectos.md (versionado) solo trae ejemplos genéricos; los de cada equipo van en
+# proyectos.local.md, que git ignora. Si existe, se usa en lugar de proyectos.md.
+PROYECTOS = "proyectos.md"
+PROYECTOS_LOCAL = "proyectos.local.md"
+
 _CAMPO = re.compile(r"^-\s+\*\*(?P<clave>[^*]+?):\*\*\s*(?P<valor>.*)$")
 _ENTRE_BACKTICKS = re.compile(r"`([^`]*)`")
 
@@ -102,6 +107,14 @@ def parsear_proyectos(texto: str) -> Conocimiento:
     return conocimiento
 
 
+def archivo_de_proyectos(carpeta: Path) -> Path:
+    """proyectos.local.md de la carpeta si existe (favoritos de este equipo, fuera de git); si
+    no, proyectos.md (favoritos de ejemplo)."""
+    carpeta = Path(carpeta)
+    local = carpeta / PROYECTOS_LOCAL
+    return local if local.is_file() else carpeta / PROYECTOS
+
+
 def cargar_proyectos(ruta_md: Path) -> Conocimiento:
     return parsear_proyectos(Path(ruta_md).read_text(encoding="utf-8"))
 
@@ -116,7 +129,7 @@ def resolver(texto: str, proyectos: list[Proyecto]) -> list[Proyecto]:
     """Proyectos cuyo nombre o alias coincide con el texto.
 
     Primero busca coincidencia exacta (sin mayúsculas ni tildes); si no hay, busca nombres o
-    alias que aparezcan como palabras dentro del texto ("abre el proyecto de la calculadora").
+    alias que aparezcan como palabras dentro del texto ("abre el proyecto de mi web").
     """
     buscado = normalizar(texto)
     exactos = [

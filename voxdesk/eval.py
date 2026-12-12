@@ -39,7 +39,7 @@ from . import __version__
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
 from .agente import componer_system_prompt, crear_agente
 from .config import ErrorConfiguracion, activar, cargar_configuracion
-from .conocimiento import Proyecto, normalizar, parsear_proyectos
+from .conocimiento import PROYECTOS, Proyecto, archivo_de_proyectos, normalizar, parsear_proyectos
 
 DIR_APP = Path(__file__).resolve().parent.parent
 CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos.json"
@@ -102,14 +102,18 @@ def resolver_carpeta(valor: str | Path) -> Path:
 
 
 def cargar_conocimiento(carpeta: str | Path) -> BaseConocimiento:
-    """Lee PROMPT.md, proyectos.md y acciones.md. Si falta alguno no hay sustituto: error."""
+    """Lee PROMPT.md, proyectos.md y acciones.md. Si falta alguno no hay sustituto: error.
+
+    Como la app, usa proyectos.local.md en lugar de proyectos.md si existe en la carpeta (las
+    versiones congeladas no lo tienen).
+    """
     carpeta = resolver_carpeta(carpeta)
-    faltan = [n for n in ARCHIVOS_CONOCIMIENTO if not (carpeta / n).is_file()]
+    archivos = [archivo_de_proyectos(carpeta) if n == PROYECTOS else carpeta / n
+                for n in ARCHIVOS_CONOCIMIENTO]
+    faltan = [n for n, a in zip(ARCHIVOS_CONOCIMIENTO, archivos) if not a.is_file()]
     if faltan:
         raise FileNotFoundError(f"Faltan en {carpeta}: {', '.join(faltan)}")
-    prompt, proyectos, acciones = (
-        (carpeta / n).read_text(encoding="utf-8") for n in ARCHIVOS_CONOCIMIENTO
-    )
+    prompt, proyectos, acciones = (a.read_text(encoding="utf-8") for a in archivos)
     return BaseConocimiento(carpeta, prompt, proyectos, acciones)
 
 

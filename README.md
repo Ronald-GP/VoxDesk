@@ -212,6 +212,9 @@ modelo y esfuerzo.
   permitidas y los comandos del editor y del asistente (Enter acepta el valor entre corchetes),
   y lo crea. Si la entrada no es una consola (eval, pruebas, entrada redirigida), no pregunta
   nada ni crea el archivo: usa los valores por defecto.
+- **Favoritos propios:** `conocimiento/proyectos.md` solo trae ejemplos. Cópialo como
+  `conocimiento/proyectos.local.md` (git lo ignora) y escribe ahí tus proyectos con su alias y
+  su ruta; si existe, VOX Desk lo usa en lugar de `proyectos.md`.
 - **Otras raíces:** por defecto VOX Desk solo abre cosas dentro de tu carpeta personal. Para
   añadir otra, por ejemplo una carpeta de otro disco, añádela a la lista y vuelve a abrir `vox`:
 
