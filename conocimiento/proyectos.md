@@ -25,7 +25,7 @@
 - **Ruta:** `C:/Users/sedes/Proyectos/Python/Calculadora solar`
 - **Descripción:** Calculadora de dimensionamiento de sistemas fotovoltaicos (híbrido y On-Grid), empaquetada como APK Android.
 - **Archivo principal:** `index.html`
-- **Notas para Claude Code:** Proyecto en Python. No modificar las fórmulas de cálculo sin que el usuario lo pida expresamente; mostrar los cambios antes de aplicarlos.
+- **Notas para Claude Code:** Proyecto web en HTML y JavaScript (no es Python); el archivo principal es `index.html`. No modificar las fórmulas de cálculo sin que el usuario lo pida expresamente; mostrar los cambios antes de aplicarlos.
 
 ### VOX Desk
 - **Alias:** vox, vox desk, el asistente, voxdesk

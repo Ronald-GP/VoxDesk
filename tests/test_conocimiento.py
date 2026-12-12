@@ -33,7 +33,9 @@ def test_ruta_y_archivo_de_la_calculadora(reales):
     assert calculadora.ruta == "C:/Users/sedes/Proyectos/Python/Calculadora solar"
     assert calculadora.archivo_principal == "index.html"
     assert "calculadora sedeste" in calculadora.alias
-    assert calculadora.notas.startswith("Proyecto en Python")
+    assert calculadora.notas.startswith("Proyecto web en HTML y JavaScript")
+    assert "index.html" in calculadora.notas
+    assert "Proyecto en Python" not in calculadora.notas
 
 
 def test_rutina_inicio_de_jornada(reales):
