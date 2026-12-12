@@ -24,13 +24,13 @@ ESFUERZO_POR_DEFECTO = "low"  # órdenes cortas: prioriza la latencia
 ESFUERZOS = ("low", "medium", "high", "xhigh", "max")
 COMANDO_EDITOR = "code"
 COMANDO_ASISTENTE = "claude"
-# Claude Code se inicia en modo plan: propone los cambios y el usuario los aprueba antes de que
-# se apliquen, sea cual sea el modo de permisos que tenga configurado.
+# El asistente de código se inicia en modo plan: propone los cambios y el usuario los aprueba
+# antes de que se apliquen, sea cual sea el modo de permisos que tenga configurado.
 ARGUMENTOS_ASISTENTE = ("--permission-mode", "plan")
 
-# `code` y `claude` son archivos .cmd: Windows los ejecuta a través de cmd.exe aunque
-# subprocess no use un shell, y cmd.exe interpreta estos caracteres. Se rechazan en rutas,
-# comandos y argumentos.
+# `code` y el asistente de código suelen ser archivos .cmd: Windows los ejecuta a través de
+# cmd.exe aunque subprocess no use un shell, y cmd.exe interpreta estos caracteres. Se
+# rechazan en rutas, comandos y argumentos.
 CARACTERES_PROHIBIDOS = frozenset('"&|<>^%!\r\n')
 
 # Carpetas que nunca se abren, aunque estén dentro de una raíz permitida: datos de programas y

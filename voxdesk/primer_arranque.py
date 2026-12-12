@@ -53,7 +53,7 @@ def preparar_configuracion(interactivo: bool, preguntar: Preguntar = input,
 
 def _comando_encontrado(programa: str, valor: str) -> bool:
     """Si el comando se encuentra ahora mismo (con la misma búsqueda que usa la app)."""
-    campo = "comando_editor" if programa == "code" else "comando_asistente"
+    campo = "comando_editor" if programa == "editor" else "comando_asistente"
     acciones = Acciones([], confirmar=lambda mensaje: False,
                         config=Configuracion(**{campo: valor}))
     try:
@@ -98,8 +98,8 @@ def asistente_primer_arranque(archivo: Path, preguntar: Preguntar = input,
         mostrar("  Vuelve a escribirlas sin esas carpetas, o pulsa Enter para no añadir ninguna.")
     raices = ["~", *(Path(os.path.expanduser(e)).as_posix() for e in extras)]
 
-    editor = _preguntar_comando("Comando del editor", "code", COMANDO_EDITOR, preguntar, mostrar)
-    asistente = _preguntar_comando("Comando del asistente de código", "claude",
+    editor = _preguntar_comando("Comando del editor", "editor", COMANDO_EDITOR, preguntar, mostrar)
+    asistente = _preguntar_comando("Comando del asistente de código", "asistente",
                                    COMANDO_ASISTENTE, preguntar, mostrar)
 
     archivo.parent.mkdir(parents=True, exist_ok=True)

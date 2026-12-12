@@ -18,7 +18,7 @@ def ordenes_validas(acciones):
         acciones.ejecutar("abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "index.html"}),
         acciones.ejecutar("abrir_proyecto_vscode",
                           {"proyecto": "Proyecto demo", "archivo": "sub/notas.txt"}),
-        acciones.ejecutar("iniciar_claude_code", {
+        acciones.ejecutar("iniciar_asistente", {
             "proyecto": "Proyecto demo",
             "instruccion": 'Arregla el "formulario"; no toques & nada más.',
         }),
@@ -57,7 +57,7 @@ def test_simulacion_devuelve_al_modelo_el_mismo_texto_que_en_real(crear_acciones
 def test_simulacion_responde_si_a_la_confirmacion_de_la_app(crear_acciones, espias):
     preguntas = []
     acciones = crear_acciones(confirmar=lambda m: preguntas.append(m) or False, simular=True)
-    resultado = acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error and "cancelado" not in resultado.texto
     assert preguntas == []  # nunca se pregunta al usuario
     assert len(acciones.confirmaciones_automaticas) == 1
@@ -73,8 +73,8 @@ def test_simulacion_responde_si_a_la_confirmacion_de_la_app(crear_acciones, espi
     ("abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "lanzar.bat"}),
     ("abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "../secreto.txt"}),
     ("abrir_proyecto_vscode", {"proyecto": "Proyecto demo", "archivo": "C:/Windows/win.ini"}),
-    ("iniciar_claude_code", {"proyecto": "Proyecto demo", "instruccion": "a" * 2001}),
-    ("iniciar_claude_code", {"proyecto": "..", "instruccion": "hola"}),
+    ("iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "a" * 2001}),
+    ("iniciar_asistente", {"proyecto": "..", "instruccion": "hola"}),
     ("borrar_carpeta", {"proyecto": "Proyecto demo"}),
 ])
 def test_simulacion_mantiene_todas_las_validaciones(crear_acciones, espias, herramienta,

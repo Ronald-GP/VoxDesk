@@ -67,7 +67,7 @@ def proyectos_md(carpetas):
 - **Ruta:** `{demo}`
 - **Descripción:** Proyecto de prueba.
 - **Archivo principal:** `index.html`
-- **Notas para Claude Code:** No tocar las fórmulas.
+- **Notas para el asistente de código:** No tocar las fórmulas.
 
 ### Proyecto perdido
 - **Alias:** perdido
@@ -87,7 +87,7 @@ def proyectos_md(carpetas):
 
 ### Inicio de jornada de programación
 - **Alias:** inicio de jornada, empezar a programar
-- **Pasos:** abrir el proyecto en VS Code → iniciar Claude Code sin instrucción.
+- **Pasos:** abrir el proyecto en VS Code → iniciar el asistente de código sin instrucción.
 """
 
 
@@ -166,7 +166,7 @@ def conocimiento_tmp(tmp_path):
 - **Ruta:** `{calculadora.as_posix()}`
 - **Descripción:** Calculadora de prueba.
 - **Archivo principal:** `index.html`
-- **Notas para Claude Code:** No modificar las fórmulas.
+- **Notas para el asistente de código:** No modificar las fórmulas.
 
 ### VOX Desk
 - **Alias:** vox, vox desk

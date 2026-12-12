@@ -17,12 +17,12 @@ Reglas de seguridad aplicadas aquí, no en el modelo:
   exactos o, como respaldo, en ubicaciones construidas con variables de entorno. El editor y el
   asistente salen de config.toml (`candidatos_de_comando`). Si no está, no se ejecuta nada.
 - No hay herramientas de borrar, mover, renombrar ni de comando libre.
-- `iniciar_claude_code` pide confirmación al usuario en código, siempre, con el comando exacto,
-  y lanza el asistente con argumentos_asistente de config.toml (por defecto `--permission-mode
-  plan`, `MODO_PERMISOS_CLAUDE`): Claude Code propone los cambios antes de aplicarlos.
+- `iniciar_asistente` pide confirmación al usuario en código, siempre, con el comando exacto,
+  y lanza el asistente de código con argumentos_asistente de config.toml (por defecto
+  `--permission-mode plan`, `MODO_PERMISOS_PLAN`): propone los cambios antes de aplicarlos.
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
   el comando final se anota en `simulados` en lugar de ejecutarse, y la confirmación de
-  `iniciar_claude_code` se responde "sí" automáticamente (queda en `confirmaciones_automaticas`).
+  `iniciar_asistente` se responde "sí" automáticamente (queda en `confirmaciones_automaticas`).
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ NOMBRES_HERRAMIENTAS = (
     "abrir_carpeta",
     "abrir_archivo",
     "abrir_proyecto_vscode",
-    "iniciar_claude_code",
+    "iniciar_asistente",
 )
 
 # Parámetros (obligatorios, opcionales) de cada herramienta. En las que abren algo, el destino
@@ -61,19 +61,19 @@ _PARAMETROS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "abrir_carpeta": (frozenset(), frozenset({"proyecto", "ruta"})),
     "abrir_archivo": (frozenset(), frozenset({"proyecto", "ruta", "archivo"})),
     "abrir_proyecto_vscode": (frozenset(), frozenset({"proyecto", "ruta", "archivo"})),
-    "iniciar_claude_code": (frozenset(), frozenset({"proyecto", "ruta", "instruccion"})),
+    "iniciar_asistente": (frozenset(), frozenset({"proyecto", "ruta", "instruccion"})),
 }
 
 # CARACTERES_PROHIBIDOS (especiales de cmd.exe) y CARPETAS_PROTEGIDAS vienen de config.py.
 MAX_SUGERENCIAS = 5
 
-# Programas fijos de Windows. El editor ("code") y el asistente ("claude") salen de config.toml
+# Programas fijos de Windows. El editor y el asistente de código salen de config.toml
 # (comando_editor y comando_asistente): ver `candidatos_de_comando`.
 EJECUTABLES: dict[str, tuple[str, ...]] = {
     "explorer": ("explorer.exe",),
     "wt": ("wt.exe",),
 }
-CAMPO_DE_CONFIG = {"code": "comando_editor", "claude": "comando_asistente"}
+CAMPO_DE_CONFIG = {"editor": "comando_editor", "asistente": "comando_asistente"}
 
 # Extensiones que os.startfile ejecutaría en lugar de abrir.
 EXTENSIONES_EJECUTABLES = frozenset({
@@ -82,9 +82,9 @@ EXTENSIONES_EJECUTABLES = frozenset({
     ".reg", ".hta", ".cpl", ".jar", ".application", ".gadget", ".inf", ".sct", ".scf",
 })
 
-# Argumentos por defecto del asistente (argumentos_asistente de config.toml): Claude Code se
-# inicia en modo plan, propone los cambios y el usuario los aprueba antes de que se apliquen.
-MODO_PERMISOS_CLAUDE = ARGUMENTOS_ASISTENTE
+# Argumentos por defecto del asistente (argumentos_asistente de config.toml): el asistente de
+# código se inicia en modo plan, propone los cambios y el usuario los aprueba antes de aplicarlos.
+MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
 
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
@@ -260,20 +260,21 @@ def exigir_existencia(ruta: Path, raices: Sequence[Path], descripcion: str,
 
 
 def sanear_instruccion(texto: str) -> str:
-    """Prepara la instrucción para `wt ... claude "<instrucción>"`.
+    """Prepara la instrucción para `wt ... <asistente> "<instrucción>"`.
 
     `;` separa comandos en Windows Terminal y `" & | < > ^ % !` son especiales para cmd.exe
-    (claude es un .cmd), así que se sustituyen o se quitan. Los saltos de línea pasan a espacios.
+    (el asistente suele ser un .cmd), así que se sustituyen o se quitan. Los saltos de línea
+    pasan a espacios.
     """
     if not isinstance(texto, str):
-        raise AccionRechazada("La instrucción para Claude Code debe ser texto.")
+        raise AccionRechazada("La instrucción para el asistente de código debe ser texto.")
     limpio = " ".join(texto.split())
     limpio = limpio.replace('"', "'").replace(";", ",").replace("&", " y ")
     limpio = "".join(c for c in limpio if c not in "|<>^%!")
     limpio = " ".join(limpio.split())
     if len(limpio) > MAX_INSTRUCCION:
         raise AccionRechazada(
-            f"La instrucción para Claude Code es demasiado larga ({len(limpio)} caracteres; "
+            f"La instrucción para el asistente de código es demasiado larga ({len(limpio)} caracteres; "
             f"máximo {MAX_INSTRUCCION}). Resúmela."
         )
     return limpio
@@ -393,15 +394,17 @@ class Acciones:
                                                      "Opcional. " + archivo["description"]}}),
             },
             {
-                "name": "iniciar_claude_code",
+                "name": "iniciar_asistente",
                 "description": "A5/A6. Abre Windows Terminal en la carpeta de `proyecto` o de "
-                               "`ruta` con Claude Code en modo plan (--permission-mode plan), "
-                               "opcionalmente con una instrucción de programación. La "
-                               "aplicación pide confirmación al usuario antes de ejecutarlo.",
+                               "`ruta` con el asistente de código, opcionalmente con una "
+                               "instrucción de programación. Comando (el `<asistente>` de "
+                               f"acciones.md): {self._comando_asistente()}. La aplicación pide "
+                               "confirmación al usuario antes de ejecutarlo.",
                 "input_schema": esquema({
                     "instruccion": {
                         "type": "string",
-                        "description": "Opcional. Instrucción completa para Claude Code: "
+                        "description": "Opcional. Instrucción completa para el asistente de "
+                                       "código: "
                                        "dónde, qué, resultado esperado, límites y "
                                        "'Muéstrame los cambios antes de aplicarlos.'",
                     },
@@ -479,7 +482,7 @@ class Acciones:
             return self.abrir_archivo(proyecto, archivo, ruta=ruta)
         if nombre == "abrir_proyecto_vscode":
             return self.abrir_proyecto_vscode(proyecto, archivo, ruta=ruta)
-        return self.iniciar_claude_code(proyecto, args.get("instruccion"), ruta=ruta)
+        return self.iniciar_asistente(proyecto, args.get("instruccion"), ruta=ruta)
 
     # ---------- validación ----------
 
@@ -537,11 +540,17 @@ class Acciones:
         return destino
 
     def _candidatos(self, programa: str) -> tuple[str, ...]:
-        if programa == "code":
+        if programa == "editor":
             return candidatos_de_comando(self.config.comando_editor)
-        if programa == "claude":
+        if programa == "asistente":
             return candidatos_de_comando(self.config.comando_asistente, asistente=True)
         return EJECUTABLES[programa]
+
+    def _comando_asistente(self) -> str:
+        """El comando de iniciar_asistente tal como lo arma la configuración (para el modelo)."""
+        nombre = Path(os.path.expandvars(self.config.comando_asistente)).stem
+        argumentos = " ".join(f'"{a}"' if " " in a else a for a in self.config.argumentos_asistente)
+        return f'wt -d "<ruta>" {nombre} {argumentos} ["<instrucción>"]'.replace("  ", " ")
 
     def _ejecutable(self, programa: str) -> str:
         """Ruta absoluta del programa. En simulación, si no está instalado en este equipo, se
@@ -655,23 +664,23 @@ class Acciones:
             if archivo:
                 raise RutaNoPermitida(f'"{destino}" es un archivo: "archivo" solo se usa con '
                                       "una carpeta.")
-            argv = [self._ejecutable("code"), str(destino.parent), str(destino)]
+            argv = [self._ejecutable("editor"), str(destino.parent), str(destino)]
         else:
-            argv = [self._ejecutable("code"), str(destino)]
+            argv = [self._ejecutable("editor"), str(destino)]
             if archivo:
                 argv.append(str(self.validar_ruta(proyecto, archivo, ruta=ruta)))
         return self._resultado_de(argv)
 
-    def iniciar_claude_code(self, proyecto: str | None = None, instruccion: str | None = None,
-                            ruta: str | None = None) -> Resultado:
+    def iniciar_asistente(self, proyecto: str | None = None, instruccion: str | None = None,
+                          ruta: str | None = None) -> Resultado:
         destino = self.validar_ruta(proyecto, ruta=ruta)
         if not destino.is_dir():
             raise RutaNoPermitida(
-                f'"{destino}" es un archivo: Claude Code se inicia en una carpeta.'
+                f'"{destino}" es un archivo: el asistente de código se inicia en una carpeta.'
             )
         texto = sanear_instruccion(instruccion) if instruccion else None
         terminal = self._ejecutable("wt")
-        asistente = self._ejecutable("claude")
+        asistente = self._ejecutable("asistente")
         argumentos = list(self.config.argumentos_asistente)
         argv = [terminal, "-d", str(destino), asistente, *argumentos]
         if texto:
@@ -681,7 +690,7 @@ class Acciones:
         nombre = Path(asistente).stem
         partes = [f'wt -d "{destino}"', nombre, *(f'"{a}"' if " " in a else a for a in argumentos)]
         comando = " ".join(partes) + (f' "{texto}"' if texto else "")
-        mensaje = (f"VOX Desk va a ejecutar:\n  {comando}\n  ({nombre}: {asistente})\n"
+        mensaje = (f"VOX Desk va a ejecutar:\n  {comando}\n  (asistente: {asistente})\n"
                    "¿Confirmas? (sí/no): ")
         if self.simular:
             self.confirmaciones_automaticas.append(mensaje)  # respondida "sí" automáticamente

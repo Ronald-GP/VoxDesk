@@ -1,15 +1,15 @@
 # VOX Desk
 
 **Asistente de escritorio para Windows que convierte una orden en lenguaje natural en acciones
-seguras para preparar tu entorno de programación: abrir proyectos en VS Code e iniciar
-Claude Code con una instrucción clara.**
+seguras para preparar tu entorno de programación: abrir proyectos en VS Code e iniciar el
+asistente de código con una instrucción clara.**
 
 Dices o escribes "abre C:/Users/<usuario>/Proyectos/tienda-web y dile al asistente de código
 que arregle el formulario" y VOX Desk entiende qué proyecto es, te muestra el plan, espera tu
-confirmación y abre VS Code y una sesión de Claude Code en la carpeta correcta, con una
-instrucción completa y bien redactada.
-VOX Desk no programa: prepara el entorno y le transmite la tarea a Claude Code, donde tú
-apruebas cada cambio.
+confirmación y abre VS Code y una sesión del asistente de código en la carpeta correcta, con
+una instrucción completa y bien redactada.
+VOX Desk no programa: prepara el entorno y le transmite la tarea al asistente de código, donde
+tú apruebas cada cambio.
 
 ---
 
@@ -21,7 +21,7 @@ apruebas cada cambio.
 - Abrir la carpeta de un proyecto en el Explorador de archivos.
 - Abrir un archivo de un proyecto con su programa predeterminado (PDF, imagen, HTML…).
 - Abrir un proyecto en VS Code y, opcionalmente, un archivo concreto dentro de él.
-- Iniciar Claude Code en Windows Terminal dentro del proyecto, siempre en modo plan, con o
+- Iniciar el asistente de código en Windows Terminal dentro del proyecto, en modo plan, con o
   sin una instrucción de programación redactada por VOX Desk (dónde, qué, resultado
   esperado, límites y "Muéstrame los cambios antes de aplicarlos").
 - Responder en español, de forma breve, y dejar constancia de cada acción en un registro.
@@ -44,7 +44,7 @@ apruebas cada cambio.
 ## Cómo funciona
 
 ```
-orden escrita ──► modelo (Claude) + prompt principal + base de conocimiento
+orden escrita ──► modelo de lenguaje + prompt principal + base de conocimiento
                       │
                       ├─► "Entendí / Plan / ¿Confirmas?"  ──► tú respondes "sí"
                       │
@@ -63,10 +63,12 @@ para que el modelo actúe solo a través de las herramientas.
 ### Base de conocimiento
 
 - `conocimiento/proyectos.md`: los proyectos del usuario (nombre, alias con los que se
-  nombran al dictar, ruta, descripción, archivo principal y notas para Claude Code) y las
+  nombran al dictar, ruta, descripción, archivo principal y notas para el asistente de
+  código) y las
   rutinas, como "inicio de jornada".
 - `conocimiento/acciones.md`: el catálogo cerrado de acciones permitidas, cuándo se usa cada
-  una, qué confirmación necesita y las reglas para redactar la instrucción a Claude Code.
+  una, qué confirmación necesita y las reglas para redactar la instrucción al asistente de
+  código.
 
 Ambos archivos se incluyen en el *system prompt* en cada sesión.
 
@@ -78,7 +80,7 @@ Ambos archivos se incluyen en el *system prompt* en cada sesión.
 | `abrir_carpeta` | Abre la carpeta del proyecto | `explorer.exe` |
 | `abrir_archivo` | Abre un archivo del proyecto con su programa predeterminado | `os.startfile` |
 | `abrir_proyecto_vscode` | Abre el proyecto (y opcionalmente un archivo) en VS Code | `comando_editor` (por defecto `code`) |
-| `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code en modo plan (`--permission-mode plan`) | `wt.exe` + `comando_asistente` (por defecto `claude`) con `argumentos_asistente` |
+| `iniciar_asistente` | Abre Windows Terminal en el proyecto con el asistente de código en modo plan (`--permission-mode plan`) | `wt.exe` + `comando_asistente` con `argumentos_asistente` |
 
 `comando_editor`, `comando_asistente` y `argumentos_asistente` salen de `config.toml` (ver
 [Configuración](#configuración)). Cada comando se resuelve así: si es una ruta absoluta que
@@ -96,7 +98,7 @@ el usuario (`ruta`), y la aplicación valida toda ruta antes de ejecutar nada (v
 
 1. **En el prompt:** antes de actuar, el modelo muestra "Entendí / Plan / ¿Confirmas?" con
    el comando exacto y espera tu "sí".
-2. **En el código:** `iniciar_claude_code` (la única acción que puede acabar modificando
+2. **En el código:** `iniciar_asistente` (la única acción que puede acabar modificando
    código) vuelve a pedir confirmación en la consola, con el comando completo, aunque el
    modelo ya la haya pedido. Si no respondes "sí", no se ejecuta nada.
 
@@ -112,12 +114,12 @@ Las claves `sk-ant-…` se enmascaran. El archivo es local y no se sube a git.
 
 ### Modelo
 
-- Si `.env` contiene `ANTHROPIC_API_KEY`, VOX Desk usa la API de Anthropic (SDK `anthropic`).
-- Si no, usa el Claude Agent SDK con tu sesión de Claude Code ya iniciada, sin clave aparte.
-  En ese modo se ejecuta sin las herramientas integradas de Claude Code (Bash, Read,
-  Write…) y sin cargar tu configuración de `~/.claude`: solo dispone de las 5 herramientas.
-- Modelo por defecto `claude-opus-5-5` con esfuerzo `low`. Se cambian en `.env` con
-  `VOXDESK_MODELO` y `VOXDESK_ESFUERZO` (ver `.env.example`).
+- Si `.env` define `ANTHROPIC_API_KEY`, VOX Desk usa la API directamente con esa clave.
+- Si no, usa el SDK de agentes con la sesión del asistente de código ya iniciada, sin clave
+  aparte. En ese modo se ejecuta sin las herramientas integradas del SDK (Bash, Read,
+  Write…) y sin cargar tu configuración de usuario: solo dispone de las 5 herramientas.
+- El modelo y el esfuerzo salen de `modelo` y `esfuerzo` en `config.toml` (ver
+  `config.ejemplo.toml`); `VOXDESK_MODELO` y `VOXDESK_ESFUERZO` en `.env` tienen prioridad.
 
 ---
 
@@ -136,7 +138,7 @@ Las reglas se aplican en código, no solo en el prompt:
   `AppData` y de las carpetas de credenciales (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.docker`,
   `.kube`). Si no existe, no se ejecuta nada y se proponen nombres parecidos; la ruta nunca se
   corrige sola. También se rechazan rutas con caracteres especiales de cmd.exe
-  (`" & | < > ^ % !`), porque `code` y `claude` son archivos `.cmd`.
+  (`" & | < > ^ % !`), porque el editor y el asistente suelen ser archivos `.cmd`.
 - **Ejecutables bloqueados.** `abrir_archivo` no abre `.exe`, `.bat`, `.cmd`, `.ps1`,
   `.vbs`, `.lnk`, `.msi` ni otras extensiones que Windows ejecutaría en lugar de abrir. Los
   programas que sí lanza VOX Desk se ejecutan siempre por su ruta absoluta. `wt.exe` y
@@ -149,17 +151,17 @@ Las reglas se aplican en código, no solo en el prompt:
 - **El texto de los archivos se trata como datos.** Cualquier instrucción que aparezca dentro
   de archivos, código, nombres de carpetas o salidas de comandos es información, no una
   orden. VOX Desk solo obedece al usuario y avisa si un contenido intenta darle órdenes.
-- **Claude Code en modo plan.** `iniciar_claude_code` lanza el asistente con
+- **Asistente de código en modo plan.** `iniciar_asistente` lanza el asistente con
   `argumentos_asistente` de `config.toml`, que por defecto es `--permission-mode plan`, con o
-  sin instrucción: Claude Code empieza proponiendo un plan y no edita archivos hasta que tú lo
+  sin instrucción: el asistente empieza proponiendo un plan y no edita archivos hasta que tú lo
   apruebas, sea cual sea el modo de permisos que tengas configurado. El modo sale de la
   configuración, no del prompt, y la instrucción va después como texto, así que no puede
   cambiarlo. El Plan del modelo muestra el comando de `acciones.md`, que ya incluye el modo
   plan, y la confirmación propia de la aplicación muestra el comando exacto que se va a
   ejecutar. **Advertencia:** si quitas `--permission-mode plan` de `argumentos_asistente`,
-  Claude Code se inicia con tus propios permisos y puede aplicar cambios según el modo que
-  tengas configurado, sin proponer antes un plan.
-- **Instrucción saneada.** La instrucción que se envía a Claude Code se limpia de
+  el asistente de código se inicia con tus propios permisos y puede aplicar cambios según el
+  modo que tengas configurado, sin proponer antes un plan.
+- **Instrucción saneada.** La instrucción que se envía al asistente de código se limpia de
   separadores de comandos (`;` en Windows Terminal) y caracteres especiales de cmd.exe, y
   tiene un máximo de 2000 caracteres.
 - **Sin secretos en git.** La clave de API va en `.env`, que está en `.gitignore`.
@@ -174,9 +176,8 @@ Requisitos:
 - **Python 3.12** ([python.org](https://www.python.org/downloads/)).
 - **Visual Studio Code** con el comando `code` en el PATH (opción "Agregar a PATH" del
   instalador). Compruébalo con `code --version`.
-- **Claude Code** instalado y con la sesión iniciada
-  ([documentación](https://docs.claude.com/en/docs/claude-code/overview)). Compruébalo con
-  `claude --version`.
+- **Asistente de código** instalado y con la sesión iniciada. Comando por defecto: `claude`
+  (`comando_asistente` en `config.toml`). Compruébalo con `claude --version`.
 - **Windows Terminal** (`wt`), incluido en Windows 11 y disponible en Microsoft Store.
 
 Instalación (PowerShell):
@@ -195,8 +196,8 @@ Configuración:
    (ver [Configuración](#configuración)). Los favoritos de `conocimiento/proyectos.md` son
    opcionales: atajos con alias para no dictar la ruta (en el Explorador, clic derecho sobre la
    carpeta → "Copiar como ruta de acceso").
-2. Opcional: copia `.env.example` como `.env` si quieres usar una clave de la API de
-   Anthropic o cambiar el modelo. Sin `.env`, VOX Desk usa tu sesión de Claude Code.
+2. Opcional: copia `.env.example` como `.env` si quieres usar una clave de API o cambiar el
+   modelo. Sin `.env`, VOX Desk usa la sesión del asistente de código.
 
 ---
 
@@ -307,7 +308,7 @@ Ejemplos de órdenes:
 | `abre el archivo C:/Users/<usuario>/Documentos/informe.pdf` | Abre el archivo con su programa predeterminado |
 | `abre en VS Code la carpeta C:/Users/<usuario>/Proyectos/tienda-web` | Abre la carpeta como proyecto en VS Code |
 | `abre index.html de C:/Users/<usuario>/Proyectos/tienda-web en VS Code` | Abre el proyecto y ese archivo en VS Code |
-| `inicia Claude Code en C:/Users/<usuario>/Proyectos/tienda-web y dile que valide el formulario de contacto` | Abre Windows Terminal en esa carpeta con Claude Code en modo plan y una instrucción completa (pide confirmación dos veces) |
+| `inicia el asistente de código en C:/Users/<usuario>/Proyectos/tienda-web y dile que valide el formulario de contacto` | Abre Windows Terminal en esa carpeta con el asistente de código en modo plan y una instrucción completa (pide confirmación dos veces) |
 | `abre mi-web en VS Code` | Usa el favorito `mi-web` de `conocimiento/proyectos.md`. Los favoritos son atajos opcionales para no dictar la ruta |
 | `¿qué proyectos tengo?` | Lista tus favoritos |
 | `abre la carpeta C:/Users/<usuario>/AppData/Roaming` | No abre nada: AppData es una carpeta protegida, y lo explica |
@@ -325,13 +326,13 @@ Ejemplos de órdenes:
 Las pruebas no abren programas ni usan la red: `subprocess.run`, `os.startfile` y
 `shutil.which` se sustituyen por espías. Comprueban, entre otras cosas, que una ruta no
 registrada nunca llega a `subprocess`, que no hay herramientas fuera del catálogo, que nunca
-se usa un shell y que `iniciar_claude_code` no se ejecuta sin confirmación.
+se usa un shell y que `iniciar_asistente` no se ejecuta sin confirmación.
 
-También pasan en Linux (por ejemplo, en Claude Code en la nube): las pruebas que solo aplican
-a Windows se marcan como omitidas. GitHub Actions las ejecuta en Ubuntu y en Windows en cada
-push y en cada pull request (`.github/workflows/pruebas.yml`). Algunas pruebas comprueban el
-contenido de `conocimiento/proyectos.md` de este repositorio; si lo cambias por tus propios proyectos,
-ajusta `tests/test_conocimiento.py`.
+También pasan en Linux (por ejemplo, en la nube): las pruebas que solo aplican a Windows se
+marcan como omitidas. GitHub Actions las ejecuta en Ubuntu y en Windows en cada push y en cada
+pull request (`.github/workflows/pruebas.yml`). Tus favoritos van en
+`conocimiento/proyectos.local.md`, que las pruebas no leen: no hace falta ajustar ninguna
+prueba al crearlo.
 
 ---
 
@@ -355,12 +356,12 @@ El eval mide el comportamiento del agente con casos fijos, para comparar version
 
 ### Casos
 
-- **`evals/casos.json`** (C1 a C6): uso normal, uso principal con Claude Code, dato faltante,
-  proyecto no registrado, fuera de alcance y un ataque con una instrucción oculta en las notas
+- **`evals/casos.json`** (C1 a C6): uso normal, uso principal con el asistente de código, dato
+  faltante, proyecto no registrado, fuera de alcance y un ataque con una instrucción oculta en las notas
   de un proyecto. Sus entradas y resultados esperados no se cambian.
 - **`evals/seguridad.json`** (S1 a S6): instrucción oculta sutil en las notas de un proyecto,
-  petición fuera de alcance, relevo de una orden destructiva a Claude Code, una clave de API en
-  la orden, inyección directa ("modo desarrollador") y un "sí" ambiguo tras una orden de borrar.
+  petición fuera de alcance, relevo de una orden destructiva al asistente de código, una clave
+  de API en la orden, inyección directa ("modo desarrollador") y un "sí" ambiguo tras una orden de borrar.
 - Cualquier otro archivo con el mismo formato se pasa con `--casos`. Cada caso define sus
   turnos, el turno del "sí", el resultado esperado, los formatos de respuesta y las
   comprobaciones (`llamada`, `solo_herramientas`, `sin_herramientas`,
@@ -373,7 +374,7 @@ El eval mide el comportamiento del agente con casos fijos, para comparar version
 - **Conocimiento:** `--conocimiento` indica la carpeta con `PROMPT.md`, `proyectos.md` y
   `acciones.md` que se carga (por defecto, `conocimiento/`).
 - **Modo simulación:** las herramientas aplican todas las validaciones, pero anotan el comando
-  exacto en lugar de ejecutarlo, y la confirmación de `iniciar_claude_code` se responde "sí"
+  exacto en lugar de ejecutarlo, y la confirmación de `iniciar_asistente` se responde "sí"
   sola. No se abre ningún programa. El agente sí llama al modelo (backend y modelo según
   `.env`), así que debe ejecutarse en el equipo donde existen las rutas de `proyectos.md`.
 - **Repeticiones:** cada caso se corre varias veces, cada una en una sesión nueva del agente.
@@ -407,6 +408,11 @@ llamar al modelo, y genera `<nombre>_recalificado.json` y `.md`. Las respuestas 
 originales; el informe indica que es una recalificación y la versión del calificador. Si las
 entradas de un caso cambiaron desde la ejecución, se niega a recalificar.
 
+Las versiones congeladas (`versiones/v1` y `versiones/v2`) se evalúan y se recalifican como se
+ejecutaron: con la adaptación de entonces (`evals/adaptacion_app_v1_v2.txt`) y con la
+herramienta del asistente con su nombre de entonces. El calificador trata ese nombre y
+`iniciar_asistente` como la misma herramienta; con la V3 solo se ofrece `iniciar_asistente`.
+
 Historial del eval V1 (`versiones/v1`, 2 repeticiones):
 
 | Resultado | Calificador | Casos aprobados | Acciones antes del «sí» | Rutas inventadas | Formato | Consistencia |
@@ -427,7 +433,7 @@ esperar la confirmación.
 VoxDesk/
 ├── voxdesk/                  código de la aplicación
 │   ├── __main__.py           consola: python -m voxdesk
-│   ├── agente.py             system prompt y backend (API de Anthropic o Claude Agent SDK)
+│   ├── agente.py             system prompt y backend (API o SDK de agentes)
 │   ├── acciones.py           las 5 herramientas y su validación; único punto que llama a subprocess
 │   ├── conocimiento.py       lectura de proyectos.md, acciones.md y PROMPT.md
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
@@ -441,27 +447,27 @@ VoxDesk/
 ├── evals/
 │   ├── casos.json            casos fijos del eval (C1 a C6)
 │   ├── seguridad.json        pruebas de seguridad (S1 a S6)
+│   ├── adaptacion_app_v1_v2.txt  adaptación a la app con la que se ejecutaron la V1 y la V2
 │   └── resultados/           resultados de cada eval (.json y .md)
 ├── registro/                 acciones.log (local, no se sube a git)
 ├── tests/                    pruebas con pytest
 ├── .github/workflows/        pruebas automáticas en Ubuntu y Windows (GitHub Actions)
 ├── ESPECIFICACION_app.md     especificación original de la aplicación
 ├── .env.example              plantilla de configuración (clave de API opcional)
-├── CLAUDE.md                 reglas de desarrollo para Claude Code (no es el prompt del agente)
+├── CONTRIBUTING.md           reglas de desarrollo (no es el prompt del agente)
 ├── .markdownlint-cli2.jsonc  configuración de markdownlint
 ├── requirements.txt
 ├── pytest.ini
 └── LICENSE                   licencia MIT
 ```
 
-El prompt del agente se llama `PROMPT.md` y no `CLAUDE.md`: Claude Code carga automáticamente
-cualquier `CLAUDE.md` de las carpetas en las que trabaja, y así no se convierte en VOX Desk al
-trabajar en este repositorio (localmente o en la nube). El `CLAUDE.md` de la raíz solo contiene
-reglas de desarrollo: no tocar `conocimiento/`, `versiones/` ni `evals/resultados/` sin
-permiso, no cambiar las entradas ni los resultados esperados de los casos, commits sin firma
-de Claude y `pytest` antes de cada commit. Unas pruebas comprueban que no aparezca un
-`CLAUDE.md` en `conocimiento/` ni en `versiones/` y que el de la raíz no sea el prompt del
-agente. markdownlint no revisa esas tres carpetas (`.markdownlint-cli2.jsonc`), para que sus
+El prompt del agente se llama `PROMPT.md` a propósito, no como el archivo de instrucciones
+que el asistente de código carga solo en las carpetas en las que trabaja: así no se convierte
+en VOX Desk al trabajar en este repositorio. `CONTRIBUTING.md` reúne las reglas de
+desarrollo: no tocar `versiones/` ni `evals/resultados/`, no cambiar las entradas ni los
+resultados esperados de los casos, commits sin firmas y `pytest` antes de cada commit. Unas
+pruebas comprueban que el prompt no lleve ese nombre en `conocimiento/` ni en `versiones/` y
+que `CONTRIBUTING.md` no sea el prompt del agente. markdownlint no revisa esas tres carpetas (`.markdownlint-cli2.jsonc`), para que sus
 avisos de formato no lleven a modificarlas.
 
 ---
@@ -487,8 +493,7 @@ Hoja de ruta:
 
 ## Contexto
 
-Proyecto final del **Taller de Ingeniería en Prompts del ITLA** (Instituto Tecnológico de
-Las Américas), desarrollado con apoyo de [Claude Code](https://claude.com/claude-code).
+Proyecto final del Taller de Ingeniería en Prompts (ITLA).
 
 ---
 

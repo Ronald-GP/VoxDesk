@@ -242,7 +242,7 @@ def test_todas_las_raices_invalidas_vuelven_a_la_carpeta_personal(config_en, lib
 def test_campos_invalidos_vuelven_al_valor_por_defecto_con_aviso(config_en):
     _toml(config_en, '\n'.join([
         'comando_editor = ""',
-        'comando_asistente = "claude & calc"',
+        'comando_asistente = "mi-asistente & calc"',
         'argumentos_asistente = "--permission-mode plan"',
         'esfuerzo = "muchisimo"',
         'raices_permitidas = 3',
@@ -317,7 +317,7 @@ def test_vox_muestra_los_avisos_y_arranca(config_en, libre, monkeypatch, capsys)
 def test_comandos_por_defecto_por_which(proyectos_md, espias, carpetas):
     acciones = _acciones(proyectos_md)
     acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
-    acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][0] == os.path.join(espias["bin"], "code.cmd")
     assert espias["run"][1][0][3] == os.path.join(espias["bin"], "claude.cmd")
     assert "code" not in espias["which"] and "claude" not in espias["which"]
@@ -351,11 +351,11 @@ def test_comando_por_ruta_absoluta_existente(proyectos_md, espias, tmp_path):
 
 
 def test_asistente_por_ruta_absoluta(proyectos_md, espias, tmp_path, carpetas):
-    programa = tmp_path / "herramientas" / "claude.exe"
+    programa = tmp_path / "herramientas" / "asistente.exe"
     programa.parent.mkdir(parents=True)
     programa.write_text("", encoding="utf-8")
     acciones = _acciones(proyectos_md, Configuracion(comando_asistente=str(programa)))
-    resultado = acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][3] == str(programa)
 
@@ -389,7 +389,7 @@ def test_asistente_no_encontrado_da_motivo_claro_y_no_ejecuta(proyectos_md, espi
     espias["path"] = {"explorer.exe", "wt.exe", "code.cmd"}
     confirmaciones = []
     acciones = _acciones(proyectos_md, confirmar=lambda m: confirmaciones.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     assert "no encontré claude.cmd en el PATH (tampoco claude.exe)" in resultado.texto
     assert 'comando_asistente de config.toml (ahora: "claude")' in resultado.texto
@@ -404,7 +404,7 @@ def test_asistente_con_nombre_propio_en_appdata_npm(proyectos_md, espias):
     programa.parent.mkdir(parents=True)
     programa.write_text("@echo off", encoding="utf-8")
     acciones = _acciones(proyectos_md, Configuracion(comando_asistente="mi-asistente"))
-    resultado = acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][3] == str(programa)
 
@@ -415,8 +415,8 @@ def test_sin_rutas_fijas_de_este_equipo():
         for candidato in modulo_acciones.candidatos_de_comando(valor, asistente=True):
             assert not os.path.isabs(candidato) or candidato.startswith("%")
             assert candidato.startswith(("%APPDATA%", "%USERPROFILE%")) or "\\" not in candidato
-    assert "code" not in modulo_acciones.EJECUTABLES
-    assert "claude" not in modulo_acciones.EJECUTABLES
+    # Sin entradas fijas para el editor ni el asistente: salen de config.toml.
+    assert set(modulo_acciones.EJECUTABLES) == {"explorer", "wt"}
     # Solo el formato genérico C:/Users/<usuario>/... de las descripciones de las herramientas.
     for modulo in (modulo_acciones, modulo_config):
         fuente = Path(modulo.__file__).read_text(encoding="utf-8")
@@ -437,7 +437,7 @@ def test_argumentos_asistente_llegan_al_comando(proyectos_md, espias, carpetas):
     mensajes = []
     config = Configuracion(argumentos_asistente=("--permission-mode", "default", "--verbose"))
     acciones = _acciones(proyectos_md, config, confirmar=lambda m: mensajes.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_claude_code",
+    resultado = acciones.ejecutar("iniciar_asistente",
                                   {"proyecto": "Proyecto demo", "instruccion": "revisa el index"})
     assert not resultado.es_error, resultado.texto
     argv = espias["run"][0][0]
@@ -452,7 +452,7 @@ def test_argumentos_asistente_llegan_al_comando(proyectos_md, espias, carpetas):
 def test_argumentos_por_defecto_son_modo_plan(proyectos_md, espias):
     mensajes = []
     acciones = _acciones(proyectos_md, confirmar=lambda m: mensajes.append(m) or True)
-    acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][4:] == ["--permission-mode", "plan"]
     assert "claude --permission-mode plan\n" in mensajes[0]
 
@@ -461,21 +461,21 @@ def test_argumentos_asistente_desde_config_toml(config_en, proyectos_md, espias)
     _toml(config_en, 'argumentos_asistente = ["--permission-mode", "plan", "--verbose"]\n')
     activar(cargar_configuracion())
     acciones = _acciones(proyectos_md)  # sin config explícita: la configuración activa
-    acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][4:] == ["--permission-mode", "plan", "--verbose"]
 
 
 def test_modelo_y_esfuerzo_salen_de_la_configuracion(tmp_path, proyectos_md):
-    config = Configuracion(modelo="claude-sonnet-5-5", esfuerzo="medium")
+    config = Configuracion(modelo="modelo-de-prueba", esfuerzo="medium")
     agente = crear_agente(tmp_path, _acciones(proyectos_md, config), system_prompt="prueba")
-    assert agente.modelo == "claude-sonnet-5-5" and agente.esfuerzo == "medium"
+    assert agente.modelo == "modelo-de-prueba" and agente.esfuerzo == "medium"
 
 
 def test_env_tiene_prioridad_sobre_la_configuracion(tmp_path, proyectos_md):
-    (tmp_path / ".env").write_text("VOXDESK_MODELO=claude-haiku-5-5\n", encoding="utf-8")
-    config = Configuracion(modelo="claude-sonnet-5-5", esfuerzo="high")
+    (tmp_path / ".env").write_text("VOXDESK_MODELO=modelo-del-env\n", encoding="utf-8")
+    config = Configuracion(modelo="modelo-de-prueba", esfuerzo="high")
     agente = crear_agente(tmp_path, _acciones(proyectos_md, config), system_prompt="prueba")
-    assert agente.modelo == "claude-haiku-5-5" and agente.esfuerzo == "high"
+    assert agente.modelo == "modelo-del-env" and agente.esfuerzo == "high"
 
 
 # ---------------------------------------------------------------- primer arranque
@@ -591,7 +591,7 @@ def test_primer_arranque_sin_mas_entrada_no_escribe(config_en):
 
 def test_texto_toml_escapa_comillas_y_barras():
     texto = texto_toml('Ana "A" \\ B', ["~", "D:\\Proyectos", "E:/Datos"], "C:\\Apps\\ed.exe",
-                       "claude")
+                       "asistente")
     datos = tomllib.loads(texto)
     assert datos["nombre_usuario"] == 'Ana "A" \\ B'
     assert datos["raices_permitidas"] == ["~", "D:\\Proyectos", "E:/Datos"]

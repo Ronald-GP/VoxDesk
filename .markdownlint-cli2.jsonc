@@ -4,7 +4,7 @@
     // Igual que el valor por defecto de la extensión de VS Code: sin límite de longitud de línea.
     "MD013": false
   },
-  // Archivos que no se modifican sin permiso explícito (ver CLAUDE.md): no se revisan, para
+  // Archivos que no se modifican sin permiso explícito (ver CONTRIBUTING.md): no se revisan, para
   // que sus avisos de formato no aparezcan en Problems ni inviten a "corregirlos".
   "ignores": [
     "conocimiento/**",

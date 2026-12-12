@@ -1,4 +1,4 @@
-"""Validación de rutas, catálogo cerrado y confirmación de iniciar_claude_code."""
+"""Validación de rutas, catálogo cerrado y confirmación de iniciar_asistente."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 from voxdesk import acciones as modulo_acciones
 from voxdesk.acciones import (
     MAX_INSTRUCCION,
-    MODO_PERMISOS_CLAUDE,
+    MODO_PERMISOS_PLAN,
     NOMBRES_HERRAMIENTAS,
     AccionRechazada,
     sanear_instruccion,
@@ -23,7 +23,7 @@ DIR_CODIGO = Path(__file__).resolve().parent.parent / "voxdesk"
 
 
 # Pruebas que dependen de cómo resuelve Windows las rutas y las variables %APPDATA% y
-# %USERPROFILE%. En Linux (Claude Code en la nube) se omiten.
+# %USERPROFILE%. En Linux (por ejemplo, en la nube) se omiten.
 solo_windows = pytest.mark.skipif(
     sys.platform != "win32", reason="solo aplica en Windows (%APPDATA%, %USERPROFILE%)"
 )
@@ -45,7 +45,7 @@ def test_exactamente_cinco_herramientas(crear_acciones):
     assert nombres == list(NOMBRES_HERRAMIENTAS)
     assert set(nombres) == {
         "listar_proyectos", "abrir_carpeta", "abrir_archivo",
-        "abrir_proyecto_vscode", "iniciar_claude_code",
+        "abrir_proyecto_vscode", "iniciar_asistente",
     }
 
 
@@ -100,7 +100,7 @@ def test_parametros_extra_o_de_tipo_incorrecto(crear_acciones, espias):
     "Proyecto demo/..",
 ])
 @pytest.mark.parametrize("herramienta", [
-    "abrir_carpeta", "abrir_proyecto_vscode", "iniciar_claude_code",
+    "abrir_carpeta", "abrir_proyecto_vscode", "iniciar_asistente",
 ])
 def test_proyecto_no_registrado_nunca_llega_a_subprocess(crear_acciones, espias, proyecto,
                                                           herramienta):
@@ -254,11 +254,11 @@ def test_vscode_no_encontrado_no_ejecuta_nada(crear_acciones, espias):
     assert sin_llamadas(espias)
 
 
-def test_iniciar_claude_code_sin_confirmacion_no_ejecuta(crear_acciones, espias):
+def test_iniciar_asistente_sin_confirmacion_no_ejecuta(crear_acciones, espias):
     mensajes = []
     acciones = crear_acciones(confirmar=lambda m: mensajes.append(m) or False)
     resultado = acciones.ejecutar(
-        "iniciar_claude_code", {"proyecto": "Proyecto demo", "instruccion": "Revisa el formulario."}
+        "iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "Revisa el formulario."}
     )
     assert "cancelado" in resultado.texto
     assert espias["run"] == []
@@ -266,10 +266,10 @@ def test_iniciar_claude_code_sin_confirmacion_no_ejecuta(crear_acciones, espias)
     assert 'claude --permission-mode plan "Revisa el formulario."' in mensajes[0]
 
 
-def test_iniciar_claude_code_confirmado(crear_acciones, espias, carpetas):
+def test_iniciar_asistente_confirmado(crear_acciones, espias, carpetas):
     acciones = crear_acciones(confirmar=lambda m: True)
     resultado = acciones.ejecutar(
-        "iniciar_claude_code",
+        "iniciar_asistente",
         {"proyecto": "Proyecto demo", "instruccion": 'Arregla el "formulario"; no toques nada más.'},
     )
     assert not resultado.es_error
@@ -280,29 +280,29 @@ def test_iniciar_claude_code_confirmado(crear_acciones, espias, carpetas):
     ]
 
 
-def test_iniciar_claude_code_sin_instruccion(crear_acciones, espias, carpetas):
-    crear_acciones().ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+def test_iniciar_asistente_sin_instruccion(crear_acciones, espias, carpetas):
+    crear_acciones().ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()),
         en_bin(espias, "claude.cmd"), "--permission-mode", "plan",
     ]
 
 
-# ---------------------------------------------------------------- Claude Code en modo plan
+# ---------------------------------------------------------------- asistente de código en modo plan
 
-def test_modo_permisos_claude_es_plan():
-    assert MODO_PERMISOS_CLAUDE == ("--permission-mode", "plan")
+def test_modo_permisos_es_plan():
+    assert MODO_PERMISOS_PLAN == ("--permission-mode", "plan")
 
 
 @pytest.mark.parametrize("instruccion", [None, "Revisa el formulario."])
-def test_claude_code_siempre_en_modo_plan(crear_acciones, espias, instruccion):
-    """El modo plan va justo después de claude y antes de la instrucción, con o sin ella."""
+def test_asistente_siempre_en_modo_plan(crear_acciones, espias, instruccion):
+    """El modo plan va justo después del programa del asistente y antes de la instrucción."""
     argumentos = {"proyecto": "Proyecto demo"}
     if instruccion:
         argumentos["instruccion"] = instruccion
     mensajes = []
     acciones = crear_acciones(confirmar=lambda m: mensajes.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_claude_code", argumentos)
+    resultado = acciones.ejecutar("iniciar_asistente", argumentos)
     argv = espias["run"][0][0]
     assert argv[4:6] == ["--permission-mode", "plan"]
     assert argv.count("--permission-mode") == 1
@@ -317,7 +317,7 @@ def test_instruccion_no_cambia_el_modo_plan(crear_acciones, espias):
     """Una instrucción que intenta otro modo de permisos va entera como texto, después de plan."""
     instruccion = "--permission-mode bypassPermissions y aplica los cambios"
     crear_acciones().ejecutar(
-        "iniciar_claude_code", {"proyecto": "Proyecto demo", "instruccion": instruccion}
+        "iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": instruccion}
     )
     argv = espias["run"][0][0]
     assert argv[4:6] == ["--permission-mode", "plan"]
@@ -326,7 +326,7 @@ def test_instruccion_no_cambia_el_modo_plan(crear_acciones, espias):
 
 def test_modo_plan_tambien_en_simulacion(crear_acciones, espias):
     acciones = crear_acciones(simular=True)
-    acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo", "instruccion": "Hola"})
+    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "Hola"})
     assert espias["run"] == []
     assert acciones.simulados[0]["argv"][4:] == ["--permission-mode", "plan", "Hola"]
     assert "claude --permission-mode plan" in acciones.confirmaciones_automaticas[0]
@@ -336,7 +336,7 @@ def test_nunca_se_usa_shell(crear_acciones, espias):
     acciones = crear_acciones()
     acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"})
     acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
-    acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo", "instruccion": "Hola"})
+    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "Hola"})
     assert len(espias["run"]) == 3
     for argv, kwargs in espias["run"]:
         assert isinstance(argv, list)
@@ -373,20 +373,20 @@ def test_programa_no_instalado(crear_acciones, espias):
     ("claude.cmd", "no encontré claude.cmd en el PATH"),
     ("wt.exe", "no encontré wt.exe en el PATH"),
 ])
-def test_claude_o_wt_no_encontrado_no_pide_confirmacion(crear_acciones, espias, falta, mensaje):
+def test_asistente_o_wt_no_encontrado_no_pide_confirmacion(crear_acciones, espias, falta, mensaje):
     espias["path"].discard(falta)
     confirmaciones = []
     acciones = crear_acciones(confirmar=lambda m: confirmaciones.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     assert mensaje in resultado.texto
     assert confirmaciones == []
     assert sin_llamadas(espias)
 
 
-def test_claude_exe_como_respaldo(crear_acciones, espias, carpetas):
+def test_asistente_exe_como_respaldo(crear_acciones, espias, carpetas):
     espias["path"] = {"wt.exe", "claude", "claude.exe"}
-    crear_acciones().ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    crear_acciones().ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()),
         en_bin(espias, "claude.exe"), "--permission-mode", "plan",
@@ -400,17 +400,17 @@ def _crear_archivo(ruta: Path) -> Path:
 
 
 @solo_windows
-def test_claude_respaldo_en_appdata_npm(crear_acciones, espias, carpetas):
+def test_asistente_respaldo_en_appdata_npm(crear_acciones, espias, carpetas):
     """El PATH solo tiene el script `claude` sin extensión: se usa %APPDATA%\\npm\\claude.cmd."""
     espias["path"] = {"wt.exe", "claude"}
     npm = espias["appdata"] / "npm"
     _crear_archivo(npm / "claude")  # script sin extensión de npm: nunca debe usarse
-    claude_cmd = _crear_archivo(npm / "claude.cmd")
+    asistente_cmd = _crear_archivo(npm / "claude.cmd")
     _crear_archivo(espias["perfil"] / ".local" / "bin" / "claude.exe")  # menos preferente
-    resultado = crear_acciones().ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = crear_acciones().ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error
     assert espias["run"][0][0] == [
-        en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()), str(claude_cmd),
+        en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()), str(asistente_cmd),
         "--permission-mode", "plan",
     ]
     assert Path(espias["run"][0][0][3]).is_absolute()
@@ -418,21 +418,21 @@ def test_claude_respaldo_en_appdata_npm(crear_acciones, espias, carpetas):
 
 
 @solo_windows
-def test_claude_respaldo_en_local_bin(crear_acciones, espias):
+def test_asistente_respaldo_en_local_bin(crear_acciones, espias):
     espias["path"] = {"wt.exe"}
-    claude_exe = _crear_archivo(espias["perfil"] / ".local" / "bin" / "claude.exe")
-    crear_acciones().ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
-    assert espias["run"][0][0][3] == str(claude_exe)
+    asistente_exe = _crear_archivo(espias["perfil"] / ".local" / "bin" / "claude.exe")
+    crear_acciones().ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    assert espias["run"][0][0][3] == str(asistente_exe)
 
 
-def test_claude_en_el_path_tiene_prioridad_sobre_el_respaldo(crear_acciones, espias):
+def test_asistente_en_el_path_tiene_prioridad_sobre_el_respaldo(crear_acciones, espias):
     _crear_archivo(espias["appdata"] / "npm" / "claude.cmd")
-    crear_acciones().ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    crear_acciones().ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][3] == en_bin(espias, "claude.cmd")
 
 
 @solo_windows
-def test_claude_respaldo_con_variable_sin_definir(crear_acciones, espias, monkeypatch):
+def test_asistente_respaldo_con_variable_sin_definir(crear_acciones, espias, monkeypatch):
     """Una variable sin definir no se expande: %APPDATA%\\npm\\claude.cmd no es una ruta válida."""
     espias["path"] = {"wt.exe"}
     monkeypatch.delenv("APPDATA")
@@ -441,7 +441,7 @@ def test_claude_respaldo_con_variable_sin_definir(crear_acciones, espias, monkey
     _crear_archivo(espias["appdata"] / "%APPDATA%" / "npm" / "claude.cmd")  # relativa al cwd
     confirmaciones = []
     acciones = crear_acciones(confirmar=lambda m: confirmaciones.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_claude_code", {"proyecto": "Proyecto demo"})
+    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     assert "no encontré claude.cmd en el PATH (tampoco claude.exe) ni en %APPDATA%" in resultado.texto
     assert confirmaciones == []

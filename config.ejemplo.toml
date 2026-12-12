@@ -24,8 +24,8 @@ raices_permitidas = [
 # Editor de código: un nombre del PATH (code, cursor...) o una ruta absoluta a su ejecutable.
 comando_editor = "code"
 
-# Asistente de código y sus argumentos. --permission-mode plan hace que Claude Code proponga los
-# cambios antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
+# Asistente de código y sus argumentos. --permission-mode plan hace que el asistente proponga
+# los cambios antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
 comando_asistente = "claude"
 argumentos_asistente = ["--permission-mode", "plan"]
 

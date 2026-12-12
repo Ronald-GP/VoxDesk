@@ -20,7 +20,7 @@
 - **Alias**: todas las formas en que el usuario nombra el proyecto al dictar (incluye errores
   de transcripción frecuentes).
 - **Archivo principal**: el archivo que normalmente se abre primero.
-- **Notas para Claude Code**: contexto que VOX Desk debe añadir a cualquier instrucción de
+- **Notas para el asistente de código**: contexto que VOX Desk debe añadir a cualquier instrucción de
   programación sobre ese proyecto (lenguaje, framework, qué no tocar).
 
 ---
@@ -32,21 +32,21 @@
 - **Ruta:** `C:/Users/<usuario>/Proyectos/mi-web`
 - **Descripción:** Sitio web de ejemplo.
 - **Archivo principal:** `index.html`
-- **Notas para Claude Code:** Proyecto web en HTML y JavaScript; el archivo principal es `index.html`. No modificar el diseño sin que el usuario lo pida expresamente; mostrar los cambios antes de aplicarlos.
+- **Notas para el asistente de código:** Proyecto web en HTML y JavaScript; el archivo principal es `index.html`. No modificar el diseño sin que el usuario lo pida expresamente; mostrar los cambios antes de aplicarlos.
 
 ### Mi app
 - **Alias:** mi-app, mi app, la app
 - **Ruta:** `C:/Users/<usuario>/Proyectos/mi-app`
 - **Descripción:** Aplicación de ejemplo en Python.
 - **Archivo principal:** `main.py`
-- **Notas para Claude Code:** Proyecto en Python. No modificar las pruebas sin que el usuario lo pida; mostrar los cambios antes de aplicarlos.
+- **Notas para el asistente de código:** Proyecto en Python. No modificar las pruebas sin que el usuario lo pida; mostrar los cambios antes de aplicarlos.
 
 ### (Plantilla — copia y completa)
 - **Alias:**
 - **Ruta:** `C:/...`
 - **Descripción:**
 - **Archivo principal:**
-- **Notas para Claude Code:**
+- **Notas para el asistente de código:**
 
 ---
 
@@ -54,4 +54,4 @@
 
 ### Inicio de jornada de programación
 - **Alias:** inicio de jornada, empezar a programar, arranca el día
-- **Pasos:** abrir el proyecto indicado en VS Code → abrir el terminal integrado → iniciar Claude Code sin instrucción (el usuario la dicta después).
+- **Pasos:** abrir el proyecto indicado en VS Code → abrir el terminal integrado → iniciar el asistente de código sin instrucción (el usuario la dicta después).

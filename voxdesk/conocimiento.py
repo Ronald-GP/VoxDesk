@@ -61,6 +61,12 @@ def _es_plantilla(nombre: str, ruta: str) -> bool:
     return "plantilla" in normalizar(nombre) or not ruta or ruta.endswith("...")
 
 
+def _notas(campos: dict[str, str]) -> str:
+    """El campo "Notas para ...": "Notas para el asistente de código" o la etiqueta con el nombre
+    del programa que usan las versiones congeladas y los proyectos.local.md anteriores."""
+    return next((valor for clave, valor in campos.items() if clave.startswith("notas para")), "")
+
+
 def parsear_proyectos(texto: str) -> Conocimiento:
     """Lee el formato de proyectos.md: secciones '## Proyectos' y '## Rutinas' con entradas '###'."""
     conocimiento = Conocimiento()
@@ -93,7 +99,7 @@ def parsear_proyectos(texto: str) -> Conocimiento:
                     ruta=ruta,
                     descripcion=campos.get("descripcion", ""),
                     archivo_principal=_valor_literal(campos.get("archivo principal", "")),
-                    notas=campos.get("notas para claude code", ""),
+                    notas=_notas(campos),
                 )
             )
         elif seccion == "rutinas":

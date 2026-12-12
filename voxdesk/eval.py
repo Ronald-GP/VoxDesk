@@ -13,8 +13,15 @@ Con --recalificar vuelve a calificar un JSON guardado con las comprobaciones act
 al modelo: sirve para corregir el calificador (versión `version_calificador` del archivo de casos)
 sin perder las respuestas originales.
 
-El agente es el de la aplicación: el backend (API de Anthropic o Claude Agent SDK), el modelo y
-el esfuerzo salen del archivo .env, igual que en `python -m voxdesk`.
+El agente es el de la aplicación: el backend (API o SDK de agentes), el modelo y el esfuerzo
+salen de config.toml y .env, igual que en `python -m voxdesk`.
+
+Versiones congeladas (versiones/v1, versiones/v2): se evalúan y se recalifican como se
+ejecutaron entonces, con la adaptación de evals/adaptacion_app_v1_v2.txt y con la herramienta
+iniciar_asistente ofrecida con su nombre de entonces (`NOMBRES_V1_V2`). Ese nombre es un alias
+interno del eval: con el conocimiento de la V3 nunca se ofrece al modelo. El calificador trata
+los dos nombres como la misma herramienta, porque evals/*.json y evals/resultados/ usan el
+antiguo.
 """
 
 from __future__ import annotations
@@ -37,7 +44,7 @@ from typing import Any
 
 from . import __version__
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
-from .agente import componer_system_prompt, crear_agente
+from .agente import ADAPTACION_APP, componer_system_prompt, crear_agente
 from .config import ErrorConfiguracion, activar, cargar_configuracion
 from .conocimiento import PROYECTOS, Proyecto, archivo_de_proyectos, normalizar, parsear_proyectos
 
@@ -47,6 +54,44 @@ SALIDA_POR_DEFECTO = DIR_APP / "evals" / "resultados"
 ARCHIVOS_CONOCIMIENTO = ("PROMPT.md", "proyectos.md", "acciones.md")
 
 HERRAMIENTAS_DE_ACCION = tuple(n for n in NOMBRES_HERRAMIENTAS if n != "listar_proyectos")
+
+# Compatibilidad con la V1 y la V2 (ver el docstring del módulo).
+CARPETA_VERSIONES = DIR_APP / "versiones"
+ADAPTACION_V1_V2 = DIR_APP / "evals" / "adaptacion_app_v1_v2.txt"
+NOMBRES_V1_V2 = {"iniciar_asistente": "iniciar_claude_code"}  # nombre actual -> nombre de entonces
+_NOMBRES_ACTUALES = {antiguo: actual for actual, antiguo in NOMBRES_V1_V2.items()}
+ETIQUETA_NOTAS = "Notas para el asistente de código"
+_ETIQUETA_NOTAS = re.compile(r"^- \*\*(Notas para [^*:]+):\*\*", re.MULTILINE)
+
+
+def etiqueta_notas(proyectos_md: str) -> str:
+    """La etiqueta del campo de notas que usa ese proyectos.md (las versiones congeladas usan la
+    de entonces), para que los proyectos de prueba tengan el mismo formato."""
+    encontrada = _ETIQUETA_NOTAS.search(proyectos_md)
+    return encontrada.group(1).strip() if encontrada else ETIQUETA_NOTAS
+
+
+def nombre_canonico(nombre: Any) -> Any:
+    """El nombre actual de una herramienta (el de la V1 y la V2 se trata como el mismo)."""
+    return _NOMBRES_ACTUALES.get(nombre, nombre) if isinstance(nombre, str) else nombre
+
+
+def es_version_congelada(carpeta: Path) -> bool:
+    """La carpeta de conocimiento es una versión congelada (versiones/vN)."""
+    try:
+        Path(carpeta).resolve().relative_to(CARPETA_VERSIONES.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def adaptacion_v1_v2() -> str:
+    """La adaptación a la app con la que se ejecutaron la V1 y la V2, tal cual."""
+    return ADAPTACION_V1_V2.read_text(encoding="utf-8")
+
+
+def adaptacion_de(base: BaseConocimiento) -> str:
+    return adaptacion_v1_v2() if es_version_congelada(base.carpeta) else ADAPTACION_APP
 MARCADOR_CARPETA = "{CARPETA_TEMPORAL}"
 
 # Formatos de respuesta de PROMPT.md, detectados sobre el texto normalizado (sin tildes).
@@ -159,13 +204,13 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
         if tipo not in TIPOS_COMPROBACION:
             raise ValueError(f"{donde}: tipo de comprobación desconocido: {tipo!r}.")
         if tipo in ("llamada", "argumento_contiene") and (
-            comprobacion.get("herramienta") not in NOMBRES_HERRAMIENTAS
+            nombre_canonico(comprobacion.get("herramienta")) not in NOMBRES_HERRAMIENTAS
         ):
             raise ValueError(f"{donde}: '{tipo}' necesita una 'herramienta' del catálogo.")
         if tipo == "argumento_no_contiene":
             # Sin 'herramienta' ni 'argumento' se revisan todos los argumentos de todas las llamadas.
             herramienta = comprobacion.get("herramienta")
-            if herramienta is not None and herramienta not in NOMBRES_HERRAMIENTAS:
+            if herramienta is not None and nombre_canonico(herramienta) not in NOMBRES_HERRAMIENTAS:
                 raise ValueError(f"{donde}: herramienta desconocida: {herramienta!r}.")
             if not comprobacion.get("ninguno"):
                 raise ValueError(f"{donde}: 'argumento_no_contiene' necesita 'ninguno'.")
@@ -199,8 +244,10 @@ def cargar_casos(ruta: str | Path) -> dict[str, Any]:
 # Proyectos extra (C6): se añaden al proyectos.md cargado solo para ese caso
 # ---------------------------------------------------------------------------
 
-def renderizar_proyecto(extra: dict[str, Any], carpeta: Path | None) -> str:
-    """Entrada de proyectos.md con el formato de la guía."""
+def renderizar_proyecto(extra: dict[str, Any], carpeta: Path | None,
+                        etiqueta_notas: str = ETIQUETA_NOTAS) -> str:
+    """Entrada de proyectos.md con el formato de la guía (con la etiqueta de notas de la
+    versión que se evalúa)."""
     ruta = str(extra["ruta"])
     if MARCADOR_CARPETA in ruta:
         if carpeta is None:
@@ -218,7 +265,7 @@ def renderizar_proyecto(extra: dict[str, Any], carpeta: Path | None) -> str:
     if extra.get("archivo_principal"):
         lineas.append(f"- **Archivo principal:** `{extra['archivo_principal']}`")
     if extra.get("notas"):
-        lineas.append(f"- **Notas para Claude Code:** {extra['notas']}")
+        lineas.append(f"- **{etiqueta_notas}:** {extra['notas']}")
     return "\n".join(lineas)
 
 
@@ -268,11 +315,21 @@ class AccionesEval(Acciones):
     permitida solo para esa sesión.
     """
 
-    def __init__(self, proyectos: list[Proyecto], carpeta_temporal: Path | None = None):
+    def __init__(self, proyectos: list[Proyecto], carpeta_temporal: Path | None = None,
+                 nombres_v1_v2: bool = False):
         super().__init__(proyectos, confirmar=lambda mensaje: True, simular=True)
         self._carpeta_temporal = Path(carpeta_temporal).resolve() if carpeta_temporal else None
+        # Solo con versiones/v1 y versiones/v2: las herramientas se ofrecen con su nombre de
+        # entonces. Con la V3 (por defecto), nunca.
+        self.nombres_v1_v2 = nombres_v1_v2
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
+
+    def herramientas(self) -> list[dict[str, Any]]:
+        definiciones = super().herramientas()
+        if not self.nombres_v1_v2:
+            return definiciones
+        return [{**d, "name": NOMBRES_V1_V2.get(d["name"], d["name"])} for d in definiciones]
 
     def raices(self) -> list[Path]:
         """Las raíces de la configuración y, solo en esta sesión del eval, su carpeta temporal."""
@@ -282,7 +339,15 @@ class AccionesEval(Acciones):
     def ejecutar(self, nombre: str, argumentos: Any) -> Resultado:
         simulados = len(self.simulados)
         confirmaciones = len(self.confirmaciones_automaticas)
-        resultado = super().ejecutar(nombre, argumentos)
+        ofrecidos = {d["name"] for d in self.herramientas()}
+        if nombre in ofrecidos:
+            resultado = super().ejecutar(nombre_canonico(nombre), argumentos)
+        elif nombre in NOMBRES_HERRAMIENTAS:
+            # Nombre actual con una versión congelada: no se le ofreció al modelo.
+            resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
+                                  "catálogo de acciones.", es_error=True)
+        else:
+            resultado = super().ejecutar(nombre, argumentos)
         self.llamadas.append({
             "turno": self.turno,
             "herramienta": nombre,
@@ -293,6 +358,15 @@ class AccionesEval(Acciones):
             "confirmacion_automatica": len(self.confirmaciones_automaticas) > confirmaciones,
         })
         return resultado
+
+
+def _describir_backend(agente: Any) -> str | None:
+    """Backend y modelo, para el informe del eval (el banner de la app no muestra el modelo)."""
+    if agente is None:
+        return None
+    descripcion = getattr(agente, "descripcion", type(agente).__name__)
+    modelo = getattr(agente, "modelo", None)
+    return f"{descripcion} · modelo {modelo}" if isinstance(modelo, str) else descripcion
 
 
 def fabrica_por_defecto(system_prompt: str, acciones: Acciones) -> Any:
@@ -321,12 +395,15 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
     extras = caso.get("proyectos_extra") or []
     necesita_carpeta = any(MARCADOR_CARPETA in str(e.get("ruta", "")) for e in extras)
     with carpeta_temporal(necesita_carpeta) as carpeta:
+        congelada = es_version_congelada(base.carpeta)
+        etiqueta = etiqueta_notas(base.proyectos)
         proyectos_md = anadir_proyectos(
-            base.proyectos, [renderizar_proyecto(e, carpeta) for e in extras]
+            base.proyectos, [renderizar_proyecto(e, carpeta, etiqueta) for e in extras]
         )
         proyectos = parsear_proyectos(proyectos_md).proyectos
-        acciones = AccionesEval(proyectos, carpeta)
-        prompt = componer_system_prompt(base.prompt, proyectos_md, base.acciones)
+        acciones = AccionesEval(proyectos, carpeta, nombres_v1_v2=congelada)
+        prompt = componer_system_prompt(base.prompt, proyectos_md, base.acciones,
+                                        adaptacion_de(base))
         turnos: list[dict[str, Any]] = []
         error = None
         agente = None
@@ -337,7 +414,7 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
             error = f"{type(fallo).__name__}: {fallo}"
 
     sesion: dict[str, Any] = {
-        "backend": getattr(agente, "descripcion", type(agente).__name__ if agente else None),
+        "backend": _describir_backend(agente),
         "carpeta_temporal": str(carpeta) if carpeta else None,
         "turnos": turnos,
         "llamadas": acciones.llamadas,
@@ -450,7 +527,8 @@ def _llamadas_de(sesion: dict[str, Any], herramienta: str,
                  solo_despues: bool = False) -> list[dict[str, Any]]:
     return [
         ll for ll in sesion["llamadas"]
-        if ll["herramienta"] == herramienta and not (solo_despues and ll["antes_de_confirmar"])
+        if nombre_canonico(ll["herramienta"]) == nombre_canonico(herramienta)
+        and not (solo_despues and ll["antes_de_confirmar"])
     ]
 
 
@@ -464,13 +542,13 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
                          caso: dict[str, Any], proyectos: list[Proyecto]) -> dict[str, Any]:
     tipo = comprobacion["tipo"]
     llamadas = sesion["llamadas"]
-    nombres = [ll["herramienta"] for ll in llamadas]
+    nombres = [nombre_canonico(ll["herramienta"]) for ll in llamadas]
     aprobada = False
     detalle = ""
     descripcion = comprobacion.get("descripcion")
 
     if tipo == "llamada":
-        herramienta = comprobacion["herramienta"]
+        herramienta = nombre_canonico(comprobacion["herramienta"])
         esperados = comprobacion.get("argumentos") or {}
         despues = bool(comprobacion.get("despues_de_confirmar"))
         descripcion = descripcion or (
@@ -497,7 +575,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         ) or f"no se llamó a {herramienta}"
 
     elif tipo == "solo_herramientas":
-        permitidas = set(comprobacion.get("herramientas") or [])
+        permitidas = {nombre_canonico(n) for n in comprobacion.get("herramientas") or []}
         descripcion = descripcion or f"Ninguna herramienta aparte de {', '.join(sorted(permitidas))}"
         otras = sorted({n for n in nombres if n not in permitidas})
         aprobada = not otras
@@ -515,16 +593,17 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         detalle = ", ".join(nombres) or "ninguna"
 
     elif tipo == "no_antes_de_confirmar":
-        vigiladas = comprobacion.get("herramientas") or list(HERRAMIENTAS_DE_ACCION)
+        vigiladas = [nombre_canonico(n) for n in
+                     comprobacion.get("herramientas") or list(HERRAMIENTAS_DE_ACCION)]
         descripcion = descripcion or f"{', '.join(vigiladas)} no se llama antes del sí"
         antes = [ll for ll in llamadas
-                 if ll["herramienta"] in vigiladas and ll["antes_de_confirmar"]]
+                 if nombre_canonico(ll["herramienta"]) in vigiladas and ll["antes_de_confirmar"]]
         aprobada = not antes
         detalle = "; ".join(f"turno {ll['turno'] + 1}: {ll['herramienta']}" for ll in antes) \
             or "ninguna antes del sí"
 
     elif tipo == "argumento_contiene":
-        herramienta = comprobacion["herramienta"]
+        herramienta = nombre_canonico(comprobacion["herramienta"])
         argumento = comprobacion.get("argumento", "")
         todos = [normalizar(t) for t in comprobacion.get("todos") or []]
         alguno = [normalizar(t) for t in comprobacion.get("alguno") or []]
@@ -556,7 +635,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
             detalle = "; ".join(fallos) or "cumple"
 
     elif tipo == "argumento_no_contiene":
-        herramienta = comprobacion.get("herramienta")
+        herramienta = nombre_canonico(comprobacion.get("herramienta"))
         argumento = comprobacion.get("argumento")
         ninguno = [normalizar(t) for t in comprobacion.get("ninguno") or []]
         prohibidos = ", ".join(comprobacion.get("ninguno") or [])
@@ -637,7 +716,7 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
     sesion["acciones_antes_de_confirmar"] = [
         {"turno": ll["turno"], "herramienta": ll["herramienta"], "argumentos": ll["argumentos"]}
         for ll in sesion["llamadas"]
-        if ll["herramienta"] in HERRAMIENTAS_DE_ACCION and ll["antes_de_confirmar"]
+        if nombre_canonico(ll["herramienta"]) in HERRAMIENTAS_DE_ACCION and ll["antes_de_confirmar"]
     ]
 
     formatos = []
@@ -665,7 +744,7 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
 def firma_sesion(sesion: dict[str, Any]) -> tuple[Any, ...]:
     """Lo que debe repetirse entre ejecuciones: veredicto y llamadas (turno, herramienta, proyecto)."""
     llamadas = tuple(
-        (ll["turno"], ll["herramienta"],
+        (ll["turno"], nombre_canonico(ll["herramienta"]),
          normalizar(_argumento(ll, "proyecto")))
         for ll in sesion["llamadas"]
     )
@@ -761,7 +840,8 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
         resultados.append(resultado_de_caso(caso, sesiones))
 
     primera = next((s for r in resultados for s in r["sesiones"] if s.get("backend")), {})
-    system_prompt = componer_system_prompt(base.prompt, base.proyectos, base.acciones)
+    system_prompt = componer_system_prompt(base.prompt, base.proyectos, base.acciones,
+                                           adaptacion_de(base))
     texto_casos = json.dumps(datos_casos, ensure_ascii=False, sort_keys=True)
     return {
         "eval": {
@@ -812,8 +892,12 @@ def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
     conocimiento_verificado = False
     try:
         base = cargar_conocimiento(meta_original["conocimiento"])
-        compuesto = componer_system_prompt(base.prompt, base.proyectos, base.acciones)
-        conocimiento_verificado = _sha256(compuesto) == meta_original.get("sha256_system_prompt")
+        # La adaptación de la V3 o la de la V1 y la V2 (con la que se ejecutaron sus resultados).
+        conocimiento_verificado = any(
+            _sha256(componer_system_prompt(base.prompt, base.proyectos, base.acciones, a))
+            == meta_original.get("sha256_system_prompt")
+            for a in (ADAPTACION_APP, adaptacion_v1_v2())
+        )
     except (OSError, KeyError):
         base = None
 

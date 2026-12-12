@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "voxdesk"
 dynamic = ["version"]
-description = "Asistente de escritorio para abrir proyectos y preparar sesiones de VS Code y Claude Code."
+description = "Asistente de escritorio para abrir proyectos y preparar sesiones de VS Code y del asistente de código."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"

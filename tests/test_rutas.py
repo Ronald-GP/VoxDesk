@@ -86,7 +86,7 @@ def test_cada_herramienta_acepta_una_ruta(acciones, espias, casa):
         acciones.ejecutar("abrir_archivo", {"ruta": str(web), "archivo": "index.html"}),
         acciones.ejecutar("abrir_proyecto_vscode", {"ruta": str(web), "archivo": "index.html"}),
         acciones.ejecutar("abrir_proyecto_vscode", {"ruta": str(web / "index.html")}),
-        acciones.ejecutar("iniciar_claude_code", {"ruta": str(web), "instruccion": "Revisa."}),
+        acciones.ejecutar("iniciar_asistente", {"ruta": str(web), "instruccion": "Revisa."}),
     ]
     assert not any(r.es_error for r in resultados), [r.texto for r in resultados]
     assert espias["startfile"] == [str(casa / "Documentos" / "informe.pdf"),
@@ -135,7 +135,7 @@ CARPETAS_DE_SISTEMA = (
 
 @pytest.mark.parametrize("ruta", CARPETAS_DE_SISTEMA)
 @pytest.mark.parametrize("herramienta", ["abrir_carpeta", "abrir_proyecto_vscode",
-                                         "iniciar_claude_code"])
+                                         "iniciar_asistente"])
 def test_carpetas_de_sistema_rechazadas_con_la_raiz_real(monkeypatch, espias, ruta,
                                                          herramienta):
     monkeypatch.setattr(modulo_acciones, "raices_permitidas", RAICES_REALES)
@@ -239,9 +239,9 @@ def test_tipo_de_destino_incorrecto(acciones, espias, casa):
     informe = str(casa / "Documentos" / "informe.pdf")
     carpeta = acciones.ejecutar("abrir_carpeta", {"ruta": informe})
     archivo = acciones.ejecutar("abrir_archivo", {"ruta": str(casa / "Documentos")})
-    claude = acciones.ejecutar("iniciar_claude_code", {"ruta": informe})
+    asistente = acciones.ejecutar("iniciar_asistente", {"ruta": informe})
     assert "no una carpeta" in carpeta.texto and "no un archivo" in archivo.texto
-    assert "Claude Code se inicia en una carpeta" in claude.texto
+    assert "el asistente de código se inicia en una carpeta" in asistente.texto
     assert sin_llamadas(espias)
 
 
@@ -270,7 +270,7 @@ def test_sugerencias_como_maximo_cinco_y_sin_protegidas(casa, espias):
 
 def test_ruta_inexistente_no_se_corrige_sola(acciones, espias, casa):
     """Aunque haya un nombre casi igual, no se abre: solo se sugiere."""
-    resultado = acciones.ejecutar("iniciar_claude_code", {"ruta": str(casa / "Proyectos" / "Webx")})
+    resultado = acciones.ejecutar("iniciar_asistente", {"ruta": str(casa / "Proyectos" / "Webx")})
     assert resultado.es_error and "no existe en disco" in resultado.texto
     assert sin_llamadas(espias)
 

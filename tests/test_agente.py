@@ -46,9 +46,9 @@ def test_prompt_con_prompt_md_de_conocimiento():
     assert "<acciones>" in prompt and "| A6 |" in prompt
 
 
-def test_prompt_sin_claude_md_usa_reglas_de_la_especificacion(app_tmp):
+def test_prompt_sin_prompt_md_usa_reglas_de_la_especificacion(app_tmp):
     prompt = construir_system_prompt(app_tmp)
-    assert ("Reglas no negociables (ver `CLAUDE.md` del prototipo): solo alias de favoritos de\n"
+    assert ("Reglas no negociables (ver `conocimiento/PROMPT.md`): solo alias de favoritos de\n"
             "`proyectos.md` o rutas absolutas dentro de las raíces permitidas de `config.toml`"
             in prompt)
     assert "con las carpetas protegidas bloqueadas (AppData" in prompt
@@ -57,7 +57,7 @@ def test_prompt_sin_claude_md_usa_reglas_de_la_especificacion(app_tmp):
     assert "<proyectos>" in prompt and "<acciones>" in prompt
 
 
-def test_prompt_sin_claude_md_ni_especificacion(app_tmp):
+def test_prompt_sin_prompt_md_ni_especificacion(app_tmp):
     (app_tmp / "ESPECIFICACION_app.md").unlink()
     prompt = construir_system_prompt(app_tmp)
     assert prompt.startswith(REGLAS_MINIMAS)
@@ -70,33 +70,41 @@ def test_prompt_prefiere_conocimiento_prompt_md(app_tmp):
     assert "Reglas no negociables" not in prompt
 
 
-def test_prompt_ignora_un_claude_md_en_conocimiento(app_tmp):
-    (app_tmp / "conocimiento" / "CLAUDE.md").write_text("PROMPT ANTIGUO", encoding="utf-8")
+# Archivo de instrucciones que el asistente de código carga solo en las carpetas en que trabaja.
+# El prompt de VOX Desk nunca debe llamarse así, o el asistente se convertiría en VOX Desk en
+# este repositorio.
+ARCHIVO_INSTRUCCIONES = "CLAUDE.md"
+
+
+def test_prompt_ignora_el_archivo_de_instrucciones_en_conocimiento(app_tmp):
+    (app_tmp / "conocimiento" / ARCHIVO_INSTRUCCIONES).write_text("PROMPT ANTIGUO", encoding="utf-8")
     assert "PROMPT ANTIGUO" not in construir_system_prompt(app_tmp)
 
 
-def test_no_hay_claude_md_en_conocimiento_ni_en_versiones():
-    """Claude Code carga solo los CLAUDE.md de las carpetas en que trabaja: el prompt de VOX
-    Desk no debe llamarse así, o Claude Code se convertiría en VOX Desk en este repositorio."""
+def test_no_hay_archivo_de_instrucciones_en_conocimiento_ni_en_versiones():
+    """Ver ARCHIVO_INSTRUCCIONES."""
     encontrados = [
         p.relative_to(DIR_APP).as_posix()
         for carpeta in ("conocimiento", "versiones")
         for p in (DIR_APP / carpeta).rglob("*")
-        if p.name.lower() == "claude.md"
+        if p.name.lower() == ARCHIVO_INSTRUCCIONES.lower()
     ]
     assert encontrados == []
 
 
-def test_claude_md_de_la_raiz_no_es_el_prompt_de_vox_desk():
-    """La raíz puede tener un CLAUDE.md con reglas de desarrollo, nunca el prompt del agente."""
-    raiz = DIR_APP / "CLAUDE.md"
-    if not raiz.exists():
-        return
-    texto = raiz.read_text(encoding="utf-8")
+def test_reglas_de_desarrollo_no_son_el_prompt_de_vox_desk():
+    """CONTRIBUTING.md (y el archivo de instrucciones local, si existe) tienen reglas de
+    desarrollo, nunca el prompt del agente."""
     prompt = (DIR_APP / "conocimiento" / "PROMPT.md").read_text(encoding="utf-8")
-    assert "Eres **VOX Desk**" not in texto
-    assert prompt.splitlines()[0] not in texto
-    assert "## 1. ROL" not in texto
+    assert (DIR_APP / "CONTRIBUTING.md").is_file()
+    for nombre in ("CONTRIBUTING.md", ARCHIVO_INSTRUCCIONES):
+        raiz = DIR_APP / nombre
+        if not raiz.exists():
+            continue
+        texto = raiz.read_text(encoding="utf-8")
+        assert "Eres **VOX Desk**" not in texto
+        assert prompt.splitlines()[0] not in texto
+        assert "## 1. ROL" not in texto
 
 
 def test_componer_system_prompt():
@@ -146,12 +154,12 @@ def test_opciones_del_agent_sdk_son_restrictivas(app_tmp, crear_acciones):
     agente = crear_agente(app_tmp, crear_acciones())
     opciones = agente.opciones
     assert opciones.tools == []  # sin Bash, Read, Write, Edit...
-    assert opciones.setting_sources == []  # no carga ~/.claude
+    assert opciones.setting_sources == []  # sin configuración del usuario ni del proyecto
     assert opciones.permission_mode == "dontAsk"
     assert opciones.allowed_tools == [
         "mcp__voxdesk__listar_proyectos", "mcp__voxdesk__abrir_carpeta",
         "mcp__voxdesk__abrir_archivo", "mcp__voxdesk__abrir_proyecto_vscode",
-        "mcp__voxdesk__iniciar_claude_code",
+        "mcp__voxdesk__iniciar_asistente",
     ]
     assert opciones.system_prompt == construir_system_prompt(app_tmp)
 
@@ -168,7 +176,7 @@ def test_herramientas_del_agent_sdk_pasan_por_acciones(app_tmp, crear_acciones, 
     assert rechazado["is_error"] is True
 
     cancelado = asyncio.run(
-        por_nombre["iniciar_claude_code"].handler({"proyecto": "Proyecto demo"})
+        por_nombre["iniciar_asistente"].handler({"proyecto": "Proyecto demo"})
     )
     assert "cancelado" in cancelado["content"][0]["text"]
     assert espias["run"] == []
@@ -213,7 +221,7 @@ def test_bucle_ejecuta_la_herramienta_y_devuelve_el_resultado(crear_acciones, es
 
     assert respuesta == "Entendí: listar tus proyectos.\n\nResultado: 3."
     primera, segunda = mensajes.llamadas
-    assert primera["model"] == "claude-opus-5-5"
+    assert primera["model"] == MODELO_POR_DEFECTO
     assert primera["system"] == "SYSTEM"
     assert primera["output_config"] == {"effort": "low"}
     assert primera["betas"] == [BETA_FALLBACK] and primera["fallbacks"] == "default"
