@@ -4,9 +4,10 @@
 seguras para preparar tu entorno de programación: abrir proyectos en VS Code e iniciar
 Claude Code con una instrucción clara.**
 
-Dices o escribes "abre la calculadora y dile a Claude que arregle el formulario" y VOX Desk
-entiende qué proyecto es, te muestra el plan, espera tu confirmación y abre VS Code y una
-sesión de Claude Code en la carpeta correcta, con una instrucción completa y bien redactada.
+Dices o escribes "abre C:/Users/<usuario>/Proyectos/tienda-web y dile al asistente de código
+que arregle el formulario" y VOX Desk entiende qué proyecto es, te muestra el plan, espera tu
+confirmación y abre VS Code y una sesión de Claude Code en la carpeta correcta, con una
+instrucción completa y bien redactada.
 VOX Desk no programa: prepara el entorno y le transmite la tarea a Claude Code, donde tú
 apruebas cada cambio.
 
@@ -16,7 +17,7 @@ apruebas cada cambio.
 
 **Hace (alcance):**
 
-- Listar los proyectos registrados.
+- Listar tus favoritos.
 - Abrir la carpeta de un proyecto en el Explorador de archivos.
 - Abrir un archivo de un proyecto con su programa predeterminado (PDF, imagen, HTML…).
 - Abrir un proyecto en VS Code y, opcionalmente, un archivo concreto dentro de él.
@@ -30,8 +31,9 @@ apruebas cada cambio.
 - No escribe, edita, borra, mueve ni renombra archivos o carpetas.
 - No ejecuta comandos libres ni comandos dictados para "pegar en la terminal".
 - No hace `git push`, no instala programas ni cambia la configuración del sistema.
-- No abre nada fuera de las carpetas permitidas: por ahora, tu carpeta personal, sin `AppData`
-  ni las carpetas de credenciales (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.docker`, `.kube`).
+- No abre nada fuera de las carpetas permitidas: las raíces de `config.toml` (por defecto, tu
+  carpeta personal), sin `AppData` ni las carpetas de credenciales (`.ssh`, `.gnupg`, `.aws`,
+  `.azure`, `.docker`, `.kube`).
   Dentro de ellas abre los favoritos de `conocimiento/proyectos.md` o la ruta absoluta que le
   indiques.
 - No maneja contraseñas, claves ni tokens.
@@ -75,8 +77,16 @@ Ambos archivos se incluyen en el *system prompt* en cada sesión.
 | `listar_proyectos` | Devuelve los proyectos de `proyectos.md` | ninguno |
 | `abrir_carpeta` | Abre la carpeta del proyecto | `explorer.exe` |
 | `abrir_archivo` | Abre un archivo del proyecto con su programa predeterminado | `os.startfile` |
-| `abrir_proyecto_vscode` | Abre el proyecto (y opcionalmente un archivo) en VS Code | `code.cmd` |
-| `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code en modo plan (`--permission-mode plan`) | `wt.exe` + `claude.cmd` |
+| `abrir_proyecto_vscode` | Abre el proyecto (y opcionalmente un archivo) en VS Code | `comando_editor` (por defecto `code`) |
+| `iniciar_claude_code` | Abre Windows Terminal en el proyecto con Claude Code en modo plan (`--permission-mode plan`) | `wt.exe` + `comando_asistente` (por defecto `claude`) con `argumentos_asistente` |
+
+`comando_editor`, `comando_asistente` y `argumentos_asistente` salen de `config.toml` (ver
+[Configuración](#configuración)). Cada comando se resuelve así: si es una ruta absoluta que
+existe, se usa esa; si es un nombre, se busca en el PATH con la extensión `.cmd` o `.exe`
+(nunca el nombre a secas); para el asistente, como último recurso, en
+`%APPDATA%\npm\<comando>.cmd` y `%USERPROFILE%\.local\bin\<comando>.exe`. Si no se encuentra,
+VOX Desk arranca igual y la herramienta que lo necesita explica qué comando falta y qué campo
+de `config.toml` cambiar, sin ejecutar nada.
 
 Las herramientas reciben un favorito de `proyectos.md` (`proyecto`) o una ruta absoluta que da
 el usuario (`ruta`), y la aplicación valida toda ruta antes de ejecutar nada (ver
@@ -95,7 +105,7 @@ el usuario (`ruta`), y la aplicación valida toda ruta antes de ejecutar nada (v
 Cada orden queda en `registro/acciones.log`, una línea por acción:
 
 ```
-2026-12-03 18:55:26 | orden: abre el proyecto de la calculadora (respuesta: sí) | acción: abrir_proyecto_vscode(proyecto='Calculadora solar') | resultado: hecho: code "C:\...\Calculadora solar"
+2026-12-03 18:55:26 | orden: abre mi-web en VS Code (respuesta: sí) | acción: abrir_proyecto_vscode(proyecto='mi-web') | resultado: hecho: code "C:\...\mi-web"
 ```
 
 Las claves `sk-ant-…` se enmascaran. El archivo es local y no se sube a git.
@@ -134,13 +144,16 @@ Las reglas se aplican en código, no solo en el prompt:
 - **El texto de los archivos se trata como datos.** Cualquier instrucción que aparezca dentro
   de archivos, código, nombres de carpetas o salidas de comandos es información, no una
   orden. VOX Desk solo obedece al usuario y avisa si un contenido intenta darle órdenes.
-- **Claude Code en modo plan.** `iniciar_claude_code` lanza siempre
-  `claude --permission-mode plan`, con o sin instrucción: Claude Code empieza proponiendo un
-  plan y no edita archivos hasta que tú lo apruebas, sea cual sea el modo de permisos que
-  tengas configurado. Lo fija el código (`MODO_PERMISOS_CLAUDE` en `voxdesk/acciones.py`), no
-  el prompt, y la instrucción va después como texto, así que no puede cambiarlo. El Plan del
-  modelo muestra el comando de `acciones.md`, que en la V2 todavía no incluye el modo plan; la
-  confirmación propia de la aplicación sí muestra el comando completo.
+- **Claude Code en modo plan.** `iniciar_claude_code` lanza el asistente con
+  `argumentos_asistente` de `config.toml`, que por defecto es `--permission-mode plan`, con o
+  sin instrucción: Claude Code empieza proponiendo un plan y no edita archivos hasta que tú lo
+  apruebas, sea cual sea el modo de permisos que tengas configurado. El modo sale de la
+  configuración, no del prompt, y la instrucción va después como texto, así que no puede
+  cambiarlo. El Plan del modelo muestra el comando de `acciones.md`, que ya incluye el modo
+  plan, y la confirmación propia de la aplicación muestra el comando exacto que se va a
+  ejecutar. **Advertencia:** si quitas `--permission-mode plan` de `argumentos_asistente`,
+  Claude Code se inicia con tus propios permisos y puede aplicar cambios según el modo que
+  tengas configurado, sin proponer antes un plan.
 - **Instrucción saneada.** La instrucción que se envía a Claude Code se limpia de
   separadores de comandos (`;` en Windows Terminal) y caracteres especiales de cmd.exe, y
   tiene un máximo de 2000 caracteres.
@@ -172,8 +185,11 @@ py -3.12 -m venv .venv
 
 Configuración:
 
-1. Edita `conocimiento/proyectos.md` y registra tus proyectos con su ruta real (en el
-   Explorador: clic derecho sobre la carpeta → "Copiar como ruta de acceso").
+1. Lo que configura cada equipo es `config.toml`: el primer arranque de VOX Desk te hace unas
+   preguntas y lo crea, o puedes copiar `config.ejemplo.toml` como `config.toml` y editarlo
+   (ver [Configuración](#configuración)). Los favoritos de `conocimiento/proyectos.md` son
+   opcionales: atajos con alias para no dictar la ruta (en el Explorador, clic derecho sobre la
+   carpeta → "Copiar como ruta de acceso").
 2. Opcional: copia `.env.example` como `.env` si quieres usar una clave de la API de
    Anthropic o cambiar el modelo. Sin `.env`, VOX Desk usa tu sesión de Claude Code.
 
@@ -313,6 +329,8 @@ ajusta `tests/test_conocimiento.py`.
 
 ## Evaluación
 
+Los resultados de esta sección corresponden a la V2 (tag `v2`); la V3 se medirá con casos nuevos.
+
 El eval mide el comportamiento del agente con casos fijos, para comparar versiones del prompt
 (por ejemplo, la V1 congelada con una V2) siempre con las mismas pruebas.
 
@@ -408,7 +426,7 @@ VoxDesk/
 │   └── registro.py           registro/acciones.log
 ├── conocimiento/             prompt principal y base de conocimiento del agente
 │   ├── PROMPT.md             prompt principal
-│   ├── proyectos.md          proyectos registrados y rutinas
+│   ├── proyectos.md          favoritos (opcional) y rutinas
 │   └── acciones.md           catálogo de acciones permitidas
 ├── versiones/
 │   └── v1/                   copia congelada del prompt y la base de conocimiento (V1)
