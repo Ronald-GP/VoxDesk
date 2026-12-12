@@ -178,6 +178,8 @@ Configuración:
 .\.venv\Scripts\python.exe -m voxdesk
 ```
 
+Atajo: tras instalar el paquete en modo editable (`.\.venv\Scripts\python.exe -m pip install -e .`), el comando `vox` de `pyproject.toml` hace lo mismo; para usarlo desde cualquier carpeta sin activar el `.venv`, define en tu perfil de PowerShell (`$PROFILE`) una función `vox` que llame a la ruta absoluta de `.venv\Scripts\vox.exe`.
+
 Escribe una orden y pulsa Enter. VOX Desk responde con "Entendí / Plan / ¿Confirmas?";
 contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar. `salir` termina.
 

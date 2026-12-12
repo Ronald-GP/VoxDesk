@@ -7,6 +7,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# Metadatos que genera pip install -e . (comando vox)
+*.egg-info/
+build/
+
 # Registro local de acciones (se genera al usar la app; contiene órdenes y rutas reales).
 # registro/.gitkeep sí se sube para conservar la carpeta.
 registro/acciones.log

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voxdesk"
+dynamic = ["version"]
+description = "Asistente de escritorio para abrir proyectos y preparar sesiones de VS Code y Claude Code."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+# Las mismas dependencias de ejecución que requirements.txt (pytest solo hace falta para las pruebas).
+dependencies = [
+    "anthropic>=2.17",
+    "claude-agent-sdk>=0.2.189",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+# `vox` hace lo mismo que `python -m voxdesk`.
+vox = "voxdesk.__main__:main"
+
+[tool.setuptools]
+# Solo el código. La app lee conocimiento/, .env y registro/ desde la carpeta del repositorio
+# (DIR_APP), por eso se instala en modo editable: pip install -e .
+packages = ["voxdesk"]
+
+[tool.setuptools.dynamic]
+version = { attr = "voxdesk.__version__" }
