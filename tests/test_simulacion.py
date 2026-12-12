@@ -38,7 +38,7 @@ def test_simulacion_no_ejecuta_y_anota_el_comando_exacto(crear_acciones, espias,
         None,  # abrir_archivo no lanza un programa: os.startfile
         [en_bin(espias, "code.cmd"), raiz, str(Path(raiz) / "sub" / "notas.txt")],
         [en_bin(espias, "wt.exe"), "-d", raiz, en_bin(espias, "claude.cmd"),
-         "Arregla el 'formulario', no toques y nada más."],
+         "--permission-mode", "plan", "Arregla el 'formulario', no toques y nada más."],
     ]
     assert acciones.simulados[1]["comando"] == (
         f'abrir "{Path(raiz) / "index.html"}" con su programa predeterminado'

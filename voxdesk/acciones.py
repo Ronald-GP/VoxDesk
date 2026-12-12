@@ -8,7 +8,9 @@ Reglas de seguridad aplicadas aquí, no en el modelo:
 - Cada programa se lanza por su ruta absoluta, buscada en el PATH con nombre y extensión
   exactos o, como respaldo, en ubicaciones fijas (`EJECUTABLES`). Si no está, no se ejecuta nada.
 - No hay herramientas de borrar, mover, renombrar ni de comando libre.
-- `iniciar_claude_code` pide confirmación al usuario en código, siempre.
+- `iniciar_claude_code` pide confirmación al usuario en código, siempre, y lanza Claude Code con
+  `--permission-mode plan` (`MODO_PERMISOS_CLAUDE`): Claude Code propone los cambios antes de
+  aplicarlos, sea cual sea el modo de permisos que tenga configurado el usuario.
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
   el comando final se anota en `simulados` en lugar de ejecutarse, y la confirmación de
   `iniciar_claude_code` se responde "sí" automáticamente (queda en `confirmaciones_automaticas`).
@@ -72,6 +74,10 @@ EXTENSIONES_EJECUTABLES = frozenset({
     ".wsf", ".wsh", ".ws", ".msi", ".msp", ".msix", ".appx", ".lnk", ".url", ".scr", ".pif",
     ".reg", ".hta", ".cpl", ".jar", ".application", ".gadget", ".inf", ".sct", ".scf",
 })
+
+# Claude Code se inicia siempre en modo plan: propone los cambios y el usuario los aprueba antes
+# de que se apliquen. No depende de la configuración de permisos del usuario.
+MODO_PERMISOS_CLAUDE = ("--permission-mode", "plan")
 
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
@@ -235,8 +241,9 @@ class Acciones:
             {
                 "name": "iniciar_claude_code",
                 "description": "A5/A6. Abre Windows Terminal en la carpeta del proyecto con "
-                               "Claude Code, opcionalmente con una instrucción de programación. "
-                               "La aplicación pide confirmación al usuario antes de ejecutarlo.",
+                               "Claude Code en modo plan (--permission-mode plan), opcionalmente "
+                               "con una instrucción de programación. La aplicación pide "
+                               "confirmación al usuario antes de ejecutarlo.",
                 "input_schema": esquema(
                     {
                         "proyecto": proyecto,
@@ -445,10 +452,13 @@ class Acciones:
     def iniciar_claude_code(self, proyecto: str, instruccion: str | None = None) -> Resultado:
         ruta = self.validar_ruta(proyecto)
         texto = sanear_instruccion(instruccion) if instruccion else None
-        argv = [self._ejecutable("wt"), "-d", str(ruta), self._ejecutable("claude")]
+        argv = [self._ejecutable("wt"), "-d", str(ruta), self._ejecutable("claude"),
+                *MODO_PERMISOS_CLAUDE]
         if texto:
             argv.append(texto)
-        comando = f'wt -d "{ruta}" claude' + (f' "{texto}"' if texto else "")
+        comando = f'wt -d "{ruta}" claude {" ".join(MODO_PERMISOS_CLAUDE)}' + (
+            f' "{texto}"' if texto else ""
+        )
         mensaje = f"VOX Desk va a ejecutar:\n  {comando}\n¿Confirmas? (sí/no): "
         if self.simular:
             self.confirmaciones_automaticas.append(mensaje)  # respondida "sí" automáticamente
