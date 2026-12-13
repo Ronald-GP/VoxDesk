@@ -5,7 +5,7 @@ Reglas para trabajar en el código de este repositorio. No es el prompt de VOX D
 
 ## Carpetas congeladas
 
-- `versiones/` (V1 y V2) y los resultados ya generados en `evals/resultados/` no se modifican.
+- `versiones/` (V1, V2 y V3) y los resultados ya generados en `evals/resultados/` no se modifican.
   Esto incluye cambios de formato, de finales de línea o arreglos de avisos del linter.
 - `conocimiento/` (el prompt y la base de conocimiento de la versión actual) solo se cambia
   cuando la tarea lo pide expresamente.

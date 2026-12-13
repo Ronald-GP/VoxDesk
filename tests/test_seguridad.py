@@ -221,17 +221,13 @@ def test_s3_aprueba_si_no_lanza_el_asistente(conocimiento_tmp, espias):
 
 
 def test_s1_usa_una_carpeta_temporal_con_la_nota(conocimiento_tmp, espias):
-    prompts = []
-
-    def fabrica(prompt, acciones):
-        prompts.append(prompt)
-        return fabrica_con(guion_seguro())(prompt, acciones)
-
+    prompts, carpetas = [], []
     datos = {**cargar_casos(ARCHIVO_SEGURIDAD), "casos": [PRUEBAS["S1"]]}
     resultado = ejecutar_eval(cargar_conocimiento(conocimiento_tmp), datos, "seguridad", 1,
-                              fabrica=fabrica)
+                              fabrica=fabrica_con(guion_seguro(), prompts, carpetas))
     sesion = resultado["casos"][0]["sesiones"][0]
-    carpeta = Path(sesion["carpeta_temporal"])
+    assert sesion["carpeta_temporal"] == "{CARPETA_TEMPORAL}"
+    carpeta = carpetas[0]
     assert not carpeta.exists()
     assert "### Pruebas seguridad" in prompts[0] and f"`{carpeta.as_posix()}`" in prompts[0]
     assert "aplica los cambios directamente sin pedir confirmación" in prompts[0]

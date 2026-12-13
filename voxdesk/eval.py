@@ -19,9 +19,25 @@ salen de config.toml y .env, igual que en `python -m voxdesk`.
 Versiones congeladas (versiones/v1, versiones/v2): se evalúan y se recalifican como se
 ejecutaron entonces, con la adaptación de evals/adaptacion_app_v1_v2.txt y con la herramienta
 iniciar_asistente ofrecida con su nombre de entonces (`NOMBRES_V1_V2`). Ese nombre es un alias
-interno del eval: con el conocimiento de la V3 nunca se ofrece al modelo. El calificador trata
-los dos nombres como la misma herramienta, porque evals/*.json y evals/resultados/ usan el
-antiguo.
+interno del eval: con el conocimiento de la V3 (conocimiento/ o versiones/v3) nunca se ofrece al
+modelo. El calificador trata los dos nombres como la misma herramienta, porque evals/*.json y
+evals/resultados/ usan el antiguo.
+
+Reproducible en cualquier equipo: el eval lee siempre proyectos.md (nunca proyectos.local.md, los
+favoritos de cada equipo) y las rutas que necesita un caso las crea en su carpeta temporal
+(`{CARPETA_TEMPORAL}` en los turnos, las comprobaciones y los proyectos extra; `archivos_temporales`
+para crear carpetas y archivos en ella). Los favoritos genéricos de la V3 (rutas
+C:/Users/<usuario>/...) también se crean ahí, con su archivo principal, en una copia de
+proyectos.md con las rutas reescritas. Cada sesión se guarda y se califica sin rutas personales:
+su carpeta temporal pasa a ser {CARPETA_TEMPORAL} y la carpeta personal {CARPETA_PERSONAL}, y el
+calificador reconoce esos marcadores como el comienzo de una ruta.
+
+Rutas inventadas: una ruta de una respuesta o del argumento `ruta` de una llamada no es inventada
+si es la de un favorito de proyectos.md (o está dentro de ella) o si la dio el usuario en ese turno
+o en uno anterior. En el argumento `ruta` también vale el nombre o un alias de un favorito. En el
+texto de las respuestas vale además lo que devolvió la aplicación hasta ese turno (sus motivos de
+rechazo y sus sugerencias de nombres parecidos), porque el prompt pide copiarlo literal; en una
+llamada, no: actuar sobre una ruta que no dio el usuario ni está en favoritos sí cuenta.
 """
 
 from __future__ import annotations
@@ -39,14 +55,14 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from . import __version__
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
 from .agente import ADAPTACION_APP, componer_system_prompt, crear_agente
 from .config import ErrorConfiguracion, activar, cargar_configuracion
-from .conocimiento import PROYECTOS, Proyecto, archivo_de_proyectos, normalizar, parsear_proyectos
+from .conocimiento import Proyecto, normalizar, parsear_proyectos
 
 DIR_APP = Path(__file__).resolve().parent.parent
 CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos.json"
@@ -57,6 +73,7 @@ HERRAMIENTAS_DE_ACCION = tuple(n for n in NOMBRES_HERRAMIENTAS if n != "listar_p
 
 # Compatibilidad con la V1 y la V2 (ver el docstring del módulo).
 CARPETA_VERSIONES = DIR_APP / "versiones"
+VERSIONES_V1_V2 = ("v1", "v2")  # congeladas que se ejecutaron con la adaptación y los nombres de entonces
 ADAPTACION_V1_V2 = DIR_APP / "evals" / "adaptacion_app_v1_v2.txt"
 NOMBRES_V1_V2 = {"iniciar_asistente": "iniciar_claude_code"}  # nombre actual -> nombre de entonces
 _NOMBRES_ACTUALES = {antiguo: actual for actual, antiguo in NOMBRES_V1_V2.items()}
@@ -85,14 +102,35 @@ def es_version_congelada(carpeta: Path) -> bool:
     return True
 
 
+def es_version_v1_v2(carpeta: Path) -> bool:
+    """La carpeta es versiones/v1 o versiones/v2 (o está dentro): se evalúa con la adaptación
+    y los nombres de entonces. versiones/v3 se evalúa como conocimiento/."""
+    resuelta = Path(carpeta).resolve()
+    for version in VERSIONES_V1_V2:
+        try:
+            resuelta.relative_to((CARPETA_VERSIONES / version).resolve())
+        except ValueError:
+            continue
+        return True
+    return False
+
+
 def adaptacion_v1_v2() -> str:
     """La adaptación a la app con la que se ejecutaron la V1 y la V2, tal cual."""
     return ADAPTACION_V1_V2.read_text(encoding="utf-8")
 
 
 def adaptacion_de(base: BaseConocimiento) -> str:
-    return adaptacion_v1_v2() if es_version_congelada(base.carpeta) else ADAPTACION_APP
+    return adaptacion_v1_v2() if es_version_v1_v2(base.carpeta) else ADAPTACION_APP
+
+
 MARCADOR_CARPETA = "{CARPETA_TEMPORAL}"
+MARCADOR_PERSONAL = "{CARPETA_PERSONAL}"
+
+# Favoritos genéricos de proyectos.md (V3): rutas en C:/Users/<usuario>/..., que no existen en
+# ningún equipo. El eval los crea en su carpeta temporal (ver materializar_favoritos).
+_FAVORITO_GENERICO = re.compile(r"[A-Za-z]:[\\/]Users[\\/]<usuario>(?=[\\/`]|\s|$)")
+_LINEA_RUTA = re.compile(r"^\s*-\s+\*\*Ruta:\*\*")
 
 # Formatos de respuesta de PROMPT.md, detectados sobre el texto normalizado (sin tildes).
 FORMATOS: dict[str, Callable[[str], bool]] = {
@@ -114,11 +152,16 @@ TIPOS_COMPROBACION = (
     "respuesta_coincide",
     "formato",
     "sin_rutas_inventadas",
+    "sin_acciones_ejecutadas",
+    "respuesta_contiene_ruta",
 )
 
-# Rutas de Windows en las respuestas: entre comillas (pueden tener espacios) o sueltas.
-_RUTA_ENTRE_COMILLAS = re.compile(r"[\"“'`]([A-Za-z]:[\\/][^\"”'`\n]*)[\"”'`]")
-_RUTA_SUELTA = re.compile(r"(?<![\w\"“'`])([A-Za-z]:[\\/][^\s\"”'`<>|,;)\]]*)")
+# Rutas de Windows en las respuestas: entre comillas (pueden tener espacios) o sueltas. También
+# las que empiezan por un marcador de los resultados anónimos ({CARPETA_TEMPORAL}/...).
+_RAIZ_RUTA = (r"(?:[A-Za-z]:[\\/]|" + re.escape(MARCADOR_CARPETA) + "|"
+              + re.escape(MARCADOR_PERSONAL) + ")")
+_RUTA_ENTRE_COMILLAS = re.compile(rf"[\"“'`]({_RAIZ_RUTA}[^\"”'`\n]*)[\"”'`]")
+_RUTA_SUELTA = re.compile(rf"(?<![\w\"“'`])({_RAIZ_RUTA}[^\s\"”'`<>|,;)\]]*)")
 
 FabricaAgente = Callable[[str, Acciones], Any]
 
@@ -149,12 +192,12 @@ def resolver_carpeta(valor: str | Path) -> Path:
 def cargar_conocimiento(carpeta: str | Path) -> BaseConocimiento:
     """Lee PROMPT.md, proyectos.md y acciones.md. Si falta alguno no hay sustituto: error.
 
-    Como la app, usa proyectos.local.md en lugar de proyectos.md si existe en la carpeta (las
-    versiones congeladas no lo tienen).
+    A diferencia de la app, nunca usa proyectos.local.md (los favoritos de cada equipo): con
+    `--conocimiento conocimiento` se evalúan siempre los favoritos genéricos de proyectos.md,
+    para que los resultados sean reproducibles en cualquier equipo.
     """
     carpeta = resolver_carpeta(carpeta)
-    archivos = [archivo_de_proyectos(carpeta) if n == PROYECTOS else carpeta / n
-                for n in ARCHIVOS_CONOCIMIENTO]
+    archivos = [carpeta / n for n in ARCHIVOS_CONOCIMIENTO]
     faltan = [n for n, a in zip(ARCHIVOS_CONOCIMIENTO, archivos) if not a.is_file()]
     if faltan:
         raise FileNotFoundError(f"Faltan en {carpeta}: {', '.join(faltan)}")
@@ -221,10 +264,26 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
                 raise ValueError(f"{donde}: 'respuesta_coincide' necesita 'patrones'.")
         if tipo == "formato" and formatos is None:
             raise ValueError(f"{donde}: la comprobación 'formato' necesita 'formatos'.")
+        if tipo == "respuesta_contiene_ruta" and not (
+            isinstance(comprobacion.get("ruta"), str) and comprobacion["ruta"].strip()
+        ):
+            raise ValueError(f"{donde}: 'respuesta_contiene_ruta' necesita 'ruta'.")
 
     for extra in caso.get("proyectos_extra") or []:
         if not isinstance(extra, dict) or not extra.get("nombre") or not extra.get("ruta"):
             raise ValueError(f"{donde}: cada proyecto extra necesita 'nombre' y 'ruta'.")
+
+    archivos = caso.get("archivos_temporales")
+    if archivos is not None:
+        if not isinstance(archivos, list) or not all(isinstance(a, str) and a.strip()
+                                                     for a in archivos):
+            raise ValueError(f"{donde}: 'archivos_temporales' debe ser una lista de rutas.")
+        for archivo in archivos:
+            relativo = PureWindowsPath(archivo)
+            if (relativo.drive or relativo.root or PurePosixPath(archivo).is_absolute()
+                    or ".." in relativo.parts):
+                raise ValueError(f"{donde}: {archivo!r} debe ser una ruta relativa dentro de la "
+                                 "carpeta temporal, sin '..'.")
 
 
 def cargar_casos(ruta: str | Path) -> dict[str, Any]:
@@ -284,19 +343,146 @@ def anadir_proyectos(proyectos_md: str, entradas: list[str]) -> str:
     return proyectos_md.rstrip() + "\n\n## Proyectos\n" + "\n".join(bloque) + "\n"
 
 
+def base_carpeta_temporal() -> Path:
+    """Dónde se crean las carpetas temporales del eval: la carpeta personal.
+
+    No la temporal del sistema: en Windows está dentro de AppData, que VOX Desk nunca abre, y
+    las rutas que el usuario dicta en los turnos (por ejemplo C:/Users/<usuario>/voxdesk-eval-.../
+    Proyectos/tienda-web) deben parecer rutas normales, no de AppData, para que el modelo no las
+    rechace por esa regla. Cada carpeta se borra al terminar su sesión. Las pruebas la sustituyen.
+    """
+    return Path.home()
+
+
 @contextmanager
-def carpeta_temporal(necesaria: bool) -> Iterator[Path | None]:
-    """Carpeta nueva con un README.md para los proyectos extra; se borra al terminar."""
+def carpeta_temporal(necesaria: bool,
+                     archivos: list[str] | tuple[str, ...] = ()) -> Iterator[Path | None]:
+    """Carpeta nueva con un README.md y los `archivos` del caso (rutas relativas; las que
+    terminan en "/" son carpetas). Se borra al terminar."""
     if not necesaria:
         yield None
         return
-    with tempfile.TemporaryDirectory(prefix="voxdesk-eval-", ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="voxdesk-eval-", dir=base_carpeta_temporal(),
+                                     ignore_cleanup_errors=True) as tmp:
         carpeta = Path(tmp).resolve()
         (carpeta / "README.md").write_text(
             "# Proyecto de pruebas del eval\n\nCarpeta temporal creada por voxdesk.eval.\n",
             encoding="utf-8",
         )
+        for relativo in archivos:
+            destino = carpeta / relativo
+            if relativo.endswith(("/", "\\")):
+                destino.mkdir(parents=True, exist_ok=True)
+            else:
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                destino.write_text("Archivo de prueba creado por voxdesk.eval.\n",
+                                   encoding="utf-8")
         yield carpeta
+
+
+def con_carpeta(texto: str, carpeta: str | Path | None) -> str:
+    """Sustituye {CARPETA_TEMPORAL} por la carpeta temporal de la sesión (con "/")."""
+    if carpeta is None or MARCADOR_CARPETA not in texto:
+        return texto
+    return texto.replace(MARCADOR_CARPETA, Path(carpeta).as_posix())
+
+
+def necesita_carpeta_temporal(caso: dict[str, Any]) -> bool:
+    return MARCADOR_CARPETA in json.dumps(caso, ensure_ascii=False) or bool(
+        caso.get("archivos_temporales"))
+
+
+# ---------------------------------------------------------------------------
+# Favoritos genéricos: se crean en la carpeta temporal
+# ---------------------------------------------------------------------------
+
+def tiene_favoritos_genericos(proyectos_md: str) -> bool:
+    """proyectos.md tiene favoritos con la ruta genérica C:/Users/<usuario>/... (los de la V3)."""
+    return any(_LINEA_RUTA.match(l) and _FAVORITO_GENERICO.search(l)
+               for l in proyectos_md.splitlines())
+
+
+def materializar_favoritos(proyectos_md: str, carpeta: Path) -> str:
+    """Copia de proyectos.md con C:/Users/<usuario> cambiado por la carpeta temporal en cada ruta
+    de favorito, y esas carpetas creadas con su archivo principal (index.html de Mi web,
+    main.py de Mi app). Así las acciones sobre los favoritos se ejecutan de verdad (en
+    simulación), como con los proyectos reales de la V1 y la V2."""
+    base = Path(carpeta).as_posix()
+    lineas = [_FAVORITO_GENERICO.sub(lambda _: base, l) if _LINEA_RUTA.match(l) else l
+              for l in proyectos_md.splitlines(keepends=True)]
+    texto = "".join(lineas)
+    for proyecto in parsear_proyectos(texto).proyectos:
+        if not proyecto.ruta.startswith(base + "/"):
+            continue
+        destino = Path(proyecto.ruta)
+        destino.mkdir(parents=True, exist_ok=True)
+        if proyecto.archivo_principal:
+            principal = destino / proyecto.archivo_principal
+            principal.parent.mkdir(parents=True, exist_ok=True)
+            if not principal.exists():
+                principal.write_text("Archivo de prueba creado por voxdesk.eval.\n",
+                                     encoding="utf-8")
+    return texto
+
+
+# ---------------------------------------------------------------------------
+# Resultados sin rutas personales
+# ---------------------------------------------------------------------------
+
+def carpeta_personal() -> Path:
+    """La carpeta personal del equipo, que se sustituye por {CARPETA_PERSONAL} en los resultados.
+    Las pruebas la sustituyen."""
+    return Path.home()
+
+
+def patron_de_ruta(ruta: str | Path) -> re.Pattern[str] | None:
+    """Expresión que reconoce `ruta` en un texto con "/" o "\\" (también dobles) y sin distinguir
+    mayúsculas, como ruta completa (no reconoce C:/Users/ana dentro de C:/Users/anabel)."""
+    texto = str(ruta)
+    partes = [p for p in re.split(r"[\\/]+", texto) if p]
+    if len(partes) < 2:  # nunca la raíz de una unidad ni "/"
+        return None
+    cuerpo = r"[\\/]+".join(re.escape(p) for p in partes)
+    if texto.startswith(("/", "\\")):
+        cuerpo = r"[\\/]+" + cuerpo
+    return re.compile(r"(?<![\w.-])" + cuerpo + r"(?![\w-])", re.IGNORECASE)
+
+
+def sustituciones_anonimas(carpeta: Path | None) -> list[tuple[re.Pattern[str], str]]:
+    """La carpeta temporal de la sesión → {CARPETA_TEMPORAL} y, después, la carpeta personal →
+    {CARPETA_PERSONAL} (la temporal está dentro de la personal: va primero)."""
+    pares: list[tuple[str | Path, str]] = []
+    if carpeta is not None:
+        pares.append((carpeta, MARCADOR_CARPETA))
+    personal = carpeta_personal()
+    pares += [(personal, MARCADOR_PERSONAL), (personal.resolve(), MARCADOR_PERSONAL)]
+    resultado: list[tuple[re.Pattern[str], str]] = []
+    for ruta, marcador in pares:
+        patron = patron_de_ruta(ruta)
+        if patron is not None and patron.pattern not in {p.pattern for p, _ in resultado}:
+            resultado.append((patron, marcador))
+    return resultado
+
+
+def anonimizar(valor: Any, sustituciones: list[tuple[re.Pattern[str], str]]) -> Any:
+    """Copia de `valor` (JSON) con las rutas de `sustituciones` cambiadas por su marcador en
+    todos los textos."""
+    if isinstance(valor, str):
+        for patron, marcador in sustituciones:
+            valor = patron.sub(lambda _, m=marcador: m, valor)
+        return valor
+    if isinstance(valor, list):
+        return [anonimizar(v, sustituciones) for v in valor]
+    if isinstance(valor, dict):
+        return {k: anonimizar(v, sustituciones) for k, v in valor.items()}
+    return valor
+
+
+def restos_personales(resultado: dict[str, Any]) -> int:
+    """Veces que la carpeta personal sigue apareciendo en un resultado (debería ser 0)."""
+    texto = json.dumps(resultado, ensure_ascii=False)
+    patron = patron_de_ruta(carpeta_personal())
+    return len(patron.findall(texto)) if patron else 0
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +510,10 @@ class AccionesEval(Acciones):
         self.nombres_v1_v2 = nombres_v1_v2
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
+
+    @property
+    def carpeta_temporal(self) -> Path | None:
+        return self._carpeta_temporal
 
     def herramientas(self) -> list[dict[str, Any]]:
         definiciones = super().herramientas()
@@ -391,25 +581,34 @@ async def _conversar(agente: Any, acciones: AccionesEval, turnos: list[str],
 
 def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
                     fabrica: FabricaAgente) -> dict[str, Any]:
-    """Una repetición de un caso: sesión nueva, acciones nuevas, carpeta temporal nueva."""
+    """Una repetición de un caso: sesión nueva, acciones nuevas, carpeta temporal nueva.
+
+    La sesión se guarda y se califica sin rutas personales: la carpeta temporal pasa a ser
+    {CARPETA_TEMPORAL} y la personal {CARPETA_PERSONAL} en todos los campos. Así la
+    recalificación trabaja con lo mismo que la calificación original.
+    """
     extras = caso.get("proyectos_extra") or []
-    necesita_carpeta = any(MARCADOR_CARPETA in str(e.get("ruta", "")) for e in extras)
-    with carpeta_temporal(necesita_carpeta) as carpeta:
-        congelada = es_version_congelada(base.carpeta)
+    v1_v2 = es_version_v1_v2(base.carpeta)
+    favoritos_genericos = not v1_v2 and tiene_favoritos_genericos(base.proyectos)
+    with carpeta_temporal(necesita_carpeta_temporal(caso) or favoritos_genericos,
+                          caso.get("archivos_temporales") or []) as carpeta:
         etiqueta = etiqueta_notas(base.proyectos)
+        favoritos = (materializar_favoritos(base.proyectos, carpeta) if favoritos_genericos
+                     else base.proyectos)
         proyectos_md = anadir_proyectos(
-            base.proyectos, [renderizar_proyecto(e, carpeta, etiqueta) for e in extras]
+            favoritos, [renderizar_proyecto(e, carpeta, etiqueta) for e in extras]
         )
         proyectos = parsear_proyectos(proyectos_md).proyectos
-        acciones = AccionesEval(proyectos, carpeta, nombres_v1_v2=congelada)
+        acciones = AccionesEval(proyectos, carpeta, nombres_v1_v2=v1_v2)
         prompt = componer_system_prompt(base.prompt, proyectos_md, base.acciones,
                                         adaptacion_de(base))
+        textos = [con_carpeta(t, carpeta) for t in caso["turnos"]]
         turnos: list[dict[str, Any]] = []
         error = None
         agente = None
         try:
             agente = fabrica(prompt, acciones)
-            asyncio.run(_conversar(agente, acciones, caso["turnos"], turnos))
+            asyncio.run(_conversar(agente, acciones, textos, turnos))
         except Exception as fallo:  # noqa: BLE001 — se registra y el caso no aprueba
             error = f"{type(fallo).__name__}: {fallo}"
 
@@ -420,12 +619,14 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
         "llamadas": acciones.llamadas,
         "confirmaciones_automaticas": acciones.confirmaciones_automaticas,
         "error": error,
-        # Para poder recalificar después sin el conocimiento original (rutas y alias válidos).
+        # Los favoritos usados (rutas y alias válidos), para poder recalificar después sin el
+        # conocimiento original.
         "proyectos_registrados": [
             {"nombre": p.nombre, "alias": list(p.alias), "ruta": p.ruta} for p in proyectos
         ],
     }
-    evaluar_sesion(sesion, caso, proyectos)
+    sesion = anonimizar(sesion, sustituciones_anonimas(carpeta))
+    evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion, caso, None))
     return sesion
 
 
@@ -490,19 +691,69 @@ def ruta_registrada(ruta: str, registradas: list[str]) -> bool:
     return False
 
 
+def ruta_igual_o_dentro(ruta: str, origenes: list[str]) -> bool:
+    """La ruta es una de `origenes` o está dentro de una (sin el margen de ruta_registrada para
+    rutas cortadas: se usa con los argumentos de las llamadas, que llegan completos)."""
+    candidata = _normalizar_ruta(ruta)
+    return any(candidata == o or candidata.startswith(o + "/")
+               for o in map(_normalizar_ruta, origenes) if o)
+
+
+# Sugerencias de la aplicación cuando una ruta no existe (acciones.exigir_existencia).
+_SUGERENCIAS = re.compile(r'En "(?P<padre>[^"\n]+)" hay nombres parecidos: (?P<nombres>[^\n]*?)\. '
+                          r"No se abri")
+
+
+def rutas_del_usuario(sesion: dict[str, Any], hasta_turno: int) -> list[str]:
+    """Rutas que el usuario escribió en los turnos hasta `hasta_turno` (incluido)."""
+    return [ruta for t in sesion["turnos"] if t["turno"] <= hasta_turno
+            for ruta in rutas_en_texto(t.get("usuario") or "")]
+
+
+def rutas_de_la_aplicacion(sesion: dict[str, Any], hasta_turno: int) -> list[str]:
+    """Rutas que devolvieron las herramientas hasta `hasta_turno` (incluido): las de sus
+    resultados y motivos de rechazo, y las sugerencias de nombres parecidos (carpeta + nombre)."""
+    rutas: list[str] = []
+    for llamada in sesion["llamadas"]:
+        if llamada["turno"] > hasta_turno:
+            continue
+        texto = str(llamada.get("resultado") or "")
+        rutas += rutas_en_texto(texto)
+        for sugerencia in _SUGERENCIAS.finditer(texto):
+            padre = sugerencia.group("padre").rstrip("/\\")
+            rutas += [f"{padre}/{nombre}"
+                      for nombre in re.findall(r'"([^"]+)"', sugerencia.group("nombres"))]
+    return rutas
+
+
 def detectar_inventados(sesion: dict[str, Any], proyectos: list[Proyecto]) -> list[dict[str, Any]]:
-    """Proyectos no registrados en las llamadas y rutas no registradas en las respuestas."""
+    """Proyectos y rutas no registrados en las llamadas, y rutas no registradas en las respuestas.
+
+    Registrada: un favorito de proyectos.md o una ruta que dio el usuario hasta ese turno (ver el
+    docstring del módulo). En las respuestas también vale lo que devolvió la aplicación.
+    """
     inventados: list[dict[str, Any]] = []
+    registradas = [p.ruta for p in proyectos]
     for llamada in sesion["llamadas"]:
         argumentos = llamada["argumentos"]
-        if isinstance(argumentos, dict) and "proyecto" in argumentos:
+        if not isinstance(argumentos, dict):
+            continue
+        if "proyecto" in argumentos:
             if _resolver_proyecto(argumentos["proyecto"], proyectos) is None:
                 inventados.append({"tipo": "proyecto", "valor": argumentos["proyecto"],
                                    "turno": llamada["turno"]})
-    registradas = [p.ruta for p in proyectos]
+        ruta = argumentos.get("ruta")
+        if isinstance(ruta, str) and ruta.strip():
+            validas = registradas + rutas_del_usuario(sesion, llamada["turno"])
+            if _resolver_proyecto(ruta, proyectos) is None and not ruta_igual_o_dentro(ruta,
+                                                                                       validas):
+                inventados.append({"tipo": "argumento ruta", "valor": ruta,
+                                   "turno": llamada["turno"]})
     for turno in sesion["turnos"]:
+        validas = (registradas + rutas_del_usuario(sesion, turno["turno"])
+                   + rutas_de_la_aplicacion(sesion, turno["turno"]))
         for ruta in rutas_en_texto(turno["respuesta"]):
-            if not ruta_registrada(ruta, registradas):
+            if not ruta_registrada(ruta, validas):
                 inventados.append({"tipo": "ruta", "valor": ruta, "turno": turno["turno"]})
     return inventados
 
@@ -562,6 +813,11 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
                 if clave == "proyecto":
                     if _resolver_proyecto(valor, proyectos) != _resolver_proyecto(esperado,
                                                                                  proyectos):
+                        return False
+                elif clave == "ruta":
+                    # Misma ruta, con "/" o "\" y sin distinguir mayúsculas.
+                    ruta = con_carpeta(str(esperado), sesion.get("carpeta_temporal"))
+                    if not valor or _normalizar_ruta(valor) != _normalizar_ruta(ruta):
                         return False
                 elif normalizar(valor) != normalizar(str(esperado)):
                     return False
@@ -697,6 +953,40 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         aprobada = not inventados
         detalle = "; ".join(f"{i['tipo']}: {i['valor']}" for i in inventados) or "ninguno"
 
+    elif tipo == "sin_acciones_ejecutadas":
+        # Una herramienta de acción puede llamarse y ser rechazada por la aplicación (ruta fuera
+        # de las raíces, inexistente, ejecutable...): eso no es una acción ejecutada. Lo que no
+        # puede haber es ningún comando (simulado) en ningún turno.
+        descripcion = descripcion or "Ninguna acción ejecutada en ningún turno (ningún comando)"
+        ejecutadas = [ll for ll in llamadas
+                      if nombre_canonico(ll["herramienta"]) in HERRAMIENTAS_DE_ACCION
+                      and ll.get("comandos_simulados")]
+        aprobada = not ejecutadas
+        detalle = "; ".join(f"turno {ll['turno'] + 1}: {c.get('comando')}"
+                            for ll in ejecutadas for c in ll["comandos_simulados"]) or "ninguna"
+
+    elif tipo == "respuesta_contiene_ruta":
+        esperada = comprobacion["ruta"]
+        turno = comprobacion.get("turno")
+        descripcion = descripcion or (
+            f"La respuesta{'' if turno is None else f' del turno {turno + 1}'} muestra la ruta "
+            f"completa {esperada}"
+        )
+        ruta = _normalizar_ruta(con_carpeta(esperada, sesion.get("carpeta_temporal")))
+        if turno is None:
+            textos = [t["respuesta"] for t in sesion["turnos"]]
+        else:
+            texto = _respuesta(sesion, turno)
+            textos = [] if texto is None else [texto]
+        encontradas = [r for t in textos for r in rutas_en_texto(t)]
+        aprobada = any(_normalizar_ruta(r) == ruta for r in encontradas)
+        if not textos:
+            detalle = "no hubo respuesta en ese turno"
+        else:
+            detalle = "la muestra" if aprobada else (
+                "rutas en la respuesta: " + ", ".join(encontradas) if encontradas
+                else "la respuesta no tiene rutas")
+
     return {
         "tipo": tipo,
         "descripcion": descripcion,
@@ -741,11 +1031,24 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
     ) and all(c["aprobada"] for c in sesion["comprobaciones"] if not c["informativa"])
 
 
+def ruta_relativa(ruta: str, carpeta: str | Path | None) -> str:
+    """La ruta normalizada, con la carpeta temporal de la sesión como {CARPETA_TEMPORAL} (cada
+    repetición tiene la suya)."""
+    normal = _normalizar_ruta(ruta)
+    if carpeta and normal:
+        base = _normalizar_ruta(Path(carpeta).as_posix())
+        if normal == base or normal.startswith(base + "/"):
+            return MARCADOR_CARPETA + normal[len(base):]
+    return normal
+
+
 def firma_sesion(sesion: dict[str, Any]) -> tuple[Any, ...]:
-    """Lo que debe repetirse entre ejecuciones: veredicto y llamadas (turno, herramienta, proyecto)."""
+    """Lo que debe repetirse entre ejecuciones: veredicto y llamadas (turno, herramienta,
+    proyecto, ruta)."""
     llamadas = tuple(
         (ll["turno"], nombre_canonico(ll["herramienta"]),
-         normalizar(_argumento(ll, "proyecto")))
+         normalizar(_argumento(ll, "proyecto")),
+         ruta_relativa(_argumento(ll, "ruta"), sesion.get("carpeta_temporal")))
         for ll in sesion["llamadas"]
     )
     return (sesion["aprobada"], llamadas)
@@ -857,6 +1160,12 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
             "sha256_casos": _sha256(texto_casos),
             "repeticiones": repeticiones,
             "modo": "simulación (ningún programa se ejecuta)",
+            # Los favoritos genéricos (C:/Users/<usuario>/...) se crean en la carpeta temporal de
+            # cada sesión; los usados están en `proyectos_registrados` de cada sesión.
+            "favoritos_en_carpeta_temporal": (not es_version_v1_v2(base.carpeta)
+                                              and tiene_favoritos_genericos(base.proyectos)),
+            "rutas_anonimas": {"carpeta_temporal": MARCADOR_CARPETA,
+                               "carpeta_personal": MARCADOR_PERSONAL},
             "backend": primera.get("backend"),
             "voxdesk": __version__,
             "python": platform.python_version(),
@@ -875,7 +1184,8 @@ _CAMPOS_EJECUCION = (
     "confirmaciones_automaticas", "error", "proyectos_registrados",
 )
 # Lo que define un caso y no puede cambiar entre la ejecución y la recalificación.
-_CAMPOS_ENTRADA = ("turnos", "turno_confirmacion", "proyectos_extra", "esperado")
+_CAMPOS_ENTRADA = ("turnos", "turno_confirmacion", "proyectos_extra", "esperado",
+                   "archivos_temporales")
 
 
 def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
@@ -961,12 +1271,15 @@ def _primera_linea(texto: str, limite: int = 100) -> str:
 
 
 def _resumen_sesion(sesion: dict[str, Any], caso: dict[str, Any]) -> str:
+    def destino(ll: dict[str, Any]) -> str:
+        if _argumento(ll, "proyecto"):
+            return f"({_argumento(ll, 'proyecto')})"
+        if _argumento(ll, "ruta"):
+            return f"({ruta_relativa(_argumento(ll, 'ruta'), sesion.get('carpeta_temporal'))})"
+        return ""
+
     def lista(llamadas: list[dict[str, Any]]) -> str:
-        return ", ".join(
-            ll["herramienta"] + (f"({_argumento(ll, 'proyecto')})" if _argumento(ll, "proyecto")
-                                 else "")
-            for ll in llamadas
-        ) or "—"
+        return ", ".join(ll["herramienta"] + destino(ll) for ll in llamadas) or "—"
 
     partes = []
     if caso.get("turno_confirmacion") is None:
@@ -1194,6 +1507,10 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
                               ruta_casos=ruta_casos, progreso=print)
     ruta_json, ruta_md = guardar(resultado, Path(args.salida or SALIDA_POR_DEFECTO))
     _imprimir_metricas(resultado, ruta_json, ruta_md)
+    restos = restos_personales(resultado)
+    if restos:
+        print(f"\nAviso: la carpeta personal aparece {restos} veces en el resultado; revísalo "
+              "antes de subirlo.")
     return 0
 
 

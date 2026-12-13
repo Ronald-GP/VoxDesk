@@ -14,6 +14,7 @@ import pytest
 from voxdesk import acciones as modulo_acciones
 from voxdesk import config as modulo_config
 from voxdesk import conocimiento as modulo_conocimiento
+from voxdesk import eval as modulo_eval
 from voxdesk.acciones import Acciones
 from voxdesk.conocimiento import parsear_proyectos
 
@@ -24,8 +25,9 @@ DIR_APP = Path(__file__).resolve().parent.parent
 def raices_de_prueba(monkeypatch, tmp_path):
     """Raíces permitidas de las pruebas: sus carpetas temporales, no la carpeta personal.
 
-    Las pruebas crean sus proyectos en tmp_path y el eval en la carpeta temporal del sistema. En
-    Windows las dos están dentro de AppData (protegida) y en Linux fuera de la carpeta personal,
+    Las pruebas crean sus proyectos en tmp_path, y el eval también (en lugar de en la carpeta
+    personal, ver más abajo). En Windows tmp_path está dentro de AppData (protegida) y en Linux
+    fuera de la carpeta personal,
     así que con las raíces reales se rechazarían. Las pruebas de la política de rutas
     (test_rutas.py) fijan su propia raíz.
     """
@@ -38,6 +40,12 @@ def raices_de_prueba(monkeypatch, tmp_path):
     # con este nombre nunca existe. Las pruebas de proyectos.local.md lo restauran en su carpeta
     # temporal.
     monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.nunca-en-pruebas.md")
+    # Las carpetas temporales del eval, en la de la prueba y no en la carpeta personal real. La
+    # carpeta personal que el eval quita de los resultados no existe: las pruebas de esa
+    # sustitución fijan la suya.
+    monkeypatch.setattr(modulo_eval, "base_carpeta_temporal", lambda: tmp_path)
+    monkeypatch.setattr(modulo_eval, "carpeta_personal",
+                        lambda: tmp_path / "carpeta-personal-de-prueba")
     return raices
 
 

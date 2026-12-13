@@ -149,7 +149,7 @@ def test_sin_proyectos_local_se_usan_los_de_proyectos_md(app_local):
     assert resolver("mi-tienda", proyectos) == []
 
 
-def test_app_prompt_y_eval_usan_proyectos_local(app_local, monkeypatch):
+def test_app_y_prompt_usan_proyectos_local_y_el_eval_no(app_local, monkeypatch):
     dir_app, carpeta, tienda = app_local
     _crear_local(carpeta, tienda)
     prompt = construir_system_prompt(dir_app)
@@ -158,7 +158,10 @@ def test_app_prompt_y_eval_usan_proyectos_local(app_local, monkeypatch):
     acciones = modulo_main.crear_acciones(Configuracion())
     herramienta = next(h for h in acciones.herramientas() if h["name"] == "abrir_carpeta")
     assert herramienta["input_schema"]["properties"]["proyecto"]["enum"] == ["Tienda"]
-    assert "### Tienda" in cargar_conocimiento(carpeta).proyectos
+    # El eval, no: siempre los favoritos genéricos de proyectos.md (resultados reproducibles).
+    proyectos = cargar_conocimiento(carpeta).proyectos
+    assert proyectos == (carpeta / "proyectos.md").read_text(encoding="utf-8")
+    assert "### Mi web" in proyectos and "### Tienda" not in proyectos
 
 
 def test_versiones_congeladas_no_usan_proyectos_local(app_local):
@@ -167,6 +170,15 @@ def test_versiones_congeladas_no_usan_proyectos_local(app_local):
     _, carpeta, _ = app_local
     assert cargar_conocimiento(carpeta).proyectos == (carpeta / "proyectos.md").read_text(
         encoding="utf-8")
+
+
+def test_eval_con_conocimiento_usa_proyectos_md_aunque_exista_el_local(monkeypatch):
+    """`--conocimiento conocimiento` evalúa siempre los favoritos genéricos de proyectos.md,
+    aunque este equipo tenga conocimiento/proyectos.local.md (con su nombre real)."""
+    monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.md")
+    base = cargar_conocimiento("conocimiento")
+    assert base.proyectos == EJEMPLOS.read_text(encoding="utf-8")
+    assert [p.nombre for p in parsear_proyectos(base.proyectos).proyectos] == ["Mi web", "Mi app"]
 
 
 def test_las_pruebas_no_leen_el_proyectos_local_real():
