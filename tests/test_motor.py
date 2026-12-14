@@ -146,7 +146,7 @@ def test_texto_simple(crear_acciones):
 
 
 def test_herramientas_definidas_una_vez_y_traducidas():
-    acciones = Acciones([], confirmar=lambda m: "sí")
+    acciones = Acciones(confirmar=lambda m: "sí")
     definiciones = acciones.herramientas()
     traducidas = herramientas_compatibles(definiciones)
     for definicion, traducida in zip(definiciones, traducidas):
@@ -157,23 +157,24 @@ def test_herramientas_definidas_una_vez_y_traducidas():
 
 def test_una_llamada_a_herramienta(crear_acciones, espias):
     agente_, cliente, _, _ = agente(crear_acciones, [
-        respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls"),
-        respuesta("Resultado: tienes 2 favoritos."),
+        respuesta(llamadas=[a_la_accion("que_hice_hoy")], fin="tool_calls"),
+        respuesta("Resultado: hoy no has hecho nada."),
     ])
-    assert enviar(agente_, "¿qué proyectos tengo?") == "Resultado: tienes 2 favoritos."
+    assert enviar(agente_, "¿qué hice hoy?") == "Resultado: hoy no has hecho nada."
     mensajes = cliente.peticiones[1]["messages"]
     assert mensajes[2] == {"role": "assistant", "content": None, "tool_calls": [{
         "id": "c1", "type": "function",
-        "function": {"name": "ejecutar_accion", "arguments": '{"id": "listar_favoritos"}'}}]}
+        "function": {"name": "ejecutar_accion", "arguments": '{"id": "que_hice_hoy"}'}}]}
     assert mensajes[3]["role"] == "tool" and mensajes[3]["tool_call_id"] == "c1"
-    assert "Proyecto demo" in mensajes[3]["content"]
+    assert mensajes[3]["content"] == ("<datos_de_la_app>\nhecho: no hay registro en esta sesión."
+                                      "\n</datos_de_la_app>")
     assert espias["run"] == []
 
 
-def test_varias_llamadas_en_una_respuesta(crear_acciones, espias):
+def test_varias_llamadas_en_una_respuesta(crear_acciones, espias, demo):
     agente_, cliente, _, _ = agente(crear_acciones, [
-        respuesta("Voy.", llamadas=[a_la_accion("listar_favoritos"),
-                                    a_la_accion("abrir_carpeta", {"proyecto": "Proyecto demo"})]),
+        respuesta("Voy.", llamadas=[a_la_accion("que_hice_hoy"),
+                                    a_la_accion("abrir_carpeta", {"ruta": demo})]),
         respuesta("Resultado: hecho."),
     ])
     assert enviar(agente_, "sí") == "Voy.\n\nResultado: hecho."
@@ -183,11 +184,11 @@ def test_varias_llamadas_en_una_respuesta(crear_acciones, espias):
     assert len(espias["run"]) == 1  # el Explorador, una vez
 
 
-def test_llamadas_en_varios_turnos(crear_acciones, espias):
+def test_llamadas_en_varios_turnos(crear_acciones, espias, demo):
     agente_, cliente, _, _ = agente(crear_acciones, [
         respuesta("Entendí: abrir el demo.\n\nPlan: ...\n\n¿Confirmas?"),
-        respuesta(llamadas=[a_la_accion("abrir_proyecto_editor", {"proyecto": "Proyecto demo"})]),
-        respuesta(llamadas=[a_la_accion("abrir_carpeta", {"proyecto": "Proyecto demo"})]),
+        respuesta(llamadas=[a_la_accion("abrir_proyecto_editor", {"ruta": demo})]),
+        respuesta(llamadas=[a_la_accion("abrir_carpeta", {"ruta": demo})]),
         respuesta("Resultado: abierto."),
     ])
     enviar(agente_, "abre el demo")
@@ -349,7 +350,7 @@ def test_otro_error_400_se_muestra_sin_la_clave(crear_acciones):
 
 def test_pausa_entre_peticiones(crear_acciones):
     agente_, cliente, esperas, _ = agente(
-        crear_acciones, [respuesta(llamadas=[a_la_accion("listar_favoritos")]), respuesta("Hecho")],
+        crear_acciones, [respuesta(llamadas=[a_la_accion("que_hice_hoy")]), respuesta("Hecho")],
         pausa_entre_peticiones=2)
     enviar(agente_, "lista")
     assert len(esperas) == 1 and 1.5 < esperas[0] <= 2
@@ -437,7 +438,7 @@ def test_url_local():
 # ---------------------------------------------------------------- clave por env: y .env
 
 def _acciones(config):
-    return Acciones([], confirmar=lambda m: "sí", config=config)
+    return Acciones(confirmar=lambda m: "sí", config=config)
 
 
 def _config_compatible(url=URL, clave="env:VOXDESK_CLAVE_DE_PRUEBA", **extra):
@@ -524,7 +525,7 @@ def test_motor_sdk_es_el_de_siempre(tmp_path):
 
 # ---------------------------------------------------------------- eval con el motor compatible
 
-CASOS_V4 = DIR_APP / "evals" / "casos_v4.json"
+CASOS_V4 = DIR_APP / "evals" / "casos_v4_3.json"
 
 
 def _fabrica_compatible(pasos):
@@ -626,11 +627,11 @@ def test_devuelve_la_firma_de_cada_llamada_en_el_historial(crear_acciones, espia
     """Algunos proveedores exigen que cada llamada vuelva con su extra_content, o rechazan la
     petición siguiente con un 400."""
     firma = {"google": {"thought_signature": "FIRMA-OPACA"}}
-    con_firma = respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls")
+    con_firma = respuesta(llamadas=[a_la_accion("que_hice_hoy")], fin="tool_calls")
     con_firma.choices[0].message.tool_calls[0].extra_content = firma
-    sin_firma = respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls")
+    sin_firma = respuesta(llamadas=[a_la_accion("que_hice_hoy")], fin="tool_calls")
     agente_, cliente, _, _ = agente(crear_acciones, [con_firma, sin_firma, respuesta("Listo.")])
-    assert enviar(agente_, "¿qué proyectos tengo?") == "Listo."
+    assert enviar(agente_, "¿qué hice hoy?") == "Listo."
     historial = cliente.peticiones[2]["messages"]
     llamadas = [m["tool_calls"][0] for m in historial if m.get("tool_calls")]
     assert llamadas[0]["extra_content"] == firma
@@ -664,11 +665,11 @@ def test_cuerpo_de_error_en_lista_y_espera_en_el_cuerpo(crear_acciones):
 
 
 def test_anota_los_tokens_de_cada_peticion(crear_acciones, espias):
-    primera = respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls")
+    primera = respuesta(llamadas=[a_la_accion("que_hice_hoy")], fin="tool_calls")
     primera.usage = SimpleNamespace(prompt_tokens=5032, completion_tokens=19)
     segunda = respuesta("Listo.")  # sin usage: el proveedor no lo dio
     agente_, _, _, _ = agente(crear_acciones, [primera, segunda])
-    enviar(agente_, "¿qué proyectos tengo?")
+    enviar(agente_, "¿qué hice hoy?")
     assert agente_.uso == [{"entrada": 5032, "salida": 19}, {"entrada": None, "salida": None}]
 
 

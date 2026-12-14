@@ -4,6 +4,9 @@ config.toml no se sube a git; config.ejemplo.toml explica cada campo. Si no exis
 valores por defecto. Al cargar se valida todo: lo que no sirve se descarta con un aviso y la
 aplicación sigue con el resto. Un error de sintaxis TOML lanza `ErrorConfiguracion` con la línea.
 
+Campo profundidad_busqueda: cuántos niveles de carpetas recorre la acción buscar por debajo de
+cada carpeta de partida (de 1 a 10; por defecto 5).
+
 Campo perfil: el nivel de riesgo máximo de las acciones (lectura, estandar, completo, admin; ver
 voxdesk/catalogo.py). Solo se cambia editando este archivo: ninguna acción puede tocarlo. Un perfil
 que no existe deja VOX Desk en "lectura" (el más restrictivo), con un aviso.
@@ -49,7 +52,11 @@ PERFIL_POR_DEFECTO = "estandar"
 PERFIL_SI_NO_ES_VALIDO = "lectura"
 
 CAMPOS = ("nombre_usuario", "raices_permitidas", "comando_editor", "comando_asistente",
-          "argumentos_asistente", "modelo", "esfuerzo", "perfil", "motor")
+          "argumentos_asistente", "modelo", "esfuerzo", "perfil", "profundidad_busqueda", "motor")
+
+# Acción buscar: niveles de carpetas por debajo de cada carpeta de partida.
+PROFUNDIDAD_BUSQUEDA = 5
+PROFUNDIDAD_MAXIMA = 10
 
 # Sección [motor].
 PROVEEDORES = ("compatible", "sdk")
@@ -93,6 +100,7 @@ class Configuracion:
     esfuerzo: str = ESFUERZO_POR_DEFECTO
     motor: ConfigMotor = ConfigMotor()
     perfil: str = PERFIL_POR_DEFECTO
+    profundidad_busqueda: int = PROFUNDIDAD_BUSQUEDA
     archivo: Path | None = None  # de dónde se leyó; None si son los valores por defecto
     avisos: tuple[str, ...] = ()
 
@@ -365,6 +373,13 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
                       f'"{PERFIL_SI_NO_ES_VALIDO}", el más restrictivo.')
         perfil = PERFIL_SI_NO_ES_VALIDO
 
+    profundidad = datos.get("profundidad_busqueda", PROFUNDIDAD_BUSQUEDA)
+    if (not isinstance(profundidad, int) or isinstance(profundidad, bool)
+            or not 1 <= profundidad <= PROFUNDIDAD_MAXIMA):
+        avisos.append(f"profundidad_busqueda debe ser un número entero de 1 a "
+                      f"{PROFUNDIDAD_MAXIMA}; se usa {PROFUNDIDAD_BUSQUEDA}.")
+        profundidad = PROFUNDIDAD_BUSQUEDA
+
     motor = ConfigMotor()
     if "motor" in datos:
         motor, modelo, esfuerzo = _motor(datos["motor"], modelo, esfuerzo, avisos, archivo)
@@ -380,6 +395,7 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         esfuerzo=esfuerzo,
         motor=motor,
         perfil=perfil,
+        profundidad_busqueda=profundidad,
         archivo=archivo,
         avisos=tuple(prefijo + aviso for aviso in avisos),
     )
@@ -467,6 +483,9 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "# Perfil: lectura | estandar | completo | admin (nivel de riesgo máximo de las",
         "# acciones; config.ejemplo.toml lo explica). Solo se cambia editando este archivo.",
         f"perfil = {_cadena(PERFIL_POR_DEFECTO)}",
+        "",
+        "# Niveles de carpetas que recorre la acción buscar (de 1 a 10).",
+        f"profundidad_busqueda = {PROFUNDIDAD_BUSQUEDA}",
         "",
         "# Modelo y esfuerzo si [motor] no los define (.env, si define VOXDESK_MODELO o",
         "# VOXDESK_ESFUERZO, manda).",

@@ -31,13 +31,19 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   con id, descripción corta, parámetros validados, nivel de riesgo y, si se puede, función de
   deshacer. Nunca se ejecuta nada fuera de la puerta de ejecución (`catalogo.Puerta`).
 - Comandos fijos y listas de argumentos: nunca `shell=True` ni texto del modelo dentro de un
-  comando, salvo como argumento ya validado.
+  comando, salvo como argumento ya validado. `subprocess` solo se llama en `acciones.py`, en
+  `_lanzar` (las acciones) y en `_consultar` (consultas de solo lectura con una lista fija, como
+  `Get-StartApps` o `tasklist`).
+- Las rutas de las acciones salen solo del usuario, de las carpetas conocidas (`carpetas.py`) o de
+  la búsqueda (`buscar.py`); no hay listas de destinos guardados.
 - Toda ruta pasa por `politica.py`. Las confirmaciones se comprueban en código, no en el
   prompt; ninguna acción puede cambiar `config.toml` ni el perfil.
 - El prompt completo (system + herramientas) no debe pasar de 2 500 tokens:
   `python -m voxdesk.eval --tamano-prompt` lo estima y una prueba lo comprueba.
 - Las pruebas usan ejecutores simulados: ninguna abre nada de verdad, toca archivos fuera de
-  sus carpetas temporales ni lee el `config.toml` real o `proyectos.local.md`.
+  sus carpetas temporales ni lee el `config.toml` real. Las carpetas conocidas
+  (`SHGetKnownFolderPath`), el menú Inicio, `Get-StartApps` y los datos del equipo también se
+  simulan (`tests/conftest.py`).
 - En la documentación, los motores se nombran por su proveedor (`compatible` o `sdk`), sin
   nombres de productos; el modelo exacto de cada medición consta en el JSON de sus resultados y
   en `evals/comparacion_motores.md`.

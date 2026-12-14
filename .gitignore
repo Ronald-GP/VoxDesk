@@ -10,8 +10,8 @@ __pycache__/
 # Configuración local de VOX Desk (rutas y programas de cada equipo; ver config.ejemplo.toml)
 config.toml
 
-# Favoritos reales de cada equipo (conocimiento/proyectos.md solo tiene ejemplos)
-conocimiento/proyectos.local.md
+# Archivos locales de cada equipo (no se versionan ni los lee la aplicación)
+*.local.md
 
 # Metadatos que genera pip install -e . (comando vox)
 *.egg-info/

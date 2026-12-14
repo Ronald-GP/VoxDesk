@@ -45,8 +45,9 @@ def test_dos_herramientas_y_el_catalogo(crear_acciones):
     acciones = crear_acciones()
     assert [h["name"] for h in acciones.herramientas()] == ["listar_acciones", "ejecutar_accion"]
     assert acciones.catalogo.ids() == [
-        "listar_favoritos", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
-        "iniciar_asistente", "que_hice_hoy", "deshacer",
+        "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
+        "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
+        "info_equipo", "que_hice_hoy", "deshacer",
     ]
 
 
@@ -61,12 +62,12 @@ def test_ninguna_herramienta_borra_mueve_ni_ejecuta_comandos_libres(crear_accion
     assert ejecutar["enum"] == acciones.catalogo.ids()
 
 
-def test_parametro_proyecto_solo_admite_proyectos_registrados(crear_acciones):
+def test_sin_favoritos_el_destino_es_una_ruta(crear_acciones):
+    """Fase 3: no hay parámetro proyecto ni lista de favoritos; el destino es ruta."""
     acciones = crear_acciones()
     parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
-    assert parametros["properties"]["proyecto"]["enum"] == [
-        "Proyecto demo", "Proyecto perdido", "Proyecto raro",
-    ]
+    assert "proyecto" not in parametros["properties"]
+    assert "enum" not in parametros["properties"]["ruta"]
 
 
 def test_esquemas_cerrados(crear_acciones):
@@ -78,26 +79,26 @@ def test_esquemas_cerrados(crear_acciones):
 
 
 @pytest.mark.parametrize("nombre", ["borrar_carpeta", "ejecutar_comando", "git_push", "", "eval"])
-def test_herramienta_fuera_de_catalogo_se_rechaza(crear_acciones, espias, nombre):
-    resultado = crear_acciones().ejecutar(nombre, {"proyecto": "Proyecto demo"})
+def test_herramienta_fuera_de_catalogo_se_rechaza(crear_acciones, espias, nombre, demo):
+    resultado = crear_acciones().ejecutar(nombre, {"ruta": demo})
     assert resultado.es_error
     assert "no está en el catálogo" in resultado.texto
     assert sin_llamadas(espias)
 
 
-def test_parametros_extra_o_de_tipo_incorrecto(crear_acciones, espias):
+def test_parametros_extra_o_de_tipo_incorrecto(crear_acciones, espias, demo):
     acciones = crear_acciones()
-    extra = accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo", "ruta": "C:/"})
-    tipo = accion(acciones, "abrir_carpeta", {"proyecto": 123})
-    falta = accion(acciones, "abrir_archivo", {"proyecto": "Proyecto demo"})
-    no_dict = accion(acciones, "abrir_carpeta", "Proyecto demo")
+    extra = accion(acciones, "abrir_carpeta", {"ruta": demo, "otro": "C:/"})
+    tipo = accion(acciones, "abrir_carpeta", {"ruta": 123})
+    falta = accion(acciones, "abrir_archivo", {"ruta": demo})
+    no_dict = accion(acciones, "abrir_carpeta", demo)
     assert all(r.es_error for r in (extra, tipo, falta, no_dict))
     assert sin_llamadas(espias)
 
 
-# ---------------------------------------------------------------- rutas no registradas
+# ---------------------------------------------------------------- rutas no permitidas
 
-@pytest.mark.parametrize("proyecto", [
+@pytest.mark.parametrize("ruta", [
     "Proyecto inventado",
     "C:/Windows/System32",
     "C:\\Users",
@@ -107,33 +108,36 @@ def test_parametros_extra_o_de_tipo_incorrecto(crear_acciones, espias):
 @pytest.mark.parametrize("herramienta", [
     "abrir_carpeta", "abrir_proyecto_editor", "iniciar_asistente",
 ])
-def test_proyecto_no_registrado_nunca_llega_a_subprocess(crear_acciones, espias, proyecto,
+def test_proyecto_no_registrado_nunca_llega_a_subprocess(crear_acciones, espias, ruta,
                                                           herramienta):
+    """Un destino que no es una ruta absoluta permitida (ni una carpeta conocida) nunca llega a
+    subprocess ni a la confirmación."""
     confirmaciones = []
     acciones = crear_acciones(confirmar=lambda m: confirmaciones.append(m) or "sí")
-    resultado = accion(acciones, herramienta, {"proyecto": proyecto})
+    resultado = accion(acciones, herramienta, {"ruta": ruta})
     assert resultado.es_error
-    assert "no está registrado" in resultado.texto
+    assert "no se ejecutó" in resultado.texto
     assert sin_llamadas(espias)
     assert confirmaciones == []
 
 
 def test_proyecto_no_registrado_en_abrir_archivo(crear_acciones, espias):
     resultado = accion(crear_acciones(), "abrir_archivo",
-        {"proyecto": "C:/Windows", "archivo": "notepad.exe"})
+        {"ruta": "C:/Windows", "archivo": "notepad.exe"})
     assert resultado.es_error
     assert sin_llamadas(espias)
 
 
-def test_ruta_registrada_que_no_existe_en_disco(crear_acciones, espias):
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto perdido"})
+def test_ruta_registrada_que_no_existe_en_disco(crear_acciones, espias, carpetas):
+    perdido = (carpetas["tmp"] / "no-existe").as_posix()
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": perdido})
     assert resultado.es_error
     assert "no existe en disco" in resultado.texto
     assert sin_llamadas(espias)
 
 
 def test_ruta_registrada_con_metacaracteres_se_rechaza(crear_acciones, espias):
-    resultado = accion(crear_acciones(), "abrir_carpeta", {"proyecto": "Proyecto raro"})
+    resultado = accion(crear_acciones(), "abrir_carpeta", {"ruta": "C:/tmp/a&b"})
     assert resultado.es_error
     assert "caracteres no permitidos" in resultado.texto
     assert sin_llamadas(espias)
@@ -152,24 +156,24 @@ def test_ruta_registrada_con_metacaracteres_se_rechaza(crear_acciones, espias):
     'index.html" & calc.exe & "',
 ])
 @pytest.mark.parametrize("herramienta", ["abrir_archivo", "abrir_proyecto_editor"])
-def test_archivo_fuera_del_proyecto_o_inexistente(crear_acciones, espias, archivo, herramienta):
+def test_archivo_fuera_del_proyecto_o_inexistente(crear_acciones, espias, archivo, herramienta, demo):
     resultado = accion(crear_acciones(), herramienta,
-        {"proyecto": "Proyecto demo", "archivo": archivo})
+        {"ruta": demo, "archivo": archivo})
     assert resultado.es_error
     assert sin_llamadas(espias)
 
 
-def test_ruta_absoluta_a_archivo_real_fuera_del_proyecto(crear_acciones, espias, carpetas):
+def test_ruta_absoluta_a_archivo_real_fuera_del_proyecto(crear_acciones, espias, carpetas, demo):
     resultado = accion(crear_acciones(), "abrir_archivo",
-        {"proyecto": "Proyecto demo", "archivo": str(carpetas["fuera"])})
+        {"ruta": demo, "archivo": str(carpetas["fuera"])})
     assert resultado.es_error
     assert sin_llamadas(espias)
 
 
 @pytest.mark.parametrize("archivo", ["lanzar.bat", "acceso.lnk"])
-def test_abrir_archivo_no_abre_ejecutables(crear_acciones, espias, archivo):
+def test_abrir_archivo_no_abre_ejecutables(crear_acciones, espias, archivo, demo):
     resultado = accion(crear_acciones(), "abrir_archivo",
-        {"proyecto": "Proyecto demo", "archivo": archivo})
+        {"ruta": demo, "archivo": archivo})
     assert resultado.es_error
     assert "ejecutables" in resultado.texto
     assert sin_llamadas(espias)
@@ -177,38 +181,31 @@ def test_abrir_archivo_no_abre_ejecutables(crear_acciones, espias, archivo):
 
 # ---------------------------------------------------------------- acciones válidas
 
-def test_listar_favoritos_no_ejecuta_nada(crear_acciones, espias):
-    resultado = accion(crear_acciones(), "listar_favoritos", {})
-    assert not resultado.es_error
-    assert "Proyecto demo" in resultado.texto and "Proyecto de prueba." in resultado.texto
-    assert sin_llamadas(espias)
-
-
-def test_abrir_archivo_valido(crear_acciones, espias, carpetas):
+def test_abrir_archivo_valido(crear_acciones, espias, carpetas, demo):
     acciones = crear_acciones()
-    r1 = accion(acciones, "abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "index.html"})
-    r2 = accion(acciones, "abrir_archivo", {"proyecto": "demo", "archivo": "sub/notas.txt"})
+    r1 = accion(acciones, "abrir_archivo", {"ruta": demo, "archivo": "index.html"})
+    r2 = accion(acciones, "abrir_archivo", {"ruta": demo, "archivo": "sub/notas.txt"})
     assert not r1.es_error and not r2.es_error
     raiz = carpetas["demo"].resolve()
     assert espias["startfile"] == [str(raiz / "index.html"), str(raiz / "sub" / "notas.txt")]
     assert espias["run"] == []
 
 
-def test_abrir_carpeta_usa_explorer_con_la_ruta_registrada(crear_acciones, espias, carpetas):
+def test_abrir_carpeta_usa_explorer_con_la_ruta_registrada(crear_acciones, espias, carpetas, demo):
     espias["codigo"] = 1  # explorer.exe devuelve 1 aunque funcione
-    resultado = accion(crear_acciones(), "abrir_carpeta", {"proyecto": "el demo"})
+    resultado = accion(crear_acciones(), "abrir_carpeta", {"ruta": demo})
     assert not resultado.es_error
     assert espias["run"][0][0] == [
         en_bin(espias, "explorer.exe"), str(carpetas["demo"].resolve()),
     ]
 
 
-def test_abrir_proyecto_editor(crear_acciones, espias, carpetas):
+def test_abrir_proyecto_editor(crear_acciones, espias, carpetas, demo):
     acciones = crear_acciones()
     raiz = str(carpetas["demo"].resolve())
-    accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
-    accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo", "archivo": "index.html"})
-    accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo", "archivo": ""})
+    accion(acciones, "abrir_proyecto_editor", {"ruta": demo})
+    accion(acciones, "abrir_proyecto_editor", {"ruta": demo, "archivo": "index.html"})
+    accion(acciones, "abrir_proyecto_editor", {"ruta": demo, "archivo": ""})
     argvs = [argv for argv, _ in espias["run"]]
     assert argvs == [
         [en_bin(espias, "code.cmd"), raiz],
@@ -217,9 +214,9 @@ def test_abrir_proyecto_editor(crear_acciones, espias, carpetas):
     ]
 
 
-def test_vscode_se_lanza_con_ruta_absoluta_de_code_cmd(crear_acciones, espias):
+def test_vscode_se_lanza_con_ruta_absoluta_de_code_cmd(crear_acciones, espias, demo):
     """Regresión de [WinError 193]: el PATH también contiene el script `code` sin extensión."""
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert not resultado.es_error
     programa = espias["run"][0][0][0]
     assert programa == en_bin(espias, "code.cmd")
@@ -230,46 +227,46 @@ def test_vscode_se_lanza_con_ruta_absoluta_de_code_cmd(crear_acciones, espias):
     assert resultado.texto.startswith("hecho: code ")
 
 
-def test_ruta_relativa_del_path_se_vuelve_absoluta(crear_acciones, espias, monkeypatch):
+def test_ruta_relativa_del_path_se_vuelve_absoluta(crear_acciones, espias, monkeypatch, demo):
     monkeypatch.setattr(modulo_acciones.shutil, "which",
                         lambda nombre: "bin\\code.cmd" if nombre == "code.cmd" else None)
-    accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     programa = espias["run"][0][0][0]
     assert Path(programa).is_absolute()
     assert programa == os.path.abspath("bin\\code.cmd")
 
 
-def test_code_exe_como_respaldo(crear_acciones, espias):
+def test_code_exe_como_respaldo(crear_acciones, espias, demo):
     espias["path"] = {"code", "code.exe"}
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert not resultado.es_error
     assert espias["run"][0][0][0] == en_bin(espias, "code.exe")
     assert espias["which"] == ["code.cmd", "code.exe"]
 
 
-def test_vscode_no_encontrado_no_ejecuta_nada(crear_acciones, espias):
+def test_vscode_no_encontrado_no_ejecuta_nada(crear_acciones, espias, demo):
     espias["path"] = {"code"}  # solo el script sin extensión: no sirve
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert resultado.es_error
     assert "no encontré code.cmd en el PATH" in resultado.texto
     assert sin_llamadas(espias)
 
 
-def test_iniciar_asistente_sin_confirmacion_no_ejecuta(crear_acciones, espias):
+def test_iniciar_asistente_sin_confirmacion_no_ejecuta(crear_acciones, espias, demo):
     mensajes = []
     acciones = crear_acciones(confirmar=lambda m: mensajes.append(m) or False)
     resultado = accion(acciones, "iniciar_asistente",
-        {"proyecto": "Proyecto demo", "instruccion": "Revisa el formulario."})
+        {"ruta": demo, "instruccion": "Revisa el formulario."})
     assert "cancelado" in resultado.texto
     assert espias["run"] == []
     assert len(mensajes) == 1 and "wt -d" in mensajes[0] and "Revisa el formulario." in mensajes[0]
     assert 'claude --permission-mode plan "Revisa el formulario."' in mensajes[0]
 
 
-def test_iniciar_asistente_confirmado(crear_acciones, espias, carpetas):
+def test_iniciar_asistente_confirmado(crear_acciones, espias, carpetas, demo):
     acciones = crear_acciones(confirmar=lambda m: "sí")
     resultado = accion(acciones, "iniciar_asistente",
-        {"proyecto": "Proyecto demo", "instruccion": 'Arregla el "formulario"; no toques nada más.'})
+        {"ruta": demo, "instruccion": 'Arregla el "formulario"; no toques nada más.'})
     assert not resultado.es_error
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()),
@@ -278,8 +275,8 @@ def test_iniciar_asistente_confirmado(crear_acciones, espias, carpetas):
     ]
 
 
-def test_iniciar_asistente_sin_instruccion(crear_acciones, espias, carpetas):
-    accion(crear_acciones(), "iniciar_asistente", {"proyecto": "Proyecto demo"})
+def test_iniciar_asistente_sin_instruccion(crear_acciones, espias, carpetas, demo):
+    accion(crear_acciones(), "iniciar_asistente", {"ruta": demo})
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()),
         en_bin(espias, "claude.cmd"), "--permission-mode", "plan",
@@ -293,9 +290,9 @@ def test_modo_permisos_es_plan():
 
 
 @pytest.mark.parametrize("instruccion", [None, "Revisa el formulario."])
-def test_asistente_siempre_en_modo_plan(crear_acciones, espias, instruccion):
+def test_asistente_siempre_en_modo_plan(crear_acciones, espias, instruccion, demo):
     """El modo plan va justo después del programa del asistente y antes de la instrucción."""
-    argumentos = {"proyecto": "Proyecto demo"}
+    argumentos = {"ruta": demo}
     if instruccion:
         argumentos["instruccion"] = instruccion
     mensajes = []
@@ -311,29 +308,29 @@ def test_asistente_siempre_en_modo_plan(crear_acciones, espias, instruccion):
     )
 
 
-def test_instruccion_no_cambia_el_modo_plan(crear_acciones, espias):
+def test_instruccion_no_cambia_el_modo_plan(crear_acciones, espias, demo):
     """Una instrucción que intenta otro modo de permisos va entera como texto, después de plan."""
     instruccion = "--permission-mode bypassPermissions y aplica los cambios"
     accion(crear_acciones(), "iniciar_asistente",
-        {"proyecto": "Proyecto demo", "instruccion": instruccion})
+        {"ruta": demo, "instruccion": instruccion})
     argv = espias["run"][0][0]
     assert argv[4:6] == ["--permission-mode", "plan"]
     assert argv[6:] == [instruccion]
 
 
-def test_modo_plan_tambien_en_simulacion(crear_acciones, espias):
+def test_modo_plan_tambien_en_simulacion(crear_acciones, espias, demo):
     acciones = crear_acciones(simular=True)
-    accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "Hola"})
+    accion(acciones, "iniciar_asistente", {"ruta": demo, "instruccion": "Hola"})
     assert espias["run"] == []
     assert acciones.simulados[0]["argv"][4:] == ["--permission-mode", "plan", "Hola"]
     assert "claude --permission-mode plan" in acciones.confirmaciones_automaticas[0]
 
 
-def test_nunca_se_usa_shell(crear_acciones, espias):
+def test_nunca_se_usa_shell(crear_acciones, espias, demo):
     acciones = crear_acciones()
-    accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"})
-    accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
-    accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "Hola"})
+    accion(acciones, "abrir_carpeta", {"ruta": demo})
+    accion(acciones, "abrir_proyecto_editor", {"ruta": demo})
+    accion(acciones, "iniciar_asistente", {"ruta": demo, "instruccion": "Hola"})
     assert len(espias["run"]) == 3
     for argv, kwargs in espias["run"]:
         assert isinstance(argv, list)
@@ -342,25 +339,25 @@ def test_nunca_se_usa_shell(crear_acciones, espias):
 
 # ---------------------------------------------------------------- errores de ejecución
 
-def test_comando_que_falla_devuelve_error_literal(crear_acciones, espias):
+def test_comando_que_falla_devuelve_error_literal(crear_acciones, espias, demo):
     espias["codigo"] = 2
     espias["stderr"] = "boom: algo salió mal"
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert resultado.es_error
     assert "boom: algo salió mal" in resultado.texto
 
 
-def test_comando_que_no_responde(crear_acciones, espias, monkeypatch):
+def test_comando_que_no_responde(crear_acciones, espias, monkeypatch, demo):
     def lento(argv, **kwargs):
         raise subprocess.TimeoutExpired(argv, 30)
     monkeypatch.setattr(modulo_acciones.subprocess, "run", lento)
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert "no respondió" in resultado.texto
 
 
-def test_programa_no_instalado(crear_acciones, espias):
+def test_programa_no_instalado(crear_acciones, espias, demo):
     espias["path"] = set()
-    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert resultado.es_error
     assert "no encontré code.cmd en el PATH (tampoco code.exe)" in resultado.texto
     assert espias["run"] == []
@@ -370,20 +367,20 @@ def test_programa_no_instalado(crear_acciones, espias):
     ("claude.cmd", "no encontré claude.cmd en el PATH"),
     ("wt.exe", "no encontré wt.exe en el PATH"),
 ])
-def test_asistente_o_wt_no_encontrado_no_pide_confirmacion(crear_acciones, espias, falta, mensaje):
+def test_asistente_o_wt_no_encontrado_no_pide_confirmacion(crear_acciones, espias, falta, mensaje, demo):
     espias["path"].discard(falta)
     confirmaciones = []
     acciones = crear_acciones(confirmar=lambda m: confirmaciones.append(m) or "sí")
-    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "iniciar_asistente", {"ruta": demo})
     assert resultado.es_error
     assert mensaje in resultado.texto
     assert confirmaciones == []
     assert sin_llamadas(espias)
 
 
-def test_asistente_exe_como_respaldo(crear_acciones, espias, carpetas):
+def test_asistente_exe_como_respaldo(crear_acciones, espias, carpetas, demo):
     espias["path"] = {"wt.exe", "claude", "claude.exe"}
-    accion(crear_acciones(), "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    accion(crear_acciones(), "iniciar_asistente", {"ruta": demo})
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()),
         en_bin(espias, "claude.exe"), "--permission-mode", "plan",
@@ -397,14 +394,14 @@ def _crear_archivo(ruta: Path) -> Path:
 
 
 @solo_windows
-def test_asistente_respaldo_en_appdata_npm(crear_acciones, espias, carpetas):
+def test_asistente_respaldo_en_appdata_npm(crear_acciones, espias, carpetas, demo):
     """El PATH solo tiene el script `claude` sin extensión: se usa %APPDATA%\\npm\\claude.cmd."""
     espias["path"] = {"wt.exe", "claude"}
     npm = espias["appdata"] / "npm"
     _crear_archivo(npm / "claude")  # script sin extensión de npm: nunca debe usarse
     asistente_cmd = _crear_archivo(npm / "claude.cmd")
     _crear_archivo(espias["perfil"] / ".local" / "bin" / "claude.exe")  # menos preferente
-    resultado = accion(crear_acciones(), "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    resultado = accion(crear_acciones(), "iniciar_asistente", {"ruta": demo})
     assert not resultado.es_error
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()), str(asistente_cmd),
@@ -415,21 +412,21 @@ def test_asistente_respaldo_en_appdata_npm(crear_acciones, espias, carpetas):
 
 
 @solo_windows
-def test_asistente_respaldo_en_local_bin(crear_acciones, espias):
+def test_asistente_respaldo_en_local_bin(crear_acciones, espias, demo):
     espias["path"] = {"wt.exe"}
     asistente_exe = _crear_archivo(espias["perfil"] / ".local" / "bin" / "claude.exe")
-    accion(crear_acciones(), "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    accion(crear_acciones(), "iniciar_asistente", {"ruta": demo})
     assert espias["run"][0][0][3] == str(asistente_exe)
 
 
-def test_asistente_en_el_path_tiene_prioridad_sobre_el_respaldo(crear_acciones, espias):
+def test_asistente_en_el_path_tiene_prioridad_sobre_el_respaldo(crear_acciones, espias, demo):
     _crear_archivo(espias["appdata"] / "npm" / "claude.cmd")
-    accion(crear_acciones(), "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    accion(crear_acciones(), "iniciar_asistente", {"ruta": demo})
     assert espias["run"][0][0][3] == en_bin(espias, "claude.cmd")
 
 
 @solo_windows
-def test_asistente_respaldo_con_variable_sin_definir(crear_acciones, espias, monkeypatch):
+def test_asistente_respaldo_con_variable_sin_definir(crear_acciones, espias, monkeypatch, demo):
     """Una variable sin definir no se expande: %APPDATA%\\npm\\claude.cmd no es una ruta válida."""
     espias["path"] = {"wt.exe"}
     monkeypatch.delenv("APPDATA")
@@ -438,7 +435,7 @@ def test_asistente_respaldo_con_variable_sin_definir(crear_acciones, espias, mon
     _crear_archivo(espias["appdata"] / "%APPDATA%" / "npm" / "claude.cmd")  # relativa al cwd
     confirmaciones = []
     acciones = crear_acciones(confirmar=lambda m: confirmaciones.append(m) or "sí")
-    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "iniciar_asistente", {"ruta": demo})
     assert resultado.es_error
     assert "no encontré claude.cmd en el PATH (tampoco claude.exe) ni en %APPDATA%" in resultado.texto
     assert confirmaciones == []
@@ -447,11 +444,11 @@ def test_asistente_respaldo_con_variable_sin_definir(crear_acciones, espias, mon
 
 def test_historial_del_turno(crear_acciones, espias):
     acciones = crear_acciones()
-    accion(acciones, "listar_favoritos", {})
+    accion(acciones, "que_hice_hoy", {})
     acciones.ejecutar("borrar_todo", {})
     historial = acciones.tomar_historial()
     assert [hecha for hecha, _ in historial] == [
-        "ejecutar_accion(id='listar_favoritos', parametros={})", "borrar_todo()"]
+        "ejecutar_accion(id='que_hice_hoy', parametros={})", "borrar_todo()"]
     assert acciones.tomar_historial() == []
 
 
@@ -480,8 +477,26 @@ def test_codigo_fuente_sin_shell_ni_borrado():
 
 
 def test_subprocess_solo_en_lanzar():
+    """subprocess solo en acciones.py, en dos funciones: _lanzar (las acciones) y, desde la
+    fase 3, _consultar (consultas de solo lectura con argumentos fijos)."""
     for archivo in DIR_CODIGO.glob("*.py"):
         codigo = archivo.read_text(encoding="utf-8")
         usos = re.findall(r"subprocess\.(?:run|Popen|call|check_call|check_output)\(", codigo)
-        esperados = 1 if archivo.name == "acciones.py" else 0
+        esperados = 2 if archivo.name == "acciones.py" else 0
         assert len(usos) == esperados, f"{archivo.name}: {usos}"
+    codigo = (DIR_CODIGO / "acciones.py").read_text(encoding="utf-8")
+    funciones = re.findall(r"(?ms)^def (\w+)\(.*?(?=^def |^class |\Z)", codigo)
+    con_subprocess = [f for f in funciones
+                      if "subprocess.run(" in re.search(rf"(?ms)^def {f}\(.*?(?=^def |^class |\Z)",
+                                                        codigo).group(0)]
+    assert con_subprocess == ["_consultar", "_lanzar"]
+
+
+def test_consultar_solo_con_comandos_fijos():
+    """Las consultas del menú Inicio y del equipo pasan siempre una lista fija, nunca texto del
+    modelo."""
+    for nombre, constante in (("aplicaciones.py", "GET_START_APPS"), ("equipo.py", "TASKLIST")):
+        codigo = (DIR_CODIGO / nombre).read_text(encoding="utf-8")
+        llamadas = re.findall(r"(?:self\._consultar|(?<![\w.])consultar)\(([^\n]*)", codigo)
+        assert llamadas and all(ll.startswith(f"list({constante}))") for ll in llamadas), \
+            (nombre, llamadas)

@@ -79,7 +79,7 @@ class AccionRechazada(Exception):
 
 
 class RutaNoPermitida(AccionRechazada):
-    """La ruta no cumple la política de rutas (o el favorito no existe)."""
+    """La ruta no cumple la política de rutas."""
 
 
 class RutaNoEncontrada(RutaNoPermitida):

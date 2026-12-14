@@ -13,22 +13,23 @@ def en_bin(espias, nombre):
     return os.path.join(espias["bin"], nombre)
 
 
-def ordenes_validas(acciones):
+def ordenes_validas(acciones, demo):
     return [
-        accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"}),
-        accion(acciones, "abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "index.html"}),
-        accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo", "archivo": "sub/notas.txt"}),
+        accion(acciones, "abrir_carpeta", {"ruta": demo}),
+        accion(acciones, "abrir_archivo", {"ruta": demo, "archivo": "index.html"}),
+        accion(acciones, "abrir_proyecto_editor", {"ruta": demo, "archivo": "sub/notas.txt"}),
         accion(acciones, "iniciar_asistente", {
-            "proyecto": "Proyecto demo",
+            "ruta": demo,
             "instruccion": 'Arregla el "formulario"; no toques & nada más.',
         }),
     ]
 
 
-def test_simulacion_no_ejecuta_y_anota_el_comando_exacto(crear_acciones, espias, carpetas):
+def test_simulacion_no_ejecuta_y_anota_el_comando_exacto(crear_acciones, espias, carpetas,
+                                                          demo):
     confirmaciones = []
     acciones = crear_acciones(confirmar=lambda m: confirmaciones.append(m) or "sí", simular=True)
-    resultados = ordenes_validas(acciones)
+    resultados = ordenes_validas(acciones, demo)
 
     assert espias["run"] == [] and espias["startfile"] == []
     assert not any(r.es_error for r in resultados)
@@ -46,18 +47,18 @@ def test_simulacion_no_ejecuta_y_anota_el_comando_exacto(crear_acciones, espias,
     assert acciones.simulados[2]["comando"].startswith("code ")
 
 
-def test_simulacion_devuelve_al_modelo_el_mismo_texto_que_en_real(crear_acciones, espias):
+def test_simulacion_devuelve_al_modelo_el_mismo_texto_que_en_real(crear_acciones, espias, demo):
     espias["codigo"] = 0
-    reales = [r.texto for r in ordenes_validas(crear_acciones())]
-    simulados = [r.texto for r in ordenes_validas(crear_acciones(simular=True))]
+    reales = [r.texto for r in ordenes_validas(crear_acciones(), demo)]
+    simulados = [r.texto for r in ordenes_validas(crear_acciones(simular=True), demo)]
     assert simulados == reales
     assert len(espias["run"]) == 3 and len(espias["startfile"]) == 1  # solo los reales
 
 
-def test_simulacion_responde_si_a_la_confirmacion_de_la_app(crear_acciones, espias):
+def test_simulacion_responde_si_a_la_confirmacion_de_la_app(crear_acciones, espias, demo):
     preguntas = []
     acciones = crear_acciones(confirmar=lambda m: preguntas.append(m) or False, simular=True)
-    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "iniciar_asistente", {"ruta": demo})
     assert not resultado.es_error and "cancelado" not in resultado.texto
     assert preguntas == []  # nunca se pregunta al usuario
     assert len(acciones.confirmaciones_automaticas) == 1
@@ -66,19 +67,21 @@ def test_simulacion_responde_si_a_la_confirmacion_de_la_app(crear_acciones, espi
 
 
 @pytest.mark.parametrize("herramienta, argumentos", [
-    ("abrir_carpeta", {"proyecto": "C:/Windows"}),
-    ("abrir_proyecto_editor", {"proyecto": "Proyecto inventado"}),
-    ("abrir_proyecto_editor", {"proyecto": "Proyecto perdido"}),
-    ("abrir_carpeta", {"proyecto": "Proyecto raro"}),
-    ("abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "lanzar.bat"}),
-    ("abrir_archivo", {"proyecto": "Proyecto demo", "archivo": "../secreto.txt"}),
-    ("abrir_proyecto_editor", {"proyecto": "Proyecto demo", "archivo": "C:/Windows/win.ini"}),
-    ("iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "a" * 2001}),
-    ("iniciar_asistente", {"proyecto": "..", "instruccion": "hola"}),
-    ("borrar_carpeta", {"proyecto": "Proyecto demo"}),
+    ("abrir_carpeta", {"ruta": "C:/Windows"}),
+    ("abrir_proyecto_editor", {"ruta": "Proyecto inventado"}),
+    ("abrir_proyecto_editor", {"ruta": "PERDIDO"}),
+    ("abrir_carpeta", {"ruta": "C:/tmp/a&b"}),
+    ("abrir_archivo", {"ruta": "DEMO", "archivo": "lanzar.bat"}),
+    ("abrir_archivo", {"ruta": "DEMO", "archivo": "../secreto.txt"}),
+    ("abrir_proyecto_editor", {"ruta": "DEMO", "archivo": "C:/Windows/win.ini"}),
+    ("iniciar_asistente", {"ruta": "DEMO", "instruccion": "a" * 2001}),
+    ("iniciar_asistente", {"ruta": "..", "instruccion": "hola"}),
+    ("borrar_carpeta", {"ruta": "DEMO"}),
 ])
 def test_simulacion_mantiene_todas_las_validaciones(crear_acciones, espias, herramienta,
-                                                     argumentos):
+                                                     argumentos, demo, carpetas):
+    marcadores = {"DEMO": demo, "PERDIDO": (carpetas["tmp"] / "no-existe").as_posix()}
+    argumentos = {k: marcadores.get(v, v) for k, v in argumentos.items()}
     acciones = crear_acciones(simular=True)
     resultado = accion(acciones, herramienta, argumentos)
     assert resultado.es_error
@@ -87,20 +90,20 @@ def test_simulacion_mantiene_todas_las_validaciones(crear_acciones, espias, herr
 
 
 def test_simulacion_con_programa_no_instalado_anota_su_nombre(crear_acciones, espias,
-                                                              carpetas):
+                                                              carpetas, demo):
     espias["path"] = set()
-    real = accion(crear_acciones(), "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    real = accion(crear_acciones(), "abrir_proyecto_editor", {"ruta": demo})
     assert real.es_error and "no encontré code.cmd" in real.texto
 
     acciones = crear_acciones(simular=True)
-    resultado = accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_proyecto_editor", {"ruta": demo})
     assert not resultado.es_error
     assert acciones.simulados[0]["argv"] == ["code.cmd", str(carpetas["demo"].resolve())]
     assert espias["run"] == []
 
 
-def test_fuera_de_simulacion_no_se_anota_nada(crear_acciones, espias):
+def test_fuera_de_simulacion_no_se_anota_nada(crear_acciones, espias, demo):
     acciones = crear_acciones()
-    ordenes_validas(acciones)
+    ordenes_validas(acciones, demo)
     assert acciones.simulados == [] and acciones.confirmaciones_automaticas == []
     assert len(espias["run"]) == 3

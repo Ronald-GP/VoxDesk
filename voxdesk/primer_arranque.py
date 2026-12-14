@@ -69,8 +69,7 @@ def preparar_configuracion(interactivo: bool, preguntar: Preguntar = input,
 def _comando_encontrado(programa: str, valor: str) -> bool:
     """Si el comando se encuentra ahora mismo (con la misma búsqueda que usa la app)."""
     campo = "comando_editor" if programa == "editor" else "comando_asistente"
-    acciones = Acciones([], confirmar=lambda mensaje: False,
-                        config=Configuracion(**{campo: valor}))
+    acciones = Acciones(confirmar=lambda mensaje: False, config=Configuracion(**{campo: valor}))
     try:
         acciones._buscar_ejecutable(programa)
     except AccionRechazada:

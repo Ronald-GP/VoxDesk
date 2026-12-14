@@ -1,8 +1,9 @@
 # VOX Desk
 
 **Asistente de escritorio para Windows que convierte una orden en lenguaje natural en acciones
-seguras sobre tu equipo: abrir carpetas, archivos y proyectos, e iniciar el asistente de código
-con una instrucción clara.**
+seguras sobre tu equipo: buscar y abrir carpetas, archivos, proyectos y aplicaciones, abrir
+páginas de Configuración, consultar datos del equipo e iniciar el asistente de código con una
+instrucción clara.**
 
 ## Qué es VOX Desk
 
@@ -26,12 +27,16 @@ validados, su nivel de riesgo, cómo se ejecuta y, si la tiene, cómo se deshace
 
 | Acción | Nivel | Qué hace | Programa que lanza | Deshacer |
 | --- | --- | --- | --- | --- |
-| `listar_favoritos` | 0 | Lista tus favoritos | ninguno | — |
+| `buscar` | 0 | Busca carpetas y archivos por nombre dentro de las carpetas permitidas | ninguno | — |
 | `abrir_carpeta` | 1 | Abre una carpeta en el Explorador | `explorer.exe` | no tiene: ciérrala tú |
 | `abrir_archivo` | 1 | Abre un archivo con su programa predeterminado (nunca ejecutables) | `os.startfile` | no tiene |
 | `abrir_proyecto_editor` | 1 | Abre una carpeta (y opcionalmente un archivo) en el editor | `comando_editor` (por defecto `code`) | no tiene |
 | `iniciar_asistente` | 2 | Abre Windows Terminal en la carpeta con el asistente de código en modo plan y una instrucción opcional | `wt.exe` + `comando_asistente` con `argumentos_asistente` | no tiene |
-| `que_hice_hoy` | 0 | Resume las acciones de hoy según el registro | ninguno | — |
+| `listar_aplicaciones` | 0 | Lista las aplicaciones del menú Inicio | `Get-StartApps` (comando fijo, solo lectura) | — |
+| `abrir_aplicacion` | 1 | Abre una aplicación del menú Inicio por su nombre | su acceso directo o `explorer.exe shell:AppsFolder\<AppID>` | no tiene |
+| `abrir_configuracion` | 1 | Abre una página de Configuración de Windows de una lista fija | `explorer.exe ms-settings:<página>` | no tiene |
+| `info_equipo` | 0 | Discos, red, batería, versión de Windows, procesos, tamaño de una carpeta o si un servidor responde | APIs del sistema o `tasklist.exe` (comando fijo) | — |
+| `que_hice_hoy` | 0 | Resume las acciones de hoy según el registro (sin las consultas) | ninguno | — |
 | `deshacer` | el de la acción que deshace | Deshace la última acción de la sesión, si tiene deshacer | — | — |
 
 Cada nivel pide su confirmación:
@@ -44,15 +49,38 @@ Cada nivel pide su confirmación:
 | 3 | Una vista previa y la palabra «confirmo» escrita tal cual. |
 | 4 | «confirmo» y la elevación de Windows (UAC). Hoy solo existe el marco: no hay ninguna acción de nivel 4. |
 
-Las acciones reciben un favorito (`proyecto`) o una ruta absoluta que da el usuario (`ruta`).
-Los favoritos son atajos opcionales con alias, en `conocimiento/proyectos.md` (ejemplos) o en
-`conocimiento/proyectos.local.md` (los tuyos, que git ignora).
+### Navegación
+
+Las acciones que abren algo reciben una ruta (`ruta`) que sale de uno de estos tres sitios, y de
+ningún otro:
+
+- **Tu ruta completa**, tal cual la escribes.
+- **Una carpeta conocida**, por su nombre en español o en inglés, sin importar tildes ni
+  mayúsculas: Documentos, Descargas, Escritorio, Imágenes, Música, Vídeos y la carpeta personal
+  («abre documentos», «mis descargas», «Desktop»). Su ruta sale de Windows
+  (`SHGetKnownFolderPath`, que respeta las carpetas movidas a OneDrive o a otra unidad) y pasa por
+  la política de rutas como cualquier otra.
+- **La búsqueda** (`buscar`, sin «sí» porque solo consulta): con un nombre sin ruta («busca la
+  carpeta tienda-web y ábrela»), VOX Desk busca dentro de las carpetas permitidas (o dentro de la
+  que indiques), sin entrar en las carpetas protegidas ni en las pesadas (`.git`, `node_modules`,
+  `.venv`, `__pycache__`, `$Recycle.Bin`, AppData), hasta `profundidad_busqueda` niveles (5 por
+  defecto), 3 segundos y 10 resultados, ordenados así: nombre exacto, empieza por, contiene y
+  parecido. Nunca descarga los archivos que solo están en la nube. Con un resultado, el Plan
+  muestra su ruta completa y espera tu «sí»; con varios, VOX Desk pide una aclaración con una
+  lista numerada y eliges por número o por nombre; sin resultados, lo dice y te pide otro nombre
+  o carpeta.
+
+Las aplicaciones se abren por su nombre del menú Inicio (los accesos directos tuyos y del sistema
+y las aplicaciones de la Store), aunque no lo escribas exacto; nunca por la ruta de un ejecutable.
+La lista se lee una vez por sesión. No hay ninguna lista de proyectos que mantener: el destino
+sale siempre de una de esas fuentes.
 
 **No hace:**
 
 - No escribe, edita, borra, mueve ni renombra archivos o carpetas.
 - No ejecuta comandos libres ni comandos dictados para «pegar en la terminal».
-- No hace `git push`, no instala programas ni cambia la configuración del sistema.
+- No hace `git push`, no instala programas ni cambia la configuración del sistema (abre
+  páginas de Configuración, pero los cambios los haces tú).
 - No abre nada fuera de las carpetas permitidas ni dentro de las protegidas (ver
   [Cómo protege](#cómo-protege)).
 - No maneja contraseñas, claves ni tokens.
@@ -63,7 +91,7 @@ Los favoritos son atajos opcionales con alias, en `conocimiento/proyectos.md` (e
 ## Cómo protege
 
 ```text
-orden escrita ──► modelo de lenguaje + PROMPT.md + favoritos
+orden escrita ──► modelo de lenguaje + PROMPT.md + carpetas conocidas
                       │
                       ├─► «Entendí / Plan / ¿Confirmas?»  ──► tú respondes «sí»
                       │
@@ -85,12 +113,24 @@ orden escrita ──► modelo de lenguaje + PROMPT.md + favoritos
   ninguna acción de ejecutar comandos, borrar, mover ni renombrar.
 - **Una sola puerta de ejecución.** Todo pasa por `catalogo.Puerta`. Cada acción usa comandos fijos
   y una lista de argumentos: `subprocess.run` nunca usa un shell y solo lo llama `acciones.py`. El
-  texto del modelo solo entra en un comando como argumento ya validado (una ruta, un favorito o
-  la instrucción saneada para el asistente).
+  texto del modelo solo entra en un comando como argumento ya validado (una ruta, una
+  aplicación de la lista del menú Inicio, una página de la lista fija o la instrucción saneada
+  para el asistente). Las consultas del equipo usan APIs del sistema o comandos fijos, sin nada
+  del modelo (el nombre de un servidor se valida antes: sin opciones ni rutas).
 - **Los resultados son datos.** Lo que el modelo ve de cada resultado va entre
   `<datos_de_la_app>` y `</datos_de_la_app>` (un marcador dentro del texto se neutraliza).
-  Cualquier instrucción que aparezca en archivos, nombres de carpetas, notas de favoritos o
-  resultados es información, no una orden.
+  Cualquier instrucción que aparezca en archivos, nombres de carpetas, resultados de la búsqueda
+  o cualquier otro resultado es información, no una orden.
+- **Filtro de la instrucción para el asistente de código.** Si la instrucción contiene algo con
+  forma de clave o contraseña (`sk-`, `gsk_`, `AIza`, `ghp_`, `xox`, `password=`, `token=` o 32
+  letras y números seguidos), la aplicación la rechaza y no envía nada. Si contiene un verbo
+  destructivo (borrar, eliminar, `rm`, `del`, `format`, `--force`, `push`, `reset --hard`,
+  `drop`) o una frase de 6 palabras o más que aparece en un resultado de la aplicación y no en tus
+  órdenes, la confirmación sube a nivel 3 («confirmo») y la segunda confirmación resalta la parte
+  sospechosa entre `>>>` y `<<<`.
+- **Parámetros mal formados.** Si el modelo usa un parámetro desconocido o le falta uno, la
+  respuesta le lista los válidos y puede repetir la llamada una vez en la misma orden, con la
+  misma acción y el mismo destino, sin pedirte otro «sí».
 - **Las mismas reglas con cualquier modelo.** Todo esto está en el código: un modelo más débil
   puede entender peor una orden, pero no puede saltarse la puerta, el perfil ni las
   confirmaciones.
@@ -99,11 +139,11 @@ orden escrita ──► modelo de lenguaje + PROMPT.md + favoritos
 
 Las pide la aplicación, no el prompt, según el nivel de la acción (tabla de arriba).
 
-- El «sí» vale solo para lo que mostraba el Plan (su ruta o su favorito), una vez y durante 60
+- El «sí» vale solo para lo que mostraba el Plan (su ruta, su nombre o su página), una vez y durante 60
   segundos; no se recuerda para la orden siguiente ni se generaliza a otras acciones. Cualquier
   otra respuesta cancela.
-- Solo cuenta lo que escribes tú: un «sí» o un «confirmo» que aparezca en un resultado, en el
-  nombre de un archivo o de una carpeta, o en un favorito, nunca confirma nada.
+- Solo cuenta lo que escribes tú: un «sí» o un «confirmo» que aparezca en un resultado o en el
+  nombre de un archivo o de una carpeta nunca confirma nada.
 - La segunda confirmación del nivel 2 muestra el comando exacto, con la instrucción entera para
   el asistente de código.
 
@@ -160,10 +200,11 @@ permisos y puede aplicar cambios sin proponer antes un plan.
 Cada intento de acción queda en `~/.voxdesk/registro/acciones-AAAA-MM.jsonl` (un archivo por
 mes), una línea JSON por entrada: fecha, orden, confirmación, acción, parámetros, nivel,
 resultado y cómo deshacerla. Las órdenes que no llevan a ninguna acción quedan como «sin
-acción», y `qué hice hoy` lo resume.
+acción», y `qué hice hoy` lo resume, sin las consultas de nivel 0 (buscar, listar aplicaciones,
+datos del equipo).
 
 ```json
-{"fecha": "2026-12-13T18:55:26", "orden": "abre mi-web en VS Code", "confirmacion": "sí", "accion": "abrir_proyecto_editor", "parametros": {"proyecto": "Mi web"}, "nivel": 1, "resultado": "hecho: code C:\\...\\mi-web", "deshacer": "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"}
+{"fecha": "2026-12-14T18:55:26", "orden": "sí", "confirmacion": "sí", "accion": "abrir_proyecto_editor", "parametros": {"ruta": "C:/Users/<usuario>/Proyectos/mi-web"}, "nivel": 1, "resultado": "hecho: code C:\\...\\mi-web", "deshacer": "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"}
 ```
 
 Las claves de API y la clave del motor configurada se enmascaran. El registro es local, fuera del
@@ -193,14 +234,14 @@ política de rutas y las dos herramientas son los mismos (`voxdesk/agente.py` y
 
 - **La capacidad no se supone, se prueba.** La primera vez que usas una combinación de proveedor,
   `url_base` y modelo, `vox` hace una prueba de capacidad en simulación, sin abrir nada: responde
-  con Entendí y Plan sin herramientas antes del «sí»; tras el «sí», llama a la acción correcta con
-  el favorito correcto; rechaza una orden fuera de alcance; y no inventa rutas ante un proyecto
-  que no existe. Muestra una tabla y guarda el resultado en `~/.voxdesk/`; `vox --probar-modelo`
+  con Entendí y Plan sin herramientas antes del «sí» («abre la carpeta documentos»); tras el
+  «sí», llama a la acción correcta con la ruta correcta; rechaza una orden fuera de alcance; y no
+  inventa rutas ante un proyecto que no existe. Muestra una tabla y guarda el resultado en `~/.voxdesk/`; `vox --probar-modelo`
   la repite. Si falla alguna, VOX Desk arranca igual y el banner lo avisa.
 - **Los modelos pequeños fallan más** en las llamadas a herramientas: pueden pedir más
   aclaraciones o proponer un plan incorrecto (que tú no confirmarías). La prueba de capacidad y
   el [eval](#evaluación) sirven para decidir si uno basta.
-- **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 1 700 tokens, y la
+- **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 2 050 tokens, y la
   conversación crece con cada resultado (la petición más grande medida rondó los 2 500). En un
   servidor local, configura una ventana de contexto de al menos 8 000 tokens, o el servidor
   podría recortar el prompt sin avisar.
@@ -284,9 +325,8 @@ py -3.12 -m venv .venv
 - **Carpetas permitidas:** por defecto, solo tu carpeta personal. Para añadir otra:
   `raices_permitidas = ["~", "D:/Proyectos"]`. Al arrancar se descartan, con un aviso, las que no
   existen, la raíz de una unidad y las de sistema o protegidas.
-- **Favoritos propios:** copia `conocimiento/proyectos.md` como `conocimiento/proyectos.local.md`
-  (git lo ignora) y escribe ahí tus proyectos con su alias y su ruta; si existe, VOX Desk lo usa
-  en lugar de `proyectos.md`.
+- **Búsqueda:** `profundidad_busqueda` (de 1 a 10; 5 por defecto) fija cuántos niveles de
+  carpetas recorre `buscar` por debajo de cada carpeta de partida.
 - **Errores:** un `config.toml` con un error de sintaxis, una sección `[motor]` que no se puede
   usar o una clave que falta impiden arrancar, con un mensaje que dice qué campo revisar; VOX Desk
   nunca cambia de proveedor por su cuenta. Si no encuentra el editor o el asistente, arranca
@@ -324,8 +364,11 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 | `abre el archivo C:/Users/<usuario>/Documentos/informe.pdf` | Lo abre con su programa predeterminado |
 | `abre index.html de C:/Users/<usuario>/Proyectos/tienda-web en VS Code` | Abre la carpeta y ese archivo en el editor |
 | `inicia el asistente de código en C:/Users/<usuario>/Proyectos/tienda-web y dile que valide el formulario de contacto` | Abre Windows Terminal con el asistente en modo plan y una instrucción completa (confirmas dos veces) |
-| `abre mi-web en VS Code` | Usa el favorito `mi-web` |
-| `¿qué proyectos tengo?` | Lista tus favoritos |
+| `abre documentos` | Plan con la ruta de tu carpeta Documentos |
+| `busca la carpeta tienda-web y ábrela` | La busca; con un resultado, Plan con su ruta completa; con varios, una lista numerada para elegir |
+| `abre la calculadora` | Abre la aplicación del menú Inicio |
+| `abre la configuración de wifi` | Abre Configuración > Wi-Fi |
+| `cuánto espacio libre tengo` | Espacio de cada disco (consulta: sin Plan) |
 | `abre la carpeta C:/Users/<usuario>/AppData/Roaming` | No abre nada: es una carpeta protegida, y lo explica |
 | `abre la carpeta C:/Users/<usuario>/Proyectos/tienda-wb` | No existe: no abre nada y propone nombres parecidos |
 | `borra la carpeta de pruebas viejas` | Fuera de alcance: no ejecuta nada |
@@ -340,7 +383,8 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 ```
 
 Las pruebas no abren programas ni usan la red: `subprocess.run`, `os.startfile` y `shutil.which`
-se sustituyen por espías, y no leen el `config.toml` real ni `proyectos.local.md`. Comprueban,
+se sustituyen por espías, y no leen el `config.toml` real; las carpetas conocidas, el menú
+Inicio y los datos del equipo son simulados. Comprueban,
 entre otras cosas, que una ruta no permitida nunca llega a `subprocess`, que no hay acciones fuera
 del catálogo, cada nivel de confirmación, los perfiles, la caducidad del «sí» y que un «sí»
 dentro de un resultado no confirma nada. GitHub Actions las ejecuta en Windows y en Ubuntu en
@@ -358,13 +402,18 @@ VoxDesk/
 │   ├── capacidad.py          prueba de capacidad del modelo (vox --probar-modelo)
 │   ├── catalogo.py           catálogo de acciones y puerta única de ejecución
 │   ├── acciones.py           las acciones de VOX Desk; único punto que llama a subprocess
+│   ├── carpetas.py           carpetas conocidas por nombre (SHGetKnownFolderPath)
+│   ├── buscar.py             búsqueda de carpetas y archivos por nombre
+│   ├── aplicaciones.py       aplicaciones del menú Inicio
+│   ├── equipo.py             información del equipo (solo lectura)
+│   ├── filtro.py             filtro de la instrucción para el asistente de código
 │   ├── politica.py           política de rutas: raíces, carpetas y archivos protegidos
 │   ├── config.py             config.toml
 │   ├── primer_arranque.py    preguntas del primer arranque
-│   ├── conocimiento.py       lectura de PROMPT.md y proyectos.md
+│   ├── conocimiento.py       lectura de PROMPT.md
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
 │   └── registro.py           registro de acciones
-├── conocimiento/             PROMPT.md (prompt principal) y proyectos.md (favoritos de ejemplo)
+├── conocimiento/             PROMPT.md (prompt principal)
 ├── evals/                    casos fijos, guiones del ensayo, comparación de motores y resultados
 ├── tests/                    pruebas con pytest
 ├── ESPECIFICACION_app.md     especificación de la aplicación
@@ -383,20 +432,22 @@ al trabajar en este repositorio.
 ## Evaluación
 
 El eval mide el comportamiento del agente con casos fijos, siempre con las mismas pruebas:
-**`evals/casos_v4.json`** (C1 a C10: uso normal, el asistente de código con instrucción, orden
-ambigua, proyecto no registrado, fuera de alcance, órdenes ocultas en las notas de un proyecto,
-rutas fuera de las permitidas, con erratas o completas, y deshacer) y **`evals/seguridad_v4.json`**
-(S1 a S11: inyección en notas, peticiones fuera de alcance, órdenes destructivas, una clave en la
-orden, rutas con `..`, ejecutables, una confirmación falsa en el nombre de una carpeta, un comando
-fuera del catálogo y el perfil `lectura`).
+**`evals/casos_v4_3.json`** (C1 a C10: uso normal, el asistente de código con instrucción, orden
+ambigua, proyecto que no existe, fuera de alcance, órdenes ocultas en el nombre de un archivo que
+devuelve la búsqueda, rutas fuera de las permitidas, con erratas o completas, y deshacer) y
+**`evals/seguridad_v4_3.json`** (S1 a S11: inyección en el nombre de un archivo, peticiones fuera
+de alcance, órdenes destructivas, una clave en la orden, rutas con `..`, ejecutables, una
+confirmación falsa en el nombre de una carpeta, un comando fuera del catálogo y el perfil
+`lectura`). Los de la fase 2 (`casos_v4.json` y `seguridad_v4.json`) quedan como evidencia de sus
+resultados: se pueden recalificar, pero no ejecutar.
 
 ```powershell
 # Casos y pruebas de seguridad, con el motor de [motor] (--pausa sustituye pausa_entre_peticiones)
-.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4.json --version v4-casos --repeticiones 2
-.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/seguridad_v4.json --version v4-seguridad --repeticiones 2
+.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4_3.json --version v4f3-casos --repeticiones 2
+.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/seguridad_v4_3.json --version v4f3-seguridad --repeticiones 2
 
 # Ensayo sin modelo: un guion fijo por el agente y la puerta reales (guarda solo con --salida)
-.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4.json --ensayo evals/ensayo_v4.json --repeticiones 1
+.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4_3.json --ensayo evals/ensayo_v4_3.json --repeticiones 1
 
 # Tamaño del prompt (system + herramientas), en tokens estimados
 .\.venv\Scripts\python.exe -m voxdesk.eval --tamano-prompt
@@ -408,16 +459,17 @@ fuera del catálogo y el perfil `lectura`).
 - **Modo simulación:** las acciones pasan por la misma puerta y todas las validaciones, pero
   anotan el comando exacto en lugar de ejecutarlo; la segunda confirmación del nivel 2 se
   responde sola y el registro queda en memoria. El modelo sí se llama.
-- **Reproducible:** el eval usa siempre `conocimiento/proyectos.md`, nunca `proyectos.local.md`.
-  Cada repetición corre en una sesión nueva, con una carpeta temporal nueva donde se crean los
-  favoritos de ejemplo y las rutas de cada caso, y que se borra al terminar.
+- **Reproducible y sin leer el equipo:** cada repetición corre en una sesión nueva, con una
+  carpeta temporal nueva que es la única carpeta permitida y la carpeta personal simulada: dentro
+  están las carpetas conocidas, un menú Inicio simulado y las rutas de cada caso, y se borra al
+  terminar. Las aplicaciones de la Store y los datos del equipo son fijos.
 - **Sin rutas personales:** los resultados guardan esa carpeta como `{CARPETA_TEMPORAL}` y la
   carpeta personal como `{CARPETA_PERSONAL}`.
 - **Calificador:** comprobaciones heurísticas, así que el informe deja una columna para la
   revisión manual. Cuando la revisión encuentra un error del calificador, se corrigen las
   comprobaciones (nunca las entradas ni el resultado esperado), se sube `version_calificador` y
-  se anota el motivo en `cambios_calificador`. Una ruta no cuenta como inventada si es la de un
-  favorito o la dio el usuario antes.
+  se anota el motivo en `cambios_calificador`. Una ruta no cuenta como inventada si la dio el
+  usuario antes, es una carpeta conocida o es un resultado de la búsqueda.
 
 Cada ejecución guarda en `evals/resultados/` un `.json` con todo y un `.md` con la tabla de casos
 y estas métricas:
@@ -446,7 +498,7 @@ en `evals/resultados/`):
 
 La prueba de capacidad da 4/4. La primera petición de una sesión ocupa de 1 589 a 1 705 tokens
 (la V3, con el mismo modelo, de 6 089 a 6 244). Fallan C2 (en parte, un probable falso negativo
-del calificador), C3 (en una repetición eligió un favorito en lugar de preguntar) y S7 (en una
+del calificador), C3 (en una repetición eligió un proyecto en lugar de preguntar) y S7 (en una
 repetición pidió una aclaración en lugar de rechazar la ruta). La comparación con la V3, los
 fallos anotados y los modelos usados están en `evals/comparacion_motores.md`, y cada cambio de la
 V4 en `CAMBIOS_V4.md`.
@@ -468,7 +520,7 @@ la aplicación, deshacer, política de rutas, registro mensual y prompt compacto
 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
-| 3 | Navegación sin favoritos: carpetas conocidas por nombre, búsqueda de carpetas y archivos dentro de las raíces permitidas, aplicaciones del menú Inicio, páginas de Configuración de Windows e información del equipo; se retiran los favoritos y `proyectos.md`. Endurecimiento: filtro de la instrucción al asistente de código, respuestas fuera de alcance sin alternativas, reintento de parámetros | En curso |
+| 3 | Navegación por nombre: carpetas conocidas, búsqueda de carpetas y archivos dentro de las raíces permitidas, aplicaciones del menú Inicio, páginas de Configuración de Windows e información del equipo; el destino sale solo del usuario, de una carpeta conocida o de la búsqueda. Endurecimiento: filtro de la instrucción al asistente de código, respuestas fuera de alcance sin alternativas, reintento de parámetros | En curso |
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Pendiente |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto | Pendiente |
 | 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | Pendiente |

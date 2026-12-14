@@ -1,25 +1,30 @@
 """Las acciones de VOX Desk: qué hace cada acción del catálogo y cómo la ve el modelo (V4).
 
 - El catálogo y la puerta única de ejecución (niveles de riesgo, perfil, confirmaciones,
-  caducidad, deshacer y registro) están en catalogo.py; la política de rutas, en politica.py.
-  Aquí está lo propio de cada acción: cómo valida su destino y qué comando arma.
+  caducidad, reintento, deshacer y registro) están en catalogo.py; la política de rutas, en
+  politica.py. Aquí está lo propio de cada acción: cómo valida su destino y qué comando arma.
 - El modelo ve dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, generadas
   desde el catálogo. Cualquier otro nombre se rechaza sin ejecutar nada.
-- Acciones: listar_favoritos (0), abrir_carpeta (1), abrir_archivo (1), abrir_proyecto_editor (1),
-  iniciar_asistente (2), que_hice_hoy (0) y deshacer (el nivel de lo que deshace). Ninguna
-  borra, mueve ni renombra, y no hay comando libre.
-- Destino de las que abren algo: `proyecto` (nombre o alias de un favorito; la ruta sale de
-  proyectos.md) o `ruta` (ruta absoluta que indicó el usuario), nunca los dos. Las dos formas
-  pasan por la política de rutas antes de ejecutar nada.
+- Acciones: buscar (0), abrir_carpeta (1), abrir_archivo (1), abrir_proyecto_editor (1),
+  iniciar_asistente (2), listar_aplicaciones (0), abrir_aplicacion (1), abrir_configuracion (1),
+  info_equipo (0), que_hice_hoy (0) y deshacer (el nivel de lo que deshace). Ninguna borra, mueve
+  ni renombra, y no hay comando libre.
+- Destino de las que abren algo: `ruta`, una ruta absoluta (la que dio el usuario, la de una
+  carpeta conocida o un resultado de buscar) o el nombre de una carpeta conocida (carpetas.py).
+  Todo pasa por la política de rutas antes de ejecutar nada.
 - `subprocess.run` recibe siempre una lista de argumentos, nunca una cadena para un shell; cada
-  programa se lanza por su ruta absoluta (`candidatos_de_comando`). El único texto del modelo que
-  llega a un comando es la instrucción para el asistente, saneada y como un argumento más.
+  programa se lanza por su ruta absoluta (`candidatos_de_comando`) y las consultas usan comandos
+  fijos (`_consultar`). El único texto del modelo que llega a un comando es la instrucción para
+  el asistente, saneada y como un argumento más.
 - El asistente de código se lanza con argumentos_asistente de config.toml (por defecto
   `--permission-mode plan`, `MODO_PERMISOS_PLAN`): propone los cambios antes de aplicarlos.
 - Su instrucción pasa por el filtro de filtro.py: con algo que parezca una clave, se rechaza; con
-  un verbo destructivo o una frase de seis o más palabras copiada de las notas o de los
-  resultados de la aplicación (y no de lo que escribió el usuario), la confirmación sube al
-  nivel 3: vista previa con esa parte resaltada y «confirmo».
+  un verbo destructivo o una frase de seis o más palabras copiada de los resultados de la
+  aplicación (y no de lo que escribió el usuario), la confirmación sube al nivel 3: vista previa
+  con esa parte resaltada y «confirmo».
+- Las aplicaciones son las del menú Inicio (aplicaciones.py): se abre su acceso directo o su
+  AppID, nunca un programa por una ruta. La Configuración de Windows, solo las páginas de
+  `PAGINAS_CONFIGURACION`.
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
   el comando final se anota en `simulados` en lugar de ejecutarse, y las confirmaciones de la
   aplicación se responden solas (quedan en `confirmaciones_automaticas`).
@@ -37,6 +42,9 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from . import filtro
+from .aplicaciones import Aplicacion, Menu, elegir, es_nombre_de_aplicacion, filtrar
+from .buscar import TIPOS, buscar, normalizar_nombre, texto_del_resultado
+from .carpetas import CarpetaConocida, Resolver, carpetas_conocidas, clave_de
 from .catalogo import (
     Accion,
     Catalogo,
@@ -50,10 +58,12 @@ from .catalogo import (
 )
 from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
-from .conocimiento import Proyecto, normalizar
+from .equipo import TEMAS, Equipo, validar_host
 from .politica import (
+    PROTEGIDAS,
     AccionRechazada,
     RutaNoPermitida,
+    archivo_protegido,
     dentro_de,
     exigir_archivo_permitido,
     exigir_existencia,
@@ -72,6 +82,31 @@ EJECUTABLES: dict[str, tuple[str, ...]] = {
 }
 CAMPO_DE_CONFIG = {"editor": "comando_editor", "asistente": "comando_asistente"}
 
+# Páginas de Configuración de Windows que se pueden abrir: clave, nombre visible y dirección.
+PAGINAS_CONFIGURACION: dict[str, tuple[str, str]] = {
+    "red": ("Red e Internet", "ms-settings:network-status"),
+    "wifi": ("Wi-Fi", "ms-settings:network-wifi"),
+    "bluetooth": ("Bluetooth", "ms-settings:bluetooth"),
+    "pantalla": ("Pantalla", "ms-settings:display"),
+    "sonido": ("Sonido", "ms-settings:sound"),
+    "windowsupdate": ("Windows Update", "ms-settings:windowsupdate"),
+    "almacenamiento": ("Almacenamiento", "ms-settings:storagesense"),
+    "aplicaciones": ("Aplicaciones instaladas", "ms-settings:appsfeatures"),
+    "impresoras": ("Impresoras y escáneres", "ms-settings:printers"),
+    "energia": ("Energía y batería", "ms-settings:powersleep"),
+    "notificaciones": ("Notificaciones", "ms-settings:notifications"),
+    "personalizacion": ("Personalización", "ms-settings:personalization"),
+}
+# Otras formas de nombrarlas (sin tildes, sin espacios ni guiones).
+ALIAS_PAGINAS = {
+    "internet": "red", "redeinternet": "red", "network": "red", "wireless": "wifi",
+    "display": "pantalla", "sound": "sonido", "audio": "sonido", "actualizaciones": "windowsupdate",
+    "update": "windowsupdate", "storage": "almacenamiento", "apps": "aplicaciones",
+    "impresora": "impresoras", "printers": "impresoras", "energiaybateria": "energia",
+    "power": "energia", "bateria": "energia", "notifications": "notificaciones",
+    "personalization": "personalizacion", "fondo": "personalizacion",
+}
+MAXIMO_APLICACIONES_LISTADAS = 40
 # Argumentos por defecto del asistente (argumentos_asistente de config.toml): el asistente de
 # código se inicia en modo plan, propone los cambios y el usuario los aprueba antes de aplicarlos.
 MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
@@ -157,8 +192,25 @@ def _mostrar(argv: list[str]) -> str:
     return " ".join(partes)
 
 
+def _consultar(argv: list[str]) -> str:
+    """Salida de un comando fijo de consulta (Get-StartApps, tasklist). Lista y sin shell."""
+    proceso = subprocess.run(
+        argv,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=TIEMPO_LIMITE_S,
+        check=False,
+    )
+    if proceso.returncode != 0:
+        raise OSError(f"{Path(argv[0]).stem} terminó con el código {proceso.returncode}")
+    return proceso.stdout or ""
+
+
 def _lanzar(argv: list[str]) -> subprocess.CompletedProcess:
-    """Único punto del programa que llama a subprocess. Siempre con lista y sin shell."""
+    """Lanza un programa. Con `_consultar`, los únicos puntos del programa que llaman a
+    subprocess: siempre con lista y sin shell."""
     return subprocess.run(
         argv,
         stdin=subprocess.DEVNULL,
@@ -178,40 +230,79 @@ def _abrir_con_predeterminado(ruta: Path) -> None:
 
 # ---------------------------------------------------------------- parámetros del catálogo
 
-P_PROYECTO = Parametro("proyecto", "Nombre exacto de un favorito (o uno de sus alias). Usa "
-                       "proyecto o ruta, nunca los dos.")
-P_RUTA = Parametro("ruta", "Ruta absoluta que dio el usuario, tal cual, sin completarla ni "
-                   "corregirla.")
-P_ARCHIVO = Parametro("archivo", "Ruta relativa de un archivo dentro de la carpeta de proyecto "
-                      "o de ruta.")
+P_RUTA = Parametro("ruta", "Ruta absoluta (del usuario tal cual, de <carpetas_conocidas> o de "
+                   "buscar) o nombre de una carpeta conocida.", obligatorio=True)
+P_RUTA_OPCIONAL = Parametro("ruta", P_RUTA.descripcion)
+P_ARCHIVO = Parametro("archivo", "Ruta relativa de un archivo dentro de ruta.")
 P_INSTRUCCION = Parametro("instruccion", "Instrucción completa para el asistente de código.",
                           maximo=MAX_INSTRUCCION * 2)
+P_NOMBRE = Parametro("nombre", "Nombre (de lo que se busca o de la aplicación), sin ruta.",
+                     obligatorio=True, maximo=200)
+P_FILTRO = Parametro("nombre", P_NOMBRE.descripcion, maximo=200)
+P_TIPO = Parametro("tipo", "carpeta, archivo o cualquiera.", maximo=20)
+P_DENTRO_DE = Parametro("dentro_de", "Dónde buscar: ruta absoluta o carpeta conocida.")
+P_PAGINA = Parametro("pagina", ", ".join(PAGINAS_CONFIGURACION) + ".", obligatorio=True,
+                     maximo=50)
+P_TEMA = Parametro("tema", "discos, red, bateria, windows, procesos, tamano_carpeta (con ruta) o "
+                   "conexion (con host).", obligatorio=True, maximo=50)
+P_HOST = Parametro("host", "Servidor, solo el nombre (google.com).", maximo=253)
 
 
-def _exigir_destino(id_: str, args: dict[str, str]) -> None:
-    proyecto, ruta = args.get("proyecto"), args.get("ruta")
-    if proyecto and ruta:
-        raise ParametrosInvalidos(
-            f'En {id_} indica el destino con "proyecto" o con "ruta", no con los dos.'
-        )
-    if not proyecto and not ruta:
-        raise ParametrosInvalidos(
-            f'Falta el destino en {id_}: "proyecto" (nombre o alias de un favorito) o "ruta" '
-            "(ruta absoluta que indicó el usuario)."
-        )
-    if id_ == "abrir_archivo" and proyecto and not args.get("archivo"):
-        raise ParametrosInvalidos("Faltan parámetros en abrir_archivo: archivo.")
+def _clave_de_opcion(texto: str) -> str:
+    """Sin tildes, sin mayúsculas y sin espacios, guiones ni puntos (para tipo, pagina y tema)."""
+    return normalizar_nombre(texto).replace(" ", "")
+
+
+def _validar_buscar(args: dict[str, str]) -> None:
+    tipo = _clave_de_opcion(args.get("tipo") or "cualquiera")
+    tipos = {"carpeta": "carpeta", "carpetas": "carpeta", "archivo": "archivo",
+             "archivos": "archivo", "fichero": "archivo", "ficheros": "archivo",
+             "cualquiera": "cualquiera", "todo": "cualquiera", "ambos": "cualquiera",
+             "folder": "carpeta", "file": "archivo", "any": "cualquiera"}
+    if tipo not in tipos:
+        raise ParametrosInvalidos(f'tipo "{args.get("tipo")}" no es válido: usa '
+                                  f'{", ".join(TIPOS)}.')
+    args["tipo"] = tipos[tipo]
+
+
+def _validar_info(args: dict[str, str]) -> None:
+    temas = {_clave_de_opcion(t): t for t in TEMAS}
+    tema = temas.get(_clave_de_opcion(args.get("tema", "")))
+    if tema is None:
+        raise ParametrosInvalidos(f'tema "{args.get("tema")}" no es válido: usa '
+                                  f'{", ".join(TEMAS)}.')
+    args["tema"] = tema
+    if tema == "tamano_carpeta" and not args.get("ruta"):
+        raise ParametrosInvalidos("Faltan parámetros en info_equipo (tema tamano_carpeta): ruta.")
+    if tema == "conexion" and not args.get("host"):
+        raise ParametrosInvalidos("Faltan parámetros en info_equipo (tema conexion): host.")
+    if args.get("ruta") and tema != "tamano_carpeta":
+        raise ParametrosInvalidos("ruta solo se usa en info_equipo con el tema tamano_carpeta.")
+    if args.get("host") and tema != "conexion":
+        raise ParametrosInvalidos("host solo se usa en info_equipo con el tema conexion.")
+
+
+def pagina_de(texto: str) -> str | None:
+    """La clave de una página de Configuración, o None."""
+    clave = _clave_de_opcion(texto)
+    if clave.startswith("mssettings"):
+        uris = {_clave_de_opcion(uri): k for k, (_, uri) in PAGINAS_CONFIGURACION.items()}
+        return uris.get(clave)
+    return clave if clave in PAGINAS_CONFIGURACION else ALIAS_PAGINAS.get(clave)
 
 
 class Acciones:
-    """Las acciones del catálogo sobre los favoritos de proyectos.md o rutas del usuario, detrás
-    de la puerta única de ejecución (`self.puerta`)."""
+    """Las acciones del catálogo detrás de la puerta única de ejecución (`self.puerta`).
 
-    def __init__(self, proyectos: list[Proyecto], confirmar: Confirmar, simular: bool = False,
+    `resolver_carpetas`, `menu` y `equipo` sustituyen, en el eval y en las pruebas, la consulta
+    real de las carpetas conocidas, del menú Inicio y del equipo.
+    """
+
+    def __init__(self, confirmar: Confirmar, simular: bool = False,
                  config: Configuracion | None = None, registro: Any = None,
-                 perfil: str | None = None, confirmacion_previa: bool = False):
-        # proyectos.md es una lista de favoritos opcional: puede estar vacía.
-        self._proyectos = list(proyectos)
+                 perfil: str | None = None, confirmacion_previa: bool = False,
+                 resolver_carpetas: Resolver | None = None, menu: Menu | None = None,
+                 equipo: Any = None):
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
@@ -219,10 +310,14 @@ class Acciones:
         # Solo en simulación: comandos que se habrían ejecutado.
         self.simulados: list[dict[str, Any]] = []
         self.registro = registro
-        # Para el filtro de la instrucción: lo que escribió el usuario en esta sesión y los textos
-        # de datos (las notas de los favoritos y los resultados de las acciones).
+        # Para el filtro de la instrucción: lo que escribió el usuario en esta sesión y los
+        # resultados de las acciones.
         self._turnos_usuario: list[str] = []
-        self._datos: list[str] = [p.notas for p in self._proyectos if p.notas]
+        self._datos: list[str] = []
+        self._resolver_carpetas = resolver_carpetas
+        self._carpetas: list[CarpetaConocida] | None = None
+        self.menu = menu or Menu(_consultar)
+        self.equipo = equipo or Equipo(_consultar)
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -245,26 +340,29 @@ class Acciones:
     # ---------- catálogo ----------
 
     def _acciones_del_catalogo(self) -> list[Accion]:
-        destino = (P_PROYECTO, P_RUTA)
-        nombres = ("proyecto", "ruta")
+        ruta = ("ruta",)
         return [
-            Accion("listar_favoritos", "Lista los favoritos: nombre, descripción, ruta y archivo "
-                   "principal.", 0, (), lambda a: Preparada(ejecutar=self.listar_favoritos)),
-            Accion("abrir_carpeta", "Abre una carpeta en el Explorador.", 1, destino,
-                   self._preparar_carpeta,
-                   validar=lambda a: _exigir_destino("abrir_carpeta", a), destinos=nombres),
+            Accion("buscar", "Busca carpetas o archivos por nombre en las carpetas permitidas.",
+                   0, (P_NOMBRE, P_TIPO, P_DENTRO_DE), self._preparar_buscar,
+                   validar=_validar_buscar, destinos=("nombre", "dentro_de")),
+            Accion("abrir_carpeta", "Abre una carpeta en el Explorador.", 1, (P_RUTA,),
+                   self._preparar_carpeta, destinos=ruta),
             Accion("abrir_archivo", "Abre un archivo con su programa predeterminado (no "
-                   "ejecutables).", 1, (*destino, P_ARCHIVO), self._preparar_archivo,
-                   validar=lambda a: _exigir_destino("abrir_archivo", a), destinos=nombres),
-            Accion("abrir_proyecto_editor", "Abre una carpeta en el editor (VS Code) y, si se "
-                   "indica, un archivo de ella.", 1, (*destino, P_ARCHIVO),
-                   self._preparar_editor,
-                   validar=lambda a: _exigir_destino("abrir_proyecto_editor", a),
-                   destinos=nombres),
+                   "ejecutables).", 1, (P_RUTA, P_ARCHIVO), self._preparar_archivo,
+                   destinos=ruta),
+            Accion("abrir_proyecto_editor", "Abre una carpeta (y un archivo de ella) en el "
+                   "editor.", 1, (P_RUTA, P_ARCHIVO), self._preparar_editor, destinos=ruta),
             Accion("iniciar_asistente", "Inicia el asistente de código en una carpeta, en modo "
-                   "plan, con una instrucción opcional.", 2, (*destino, P_INSTRUCCION),
-                   self._preparar_asistente,
-                   validar=lambda a: _exigir_destino("iniciar_asistente", a), destinos=nombres),
+                   "plan.", 2, (P_RUTA, P_INSTRUCCION), self._preparar_asistente, destinos=ruta),
+            Accion("listar_aplicaciones", "Lista las aplicaciones del menú Inicio.", 0,
+                   (P_FILTRO,), self._preparar_listar_aplicaciones),
+            Accion("abrir_aplicacion", "Abre una aplicación del menú Inicio por su nombre.", 1,
+                   (P_NOMBRE,), self._preparar_aplicacion, destinos=("nombre",)),
+            Accion("abrir_configuracion", "Abre una página de Configuración de Windows.", 1,
+                   (P_PAGINA,), self._preparar_configuracion, destinos=("pagina",)),
+            Accion("info_equipo", "Información del equipo (solo lectura).", 0,
+                   (P_TEMA, P_RUTA_OPCIONAL, P_HOST), self._preparar_info,
+                   validar=_validar_info),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
         ]
@@ -273,8 +371,7 @@ class Acciones:
 
     def herramientas(self) -> list[dict[str, Any]]:
         """Las dos herramientas del modelo, generadas desde el catálogo."""
-        return herramientas_del_catalogo(self.catalogo, self.puerta.nivel_maximo,
-                                         [p.nombre for p in self._proyectos])
+        return herramientas_del_catalogo(self.catalogo, self.puerta.nivel_maximo)
 
     # ---------- despachador ----------
 
@@ -328,42 +425,61 @@ class Acciones:
 
     # ---------- validación ----------
 
-    def _buscar_proyecto(self, nombre: str) -> Proyecto:
-        """Favorito por nombre o alias exactos (sin mayúsculas ni tildes), nunca parcial."""
-        buscado = normalizar(nombre)
-        coincidencias = [
-            p for p in self._proyectos
-            if buscado == normalizar(p.nombre) or buscado in {normalizar(a) for a in p.alias}
-        ]
-        if len(coincidencias) != 1:
-            raise RutaNoPermitida(
-                f'El proyecto "{nombre}" no está registrado en conocimiento/proyectos.md. '
-                'Si el usuario dio una ruta absoluta, va en "ruta".'
-            )
-        return coincidencias[0]
+    def carpetas_conocidas(self) -> list[CarpetaConocida]:
+        """Las carpetas conocidas que existen y cumplen la política de rutas (se calculan una
+        vez por sesión). Son las que ve el modelo en el system prompt."""
+        if self._carpetas is None:
+            validas = []
+            for carpeta in carpetas_conocidas(self._resolver_carpetas):
+                try:
+                    ruta = politica_de_ruta(carpeta.ruta, self.raices())
+                except AccionRechazada:
+                    continue
+                if ruta.is_dir():
+                    validas.append(CarpetaConocida(carpeta.clave, carpeta.nombre, ruta))
+            self._carpetas = validas
+        return self._carpetas
 
-    def validar_ruta(self, proyecto: str | None = None, archivo: str | None = None,
-                     ruta: str | None = None) -> Path:
-        """Ruta resuelta del destino (`proyecto` o `ruta`), o de `archivo` dentro de él.
+    def _carpeta_conocida(self, texto: str) -> CarpetaConocida | None:
+        """La carpeta conocida que nombra `texto` (un nombre, no una ruta). Si la nombra pero no
+        está permitida, `RutaNoPermitida` con el motivo de la política."""
+        if not texto or any(c in texto for c in "\\/:"):
+            return None
+        clave = clave_de(texto)
+        if clave is None:
+            return None
+        for carpeta in self.carpetas_conocidas():
+            if carpeta.clave == clave:
+                return carpeta
+        ruta = next((c.ruta for c in carpetas_conocidas(self._resolver_carpetas)
+                     if c.clave == clave), None)
+        if ruta is None:
+            raise RutaNoPermitida(f"La carpeta conocida «{texto}» no existe en este equipo.")
+        destino = politica_de_ruta(ruta, self.raices(), f"La carpeta conocida «{texto}»")
+        exigir_existencia(destino, self.raices(), f"La carpeta conocida «{texto}»")
+        raise RutaNoPermitida(f"La carpeta conocida «{texto}» no es una carpeta.")
 
-        Aplica la política de rutas a todo: a la ruta del proyecto, a la del usuario y a la del
-        archivo final (y, si el destino es un archivo, a su nombre: credenciales, claves...). Si
-        algo no existe, `RutaNoEncontrada` con nombres parecidos.
-        """
+    def _resolver_ruta(self, ruta: str, origen: str = "La ruta") -> Path:
+        """Ruta absoluta que cumple la política y existe, o la de una carpeta conocida."""
+        carpeta = self._carpeta_conocida(ruta)
+        if carpeta is not None:
+            return carpeta.ruta
         raices = self.raices()
-        if proyecto is not None:
-            p = self._buscar_proyecto(proyecto)
-            sin_caracteres_prohibidos(p.ruta)
-            if not Path(p.ruta).is_absolute():
-                raise RutaNoPermitida(f'La ruta registrada de "{p.nombre}" no es absoluta: {p.ruta}')
-            origen = f'La ruta registrada de "{p.nombre}"'
-            base = politica_de_ruta(p.ruta, raices, origen)
-            exigir_existencia(base, raices, origen, " Corrígela en conocimiento/proyectos.md.")
-        elif ruta is not None:
-            base = politica_de_ruta(ruta, raices)
-            exigir_existencia(base, raices, "La ruta")
-        else:
-            raise AccionRechazada('Falta el destino: "proyecto" o "ruta".')
+        base = politica_de_ruta(ruta, raices, origen)
+        exigir_existencia(base, raices, origen)
+        return base
+
+    def validar_ruta(self, archivo: str | None = None, ruta: str | None = None) -> Path:
+        """Ruta resuelta del destino (`ruta`), o de `archivo` dentro de él.
+
+        Aplica la política de rutas a todo: a la ruta del usuario (o de la carpeta conocida) y a
+        la del archivo final (y, si el destino es un archivo, a su nombre: credenciales,
+        claves...). Si algo no existe, `RutaNoEncontrada` con nombres parecidos.
+        """
+        if ruta is None:
+            raise ParametrosInvalidos('Falta el destino: "ruta".')
+        base = self._resolver_ruta(ruta)
+        raices = self.raices()
         if archivo is None:
             if base.is_file():
                 exigir_archivo_permitido(base)
@@ -387,12 +503,13 @@ class Acciones:
         return destino
 
     def _objetivos(self, args: dict[str, str], destino: Path) -> tuple[str, ...]:
-        """Lo que el Plan confirmado tiene que mostrar: el favorito (nombre o ruta registrada)
-        o la ruta que dio el usuario (tal cual o resuelta)."""
-        if args.get("proyecto"):
-            p = self._buscar_proyecto(args["proyecto"])
-            return (p.nombre, p.ruta, str(destino))
-        return (args.get("ruta", ""), str(destino))
+        """Lo que el Plan confirmado tiene que mostrar: la ruta (tal cual o resuelta) o el
+        nombre de la carpeta conocida."""
+        objetivos = [args.get("ruta", ""), str(destino)]
+        carpeta = self._carpeta_conocida(args.get("ruta", ""))
+        if carpeta is not None:
+            objetivos.append(carpeta.nombre)
+        return tuple(o for o in objetivos if o)
 
     def _candidatos(self, programa: str) -> tuple[str, ...]:
         if programa == "editor":
@@ -466,20 +583,8 @@ class Acciones:
 
     # ---------- acciones ----------
 
-    def listar_favoritos(self) -> Resultado:
-        if not self._proyectos:
-            return Resultado("No hay proyectos favoritos en conocimiento/proyectos.md. Se puede "
-                             "abrir cualquier carpeta o archivo indicando su ruta absoluta.")
-        lineas = ["Proyectos registrados en conocimiento/proyectos.md (favoritos):"]
-        for p in self._proyectos:
-            detalle = f"ruta: {p.ruta}"
-            if p.archivo_principal:
-                detalle += f"; archivo principal: {p.archivo_principal}"
-            lineas.append(f"- {p.nombre}: {p.descripcion} ({detalle})")
-        return Resultado("\n".join(lineas))
-
     def _preparar_carpeta(self, args: dict[str, str]) -> Preparada:
-        destino = self.validar_ruta(args.get("proyecto"), ruta=args.get("ruta"))
+        destino = self.validar_ruta(ruta=args.get("ruta"))
         if not destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es un archivo, no una carpeta. Para abrirlo, usa abrir_archivo.'
@@ -491,8 +596,7 @@ class Acciones:
                          como_deshacer=SIN_DESHACER)
 
     def _preparar_archivo(self, args: dict[str, str]) -> Preparada:
-        destino = self.validar_ruta(args.get("proyecto"), args.get("archivo"),
-                                    ruta=args.get("ruta"))
+        destino = self.validar_ruta(args.get("archivo"), ruta=args.get("ruta"))
         if destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es una carpeta, no un archivo. Para abrirla, usa abrir_carpeta.'
@@ -510,8 +614,8 @@ class Acciones:
                          objetivos=self._objetivos(args, destino), como_deshacer=SIN_DESHACER)
 
     def _preparar_editor(self, args: dict[str, str]) -> Preparada:
-        proyecto, archivo, ruta = args.get("proyecto"), args.get("archivo"), args.get("ruta")
-        destino = self.validar_ruta(proyecto, ruta=ruta)
+        archivo, ruta = args.get("archivo"), args.get("ruta")
+        destino = self.validar_ruta(ruta=ruta)
         if destino.is_file():
             # `ruta` apunta a un archivo: se abre su carpeta con ese archivo.
             if archivo:
@@ -521,13 +625,13 @@ class Acciones:
         else:
             argv = [self._ejecutable("editor"), str(destino)]
             if archivo:
-                argv.append(str(self.validar_ruta(proyecto, archivo, ruta=ruta)))
+                argv.append(str(self.validar_ruta(archivo, ruta=ruta)))
         return Preparada(ejecutar=lambda: self._resultado_de(argv), comando=_mostrar(argv),
                          objetivos=self._objetivos(args, destino), como_deshacer=SIN_DESHACER)
 
     def _preparar_asistente(self, args: dict[str, str]) -> Preparada:
         instruccion = args.get("instruccion")
-        destino = self.validar_ruta(args.get("proyecto"), ruta=args.get("ruta"))
+        destino = self.validar_ruta(ruta=args.get("ruta"))
         if not destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es un archivo: el asistente de código se inicia en una carpeta.'
@@ -566,3 +670,107 @@ class Acciones:
                          objetivos=self._objetivos(args, destino),
                          como_deshacer="no tiene deshacer: cierra la ventana del asistente si "
                                        "quieres")
+
+    # ---------- buscar ----------
+
+    def _preparar_buscar(self, args: dict[str, str]) -> Preparada:
+        nombre = args["nombre"].strip()
+        if not nombre or any(c in nombre for c in "\\/") or ":" in nombre:
+            raise AccionRechazada('En buscar, "nombre" es solo el nombre, sin carpetas; para '
+                                  'buscar dentro de una carpeta, usa "dentro_de".')
+        if nombre.casefold() in PROTEGIDAS or archivo_protegido(nombre):
+            raise RutaNoPermitida(f"«{nombre}» es una carpeta o un archivo protegido "
+                                  "(credenciales, datos de programas o del sistema). VOX Desk no "
+                                  "lo busca ni lo abre.")
+        if args.get("dentro_de"):
+            donde = [self._resolver_ruta(args["dentro_de"], "La carpeta donde buscar")]
+            if not donde[0].is_dir():
+                raise RutaNoPermitida(f'"{donde[0]}" no es una carpeta: no se puede buscar '
+                                      "dentro.")
+        else:
+            donde = self.raices_de_busqueda()
+        profundidad = self.config.profundidad_busqueda
+        tipo = args.get("tipo", "cualquiera")
+        return Preparada(ejecutar=lambda: texto_del_resultado(
+            buscar(nombre, donde, tipo, profundidad), donde, profundidad))
+
+    def raices_de_busqueda(self) -> list[Path]:
+        """Dónde busca buscar sin dentro_de: las raíces permitidas."""
+        return self.raices()
+
+    # ---------- aplicaciones del menú Inicio ----------
+
+    def _preparar_listar_aplicaciones(self, args: dict[str, str]) -> Preparada:
+        def listar() -> str:
+            todas = self.menu.aplicaciones()
+            if not todas:
+                return "hecho: no hay aplicaciones del menú Inicio en este equipo."
+            elegidas = filtrar(args.get("nombre"), todas)
+            que = f" que coinciden con «{args['nombre']}»" if args.get("nombre") else ""
+            if not elegidas:
+                return f"hecho: ninguna aplicación del menú Inicio{que}."
+            texto = (f"hecho: {len(elegidas)} aplicaciones del menú Inicio{que}:\n"
+                     + "\n".join(f"- {a.nombre}" for a in elegidas[:MAXIMO_APLICACIONES_LISTADAS]))
+            if len(elegidas) > MAXIMO_APLICACIONES_LISTADAS:
+                texto += (f"\n(se muestran {MAXIMO_APLICACIONES_LISTADAS}; filtra con "
+                          '"nombre")')
+            return texto
+        return Preparada(ejecutar=listar)
+
+    def _preparar_aplicacion(self, args: dict[str, str]) -> Preparada:
+        nombre = args["nombre"].strip()
+        if not es_nombre_de_aplicacion(nombre):
+            raise AccionRechazada("abrir_aplicacion solo abre aplicaciones del menú Inicio por su "
+                                  "nombre: nunca un programa por su ruta ni un ejecutable.")
+        candidatas = elegir(nombre, self.menu.aplicaciones())
+        if not candidatas:
+            raise AccionRechazada(f"No encuentro «{nombre}» en el menú Inicio. No se abrió nada.")
+        if len(candidatas) > 1:
+            nombres = ", ".join(f"«{a.nombre}»" for a in candidatas[:5])
+            raise AccionRechazada(f"Varias aplicaciones del menú Inicio coinciden con «{nombre}»: "
+                                  f"{nombres}. Pregunta al usuario cuál. No se abrió nada.")
+        app = candidatas[0]
+        comando = f"abrir la aplicación «{app.nombre}» del menú Inicio"
+        return Preparada(ejecutar=lambda: self._lanzar_aplicacion(app, comando), comando=comando,
+                         objetivos=(nombre, app.nombre), como_deshacer=SIN_DESHACER)
+
+    def _lanzar_aplicacion(self, app: Aplicacion, comando: str) -> Resultado:
+        if app.origen == "Store":
+            return self._resultado_de([self._ejecutable("explorer"),
+                                       f"shell:AppsFolder\\{app.lanzador}"], codigos_ok=(0, 1))
+        if self.simular:
+            self.simulados.append({"argv": None, "comando": f'{comando}: "{app.lanzador}"'})
+        else:
+            _abrir_con_predeterminado(Path(app.lanzador))
+        return Resultado(f"hecho: {comando}")
+
+    # ---------- Configuración de Windows ----------
+
+    def _preparar_configuracion(self, args: dict[str, str]) -> Preparada:
+        clave = pagina_de(args["pagina"])
+        if clave is None:
+            raise ParametrosInvalidos(f'La página "{args["pagina"]}" no está en la lista: '
+                                      f'{", ".join(PAGINAS_CONFIGURACION)}.')
+        nombre, uri = PAGINAS_CONFIGURACION[clave]
+        argv = [self._ejecutable("explorer"), uri]
+        return Preparada(ejecutar=lambda: self._resultado_de(argv, codigos_ok=(0, 1)),
+                         comando=f"abrir Configuración > {nombre} ({uri})",
+                         objetivos=(args["pagina"], clave, nombre, uri),
+                         como_deshacer=SIN_DESHACER)
+
+    # ---------- información del equipo ----------
+
+    def _preparar_info(self, args: dict[str, str]) -> Preparada:
+        tema = args["tema"]
+        if tema == "tamano_carpeta":
+            destino = self.validar_ruta(ruta=args["ruta"])
+            if not destino.is_dir():
+                raise RutaNoPermitida(f'"{destino}" no es una carpeta.')
+            return Preparada(ejecutar=lambda: self.equipo.tamano_carpeta(destino))
+        if tema == "conexion":
+            try:
+                host = validar_host(args["host"])
+            except ValueError as error:
+                raise AccionRechazada(str(error)) from None
+            return Preparada(ejecutar=lambda: self.equipo.conexion(host))
+        return Preparada(ejecutar=getattr(self.equipo, tema))

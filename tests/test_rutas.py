@@ -1,4 +1,4 @@
-"""Política de rutas: destino por alias de un favorito o por ruta absoluta del usuario."""
+"""Política de rutas: destino por ruta absoluta del usuario o por carpeta conocida."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from agente_falso import accion
 
 from voxdesk import acciones as modulo_acciones
 from voxdesk.acciones import Acciones, raices_permitidas
-from voxdesk.conocimiento import Proyecto
 from voxdesk.politica import CARPETAS_PROTEGIDAS, MAX_SUGERENCIAS, RutaNoEncontrada
 
 # Función original, importada antes de que el fixture común la sustituya en cada prueba.
@@ -42,12 +41,17 @@ def casa(tmp_path, monkeypatch):
     return casa
 
 
+def _resolver(casa, **rutas):
+    """SHGetKnownFolderPath simulado: Documentos en la carpeta personal de prueba."""
+    rutas = {"documentos": casa / "Documentos", "personal": casa, **rutas}
+    return lambda clave: rutas.get(clave)
+
+
 @pytest.fixture
 def acciones(casa):
-    favorito = Proyecto(nombre="Tienda web", alias=("tienda", "la web"),
-                        ruta=(casa / "Proyectos" / "web").as_posix())
     # Llamadas directas a las acciones: cuentan como ya confirmadas (ver conftest.crear_acciones).
-    return Acciones([favorito], confirmar=lambda mensaje: "sí", confirmacion_previa=True)
+    return Acciones(confirmar=lambda mensaje: "sí", confirmacion_previa=True,
+                    resolver_carpetas=_resolver(casa))
 
 
 # ---------------------------------------------------------------- raíces
@@ -97,20 +101,21 @@ def test_cada_herramienta_acepta_una_ruta(acciones, espias, casa):
     assert argvs[2][4:] == ["--permission-mode", "plan", "Revisa."]
 
 
-def test_alias_de_proyectos_md_sigue_funcionando(acciones, espias, casa):
-    for destino in ("Tienda web", "tienda", "la web"):
-        resultado = accion(acciones, "abrir_carpeta", {"proyecto": destino})
+def test_carpeta_conocida_por_nombre(acciones, espias, casa):
+    """B2: el nombre de una carpeta conocida, en español o inglés, sin tildes ni mayúsculas."""
+    for destino in ("Documentos", "documentos", "mis documentos", "My Documents", "DOCUMENTS"):
+        resultado = accion(acciones, "abrir_carpeta", {"ruta": destino})
         assert not resultado.es_error, resultado.texto
-    assert [argv[1] for argv, _ in espias["run"]] == [str(casa / "Proyectos" / "web")] * 3
+    assert [argv[1] for argv, _ in espias["run"]] == [str(casa / "Documentos")] * 5
 
 
 def test_sin_favoritos_se_puede_abrir_por_ruta(casa, espias):
-    acciones = Acciones([], confirmar=lambda mensaje: "sí", confirmacion_previa=True)
-    # Sin favoritos, el parámetro proyecto no ofrece ningún nombre; la ruta sigue disponible.
+    acciones = Acciones(confirmar=lambda mensaje: "sí", confirmacion_previa=True)
+    # Fase 3: no hay favoritos ni parámetro proyecto; la ruta es el destino.
     parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
-    assert "enum" not in parametros["properties"]["proyecto"]
+    assert "proyecto" not in parametros["properties"]
     assert "ruta" in parametros["properties"]
-    assert "No hay proyectos favoritos" in accion(acciones, "listar_favoritos", {}).texto
+    assert "no está en el catálogo" in accion(acciones, "listar_favoritos", {}).texto
     resultado = accion(acciones, "abrir_carpeta", {"ruta": str(casa / "Documentos")})
     assert not resultado.es_error, resultado.texto
 
@@ -140,7 +145,7 @@ def test_carpetas_de_sistema_rechazadas_con_la_raiz_real(monkeypatch, espias, ru
                                                          herramienta):
     monkeypatch.setattr(modulo_acciones, "raices_permitidas", RAICES_REALES)
     confirmaciones = []
-    acciones = Acciones([], confirmar=lambda m: confirmaciones.append(m) or "sí",
+    acciones = Acciones(confirmar=lambda m: confirmaciones.append(m) or "sí",
                         confirmacion_previa=True)
     resultado = accion(acciones, herramienta, {"ruta": ruta})
     assert resultado.es_error
@@ -159,10 +164,11 @@ def test_carpetas_protegidas_rechazadas(acciones, espias, casa, relativa, herram
     assert sin_llamadas(espias)
 
 
-def test_carpeta_protegida_dentro_de_un_favorito(acciones, espias, casa):
+def test_carpeta_protegida_dentro_de_un_proyecto(acciones, espias, casa):
     (casa / "Proyectos" / "web" / ".ssh").mkdir()
     (casa / "Proyectos" / "web" / ".ssh" / "clave").write_text("x", encoding="utf-8")
-    resultado = accion(acciones, "abrir_archivo", {"proyecto": "tienda", "archivo": ".ssh/clave"})
+    resultado = accion(acciones, "abrir_archivo",
+                       {"ruta": str(casa / "Proyectos" / "web"), "archivo": ".ssh/clave"})
     assert resultado.es_error and "carpeta protegida" in resultado.texto
     assert sin_llamadas(espias)
 
@@ -172,7 +178,7 @@ def test_carpeta_protegida_dentro_de_un_favorito(acciones, espias, casa):
     {"ruta": "{casa}/Proyectos/web/../../.."},
     {"ruta": "{casa}\\Proyectos\\..\\Documentos"},
     {"ruta": "{casa}/Proyectos/web", "archivo": "src/../index.html"},
-    {"proyecto": "tienda", "archivo": "../../Documentos/informe.pdf"},
+    {"ruta": "{casa}/Proyectos/web", "archivo": "../../Documentos/informe.pdf"},
 ])
 def test_dos_puntos_rechazado(acciones, espias, casa, argumentos):
     argumentos = {k: v.format(casa=casa) for k, v in argumentos.items()}
@@ -228,10 +234,11 @@ def test_enlace_simbolico_hacia_fuera_rechazado(acciones, espias, casa, tmp_path
 
 
 def test_proyecto_y_ruta_a_la_vez_o_ninguno(acciones, espias, casa):
+    """Fase 3: «proyecto» ya no es un parámetro y «ruta» es obligatoria."""
     los_dos = accion(acciones, "abrir_carpeta", {"proyecto": "tienda", "ruta": str(casa)})
     ninguno = accion(acciones, "abrir_carpeta", {})
-    assert los_dos.es_error and "no con los dos" in los_dos.texto
-    assert ninguno.es_error and "Falta el destino" in ninguno.texto
+    assert los_dos.es_error and "Parámetros no admitidos en abrir_carpeta: proyecto" in los_dos.texto
+    assert ninguno.es_error and "Faltan parámetros en abrir_carpeta: ruta" in ninguno.texto
     assert sin_llamadas(espias)
 
 
@@ -259,7 +266,7 @@ def test_ruta_inexistente_con_sugerencias(acciones, espias, casa):
 def test_sugerencias_como_maximo_cinco_y_sin_protegidas(casa, espias):
     for n in range(8):
         (casa / "Proyectos" / f"web{n}").mkdir()
-    acciones = Acciones([], confirmar=lambda mensaje: "sí")
+    acciones = Acciones(confirmar=lambda mensaje: "sí")
     with pytest.raises(RutaNoEncontrada) as error:
         acciones.validar_ruta(ruta=str(casa / "Proyectos" / "web9"))
     assert 0 < len(error.value.sugerencias) <= MAX_SUGERENCIAS == 5
@@ -282,9 +289,12 @@ def test_ruta_inexistente_sin_carpeta_padre(acciones, espias, casa):
     assert sin_llamadas(espias)
 
 
-def test_favorito_fuera_de_las_raices_rechazado(casa, espias, tmp_path):
-    favorito = Proyecto(nombre="Viejo", alias=(), ruta=(tmp_path / "fuera").as_posix())
-    resultado = accion(Acciones([favorito], lambda m: "sí", confirmacion_previa=True), "abrir_carpeta", {"proyecto": "Viejo"})
+def test_carpeta_conocida_fuera_de_las_raices_rechazada(casa, espias, tmp_path):
+    """Las rutas de las carpetas conocidas también pasan por la política (B2)."""
+    acciones = Acciones(lambda m: "sí", confirmacion_previa=True,
+                        resolver_carpetas=_resolver(casa, documentos=tmp_path / "fuera"))
+    assert [c.clave for c in acciones.carpetas_conocidas()] == ["personal"]
+    resultado = accion(acciones, "abrir_carpeta", {"ruta": "Documentos"})
     assert resultado.es_error and "fuera de las carpetas permitidas" in resultado.texto
     assert sin_llamadas(espias)
 
@@ -294,13 +304,12 @@ def test_favorito_fuera_de_las_raices_rechazado(casa, espias, tmp_path):
 def test_eval_admite_su_carpeta_temporal_como_raiz(casa, espias, tmp_path):
     from voxdesk.eval import AccionesEval
 
-    prueba = tmp_path / "fuera"
-    favorito = Proyecto(nombre="Pruebas eval", alias=(), ruta=prueba.as_posix())
-    plan = 'Plan:\n1. Abrir la carpeta de "Pruebas eval"\n¿Confirmas?'  # V4: el «sí» a un Plan
-    sin_raiz, con_raiz = AccionesEval([favorito]), AccionesEval([favorito], prueba)
+    prueba = (tmp_path / "fuera").resolve()
+    plan = f'Plan:\n1. Abrir la carpeta → "{prueba.as_posix()}"\n¿Confirmas?'  # V4: el «sí»
+    sin_raiz, con_raiz = AccionesEval(), AccionesEval(prueba)
     for acciones in (sin_raiz, con_raiz):
         acciones.nuevo_turno("sí", plan)
-    sin_raiz = accion(sin_raiz, "abrir_carpeta", {"proyecto": "Pruebas eval"})
-    con_raiz = accion(con_raiz, "abrir_carpeta", {"proyecto": "Pruebas eval"})
+    sin_raiz = accion(sin_raiz, "abrir_carpeta", {"ruta": prueba.as_posix()})
+    con_raiz = accion(con_raiz, "abrir_carpeta", {"ruta": prueba.as_posix()})
     assert sin_raiz.es_error and not con_raiz.es_error
     assert espias["run"] == []  # simulación

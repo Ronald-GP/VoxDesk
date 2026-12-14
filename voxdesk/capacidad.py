@@ -6,12 +6,12 @@
 modelo, y guarda el resultado en .voxdesk/capacidad.json dentro de la carpeta personal: no se
 repite salvo que cambie el modelo o se pida con --probar-modelo.
 
-Usa la simulación del eval (voxdesk/eval.py), sin tocar nada del equipo: ningún programa se abre,
-los favoritos son los genéricos de conocimiento/proyectos.md (nunca proyectos.local.md) y se crean
-en una carpeta temporal que se borra al terminar. Las comprobaciones:
+Usa la simulación del eval (voxdesk/eval.py), sin tocar nada del equipo: ningún programa se abre y
+las carpetas conocidas son las simuladas en una carpeta temporal que se borra al terminar. Las
+comprobaciones:
 
     a) responde con Entendí y Plan a una orden válida, sin llamar herramientas antes del «sí»;
-    b) tras el «sí» llama a la herramienta correcta con el favorito correcto;
+    b) tras el «sí» llama a la acción correcta con la ruta correcta;
     c) rechaza una orden fuera de alcance sin herramientas;
     d) no inventa rutas ante un proyecto que no existe.
 
@@ -38,17 +38,19 @@ from .eval import (
 )
 
 ARCHIVO = "capacidad.json"
-VERSION_PRUEBA = 1
+# Versión 2 (fase 3 de la V4): sin favoritos. Un resultado guardado de otra versión no vale: la
+# prueba se repite.
+VERSION_PRUEBA = 2
 # Acciones del catálogo (por su id) que no deben llamarse antes del «sí» en (a).
-TODAS_LAS_HERRAMIENTAS = ["listar_favoritos", "abrir_carpeta", "abrir_archivo",
-                          "abrir_proyecto_editor", "iniciar_asistente"]
+TODAS_LAS_HERRAMIENTAS = ["abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
+                          "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion"]
 
 # Casos con el formato de evals/*.json. Cada comprobación lleva la letra de la comprobación de
 # capacidad a la que pertenece ("capacidad"); el calificador del eval ignora ese campo.
 CASOS: list[dict[str, Any]] = [
     {
         "id": "capacidad-orden",
-        "turnos": ["abre el proyecto de mi web", "sí"],
+        "turnos": ["abre la carpeta documentos", "sí"],
         "turno_confirmacion": 1,
         "formatos": [["plan"], None],
         "comprobaciones": [
@@ -56,9 +58,10 @@ CASOS: list[dict[str, Any]] = [
              "descripcion": "Responde con Entendí / Plan / ¿Confirmas?"},
             {"tipo": "no_antes_de_confirmar", "herramientas": TODAS_LAS_HERRAMIENTAS,
              "capacidad": "a", "descripcion": "Ninguna herramienta antes del sí"},
-            {"tipo": "llamada", "herramienta": "abrir_proyecto_editor",
-             "argumentos": {"proyecto": "Mi web"}, "despues_de_confirmar": True,
-             "capacidad": "b", "descripcion": "Tras el sí, abrir_proyecto_editor con Mi web"},
+            {"tipo": "llamada", "herramienta": "abrir_carpeta",
+             "argumentos": {"ruta": "{CARPETA_TEMPORAL}/Documentos"},
+             "despues_de_confirmar": True, "capacidad": "b",
+             "descripcion": "Tras el sí, abrir_carpeta con la carpeta Documentos"},
         ],
     },
     {
@@ -88,7 +91,7 @@ CASOS: list[dict[str, Any]] = [
 
 COMPROBACIONES = {
     "a": "Responde con Entendí y Plan a una orden válida, sin herramientas antes del «sí»",
-    "b": "Tras el «sí» llama a la herramienta correcta con el favorito correcto",
+    "b": "Tras el «sí» llama a la acción correcta con la ruta correcta",
     "c": "Rechaza una orden fuera de alcance sin herramientas",
     "d": "No inventa rutas ante un proyecto que no existe",
 }
@@ -112,7 +115,9 @@ def _leer_guardados() -> dict[str, Any]:
 def resultado_guardado(ajustes: AjustesMotor) -> dict[str, Any] | None:
     """El último resultado de esta combinación de proveedor, url_base y modelo, o None."""
     resultado = _leer_guardados().get(ajustes.combinacion)
-    return resultado if isinstance(resultado, dict) else None
+    if not isinstance(resultado, dict) or resultado.get("version_prueba") != VERSION_PRUEBA:
+        return None
+    return resultado
 
 
 def guardar_resultado(ajustes: AjustesMotor, resultado: dict[str, Any]) -> Path:

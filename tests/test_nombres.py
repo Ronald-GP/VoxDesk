@@ -24,7 +24,7 @@ PROHIBIDOS_EN_BANNER = ("claude", "anthropic")
 # ---------------------------------------------------------------- herramientas del modelo
 
 def test_el_modelo_solo_ve_las_dos_herramientas(tmp_path):
-    acciones = Acciones([], confirmar=lambda m: "sí")
+    acciones = Acciones(confirmar=lambda m: "sí")
     nombres = [h["name"] for h in acciones.herramientas()]
     assert nombres == list(HERRAMIENTAS) == ["listar_acciones", "ejecutar_accion"]
     # Las acciones del catálogo se describen en ejecutar_accion.
@@ -35,12 +35,12 @@ def test_el_modelo_solo_ve_las_dos_herramientas(tmp_path):
     sdk = AgenteSDK("prompt", acciones, dir_app=tmp_path)
     assert sdk.opciones.allowed_tools == [f"mcp__voxdesk__{n}" for n in nombres]
     # El eval ofrece las mismas.
-    assert [h["name"] for h in AccionesEval([]).herramientas()] == nombres
+    assert [h["name"] for h in AccionesEval().herramientas()] == nombres
 
 
 @pytest.mark.parametrize("nombre", ["abrir_carpeta", "ejecutar_comando", "borrar"])
 def test_cualquier_otro_nombre_se_rechaza(crear_acciones, espias, nombre):
-    resultado = crear_acciones().ejecutar(nombre, {"proyecto": "Proyecto demo"})
+    resultado = crear_acciones().ejecutar(nombre, {"ruta": "C:/"})
     assert resultado.es_error and "no está en el catálogo" in resultado.texto
     assert espias["run"] == [] and espias["startfile"] == []
 
@@ -50,7 +50,7 @@ def test_cualquier_otro_nombre_se_rechaza(crear_acciones, espias, nombre):
 @pytest.mark.parametrize("con_clave", [False, True])
 def test_banner_no_nombra_producto_mas_alla_del_modelo(con_clave, tmp_path, monkeypatch, capsys):
     (tmp_path / "conocimiento").mkdir()
-    for nombre in ("PROMPT.md", "proyectos.md"):
+    for nombre in ("PROMPT.md",):
         (tmp_path / "conocimiento" / nombre).write_bytes(
             (DIR_APP / "conocimiento" / nombre).read_bytes())
     if con_clave:
@@ -83,7 +83,7 @@ def test_banner_no_nombra_producto_mas_alla_del_modelo(con_clave, tmp_path, monk
 
 
 def test_mensajes_de_los_backends_son_neutros(tmp_path):
-    acciones = Acciones([], confirmar=lambda m: "sí")
+    acciones = Acciones(confirmar=lambda m: "sí")
     for agente in (AgenteAPI("p", acciones, api_key="sk-ant-prueba", modelo="m-1"),
                    AgenteSDK("p", acciones, dir_app=tmp_path, modelo="m-1")):
         assert "m-1" not in agente.descripcion

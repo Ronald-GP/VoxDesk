@@ -13,7 +13,8 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
 4. la confirmación según el nivel, en la aplicación y no en el prompt:
    - 0: ninguna;
    - 1: el turno actual del usuario es un «sí» escrito por él, respondiendo a un Plan del
-     turno anterior que muestra esta acción (su ruta o su favorito), y no han pasado más de
+     turno anterior que muestra esta acción (su destino: ruta, nombre o página), y no han
+     pasado más de
      `CADUCIDAD_S` segundos;
    - 2: lo de 1 y, además, una confirmación de la aplicación con el comando exacto;
    - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
@@ -29,7 +30,7 @@ Reintento: si una llamada trae parámetros que la acción no tiene o le faltan l
 una vez en el mismo turno, sin otro «sí», con la misma acción y el mismo destino. Un segundo
 fallo, o un reintento con otro destino, deja esa acción bloqueada hasta la orden siguiente.
 
-El texto de un resultado, de un nombre de archivo o de un favorito nunca cuenta como
+El texto de un resultado o de un nombre de archivo o de carpeta nunca cuenta como
 confirmación: la puerta solo mira el turno que escribió el usuario (`nuevo_turno`) y lo que el
 usuario responde a sus propias preguntas.
 """
@@ -139,7 +140,7 @@ class Preparada:
     # Confirmación más fuerte que la del nivel de la acción (iniciar_asistente con una
     # instrucción sospechosa: 3, «confirmo»). No cambia lo que permite el perfil.
     nivel_confirmacion: int | None = None
-    # Lo que tiene que aparecer en el Plan confirmado (ruta o nombre de favorito); vacío: nada.
+    # Lo que tiene que aparecer en el Plan confirmado (ruta, nombre o página); vacío: nada.
     objetivos: tuple[str, ...] = ()
     # Cómo deshacerla: función y texto para el registro. Sin función: no tiene deshacer.
     deshacer: Callable[[], Any] | None = None
@@ -155,7 +156,7 @@ class Accion:
     nivel: int
     parametros: tuple[Parametro, ...]
     preparar: Callable[[dict[str, str]], Preparada]
-    # Validación de combinaciones de parámetros (destino con `proyecto` o `ruta`...).
+    # Validación de combinaciones de parámetros (tema con ruta o host...).
     validar: Callable[[dict[str, str]], None] | None = None
     # Parámetros que forman el destino (lo que muestra el Plan). Si hay varios y ninguno es
     # obligatorio, se usa uno de ellos.
@@ -233,10 +234,8 @@ def detalle_para_el_modelo(catalogo: Catalogo, nivel_maximo: int, perfil: str) -
     return "\n".join(lineas)
 
 
-def herramientas(catalogo: Catalogo, nivel_maximo: int,
-                 favoritos: list[str] | None = None) -> list[dict[str, Any]]:
-    """Las dos herramientas que ve el modelo, en el formato neutro de acciones.py. Con
-    `favoritos`, el parámetro proyecto solo admite sus nombres."""
+def herramientas(catalogo: Catalogo, nivel_maximo: int) -> list[dict[str, Any]]:
+    """Las dos herramientas que ve el modelo, en el formato neutro de acciones.py."""
     nombres = sorted({p.nombre for a in catalogo for p in a.parametros})
     descripciones: dict[str, str] = {}
     for accion in catalogo:
@@ -244,8 +243,6 @@ def herramientas(catalogo: Catalogo, nivel_maximo: int,
             descripciones.setdefault(p.nombre, p.descripcion)
     propiedades: dict[str, Any] = {n: {"type": "string", "description": descripciones[n]}
                                     for n in nombres}
-    if favoritos and "proyecto" in propiedades:
-        propiedades["proyecto"]["enum"] = list(favoritos)
     return [
         {
             "name": "listar_acciones",
@@ -370,6 +367,8 @@ class Puerta:
             return self._desactivada(accion.id, args, accion.nivel)
         try:
             preparada = accion.preparar(args)
+        except ParametrosInvalidos as error:  # un valor fuera de su lista (página, tema...)
+            return self._fallo_de_parametros(accion.id, args, error)
         except AccionRechazada as error:
             return self._fin(accion.id, args, accion.nivel, f"no se ejecutó: {error}", True)
         nivel = accion.nivel if preparada.nivel is None else preparada.nivel
@@ -492,8 +491,8 @@ class Puerta:
                     "Muestra el Plan otra vez y espera una nueva confirmación.")
         if preparada.objetivos and not any(aparece_en(o, permiso.plan)
                                            for o in preparada.objetivos):
-            return ("esa acción no estaba en el Plan que el usuario confirmó (su ruta o su "
-                    "favorito no aparecen en él). Muestra un Plan nuevo y espera el «sí».")
+            return ("esa acción no estaba en el Plan que el usuario confirmó (su destino no "
+                    "aparece en él). Muestra un Plan nuevo y espera el «sí».")
         if (id_, preparada.objetivos) in permiso.usados:
             return "esa acción ya se ejecutó con este «sí»; para repetirla hace falta otro."
         return None
@@ -564,7 +563,8 @@ class Puerta:
                 self.pila.pop()
             return texto, es_error
 
-        objetivos = tuple(str(v) for k, v in ultima.parametros.items() if k in ("ruta", "proyecto"))
+        objetivos = tuple(str(v) for k, v in ultima.parametros.items()
+                          if k in ("ruta", "nombre", "pagina"))
         return Preparada(ejecutar=deshacer, nivel=ultima.nivel, objetivos=objetivos,
                          comando=f"deshacer {ultima.accion}: {ultima.como_deshacer}",
                          vista_previa=f"Deshacer {ultima.accion}: {ultima.como_deshacer}")
@@ -599,12 +599,17 @@ def accion_que_hice_hoy(registro_de: Callable[[], Any]) -> Accion:
                   nivel=0, parametros=(), preparar=preparar)
 
 
+# Lo que «qué hice hoy» no resume: las consultas (nivel 0) y las órdenes sin acción.
+# listar_favoritos se retiró en la fase 3, pero puede seguir en registros anteriores.
+NO_SE_RESUMEN = ("que_hice_hoy", "sin acción", "buscar", "listar_aplicaciones", "info_equipo",
+                 "listar_favoritos")
+
+
 def resumen_de_hoy(registro: Any, hoy: datetime | None = None) -> str:
     hoy = hoy or datetime.now()
     if registro is None:
         return "hecho: no hay registro en esta sesión."
-    entradas = [e for e in registro.del_dia(hoy) if e.get("accion") not in ("que_hice_hoy", "sin acción",
-                                                                             "listar_favoritos")]
+    entradas = [e for e in registro.del_dia(hoy) if e.get("accion") not in NO_SE_RESUMEN]
     if not entradas:
         return f"hecho: hoy ({hoy:%d/%m/%Y}) no consta ninguna acción en el registro."
     lineas = [f"hecho: acciones de hoy ({hoy:%d/%m/%Y}) según el registro:"]

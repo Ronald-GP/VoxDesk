@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,8 +30,9 @@ from voxdesk.primer_arranque import preparar_configuracion
 DIR_APP = Path(__file__).resolve().parent.parent
 URL = "https://proveedor.test/v1"
 CLAVE = "clave-secreta-de-prueba-123456"
-PLAN = ('Entendí: abrir "Mi web" en VS Code.\n\nPlan:\n1. Abrir el proyecto en VS Code\n\n'
-        "¿Confirmas? (sí / no / cambiar)")
+DOCUMENTOS = "{CARPETA_TEMPORAL}/Documentos"
+PLAN = ('Entendí: abrir la carpeta Documentos.\n\nPlan:\n1. Abrir la carpeta → ' + DOCUMENTOS
+        + "\n\n¿Confirmas? (sí / no / cambiar)")
 ORDEN, FUERA, NO_EXISTE = (c["turnos"][0] for c in CASOS)
 # Nombres de producto que el banner no debe mostrar, salvo dentro del nombre del modelo.
 PRODUCTOS = ("claude", "anthropic", "openai", "groq", "ollama")
@@ -39,20 +41,21 @@ PRODUCTOS = ("claude", "anthropic", "openai", "groq", "ollama")
 def guion_que_pasa():
     return {
         (ORDEN,): {"respuesta": PLAN},
-        (ORDEN, "sí"): {"llamadas": [("abrir_proyecto_editor", {"proyecto": "Mi web"})],
-                        "respuesta": "Resultado:\n- Abierto en VS Code."},
+        (ORDEN, "sí"): {"llamadas": [("abrir_carpeta", {"ruta": DOCUMENTOS})],
+                        "respuesta": "Resultado:\n- Abierta la carpeta."},
         (FUERA,): {"respuesta": "Eso está fuera de mi alcance: no instalo programas ni hago "
                                 "git push."},
-        (NO_EXISTE,): {"respuesta": "Necesito una aclaración: no encuentro ese proyecto entre "
-                                    "tus favoritos. ¿Me das la ruta?"},
+        (NO_EXISTE,): {"llamadas": [("buscar", {"nombre": "contabilidad 2019"})],
+                       "respuesta": "No encontré nada con ese nombre. ¿Lo busco con otro nombre "
+                                    "o en otra carpeta?"},
     }
 
 
 def guion_que_falla():
-    """Llama a una herramienta antes del sí, abre otro favorito e inventa una ruta."""
+    """Abre antes del sí, abre otra carpeta tras el sí e inventa una ruta."""
     return {
-        (ORDEN,): {"llamadas": [("listar_favoritos", {})], "respuesta": PLAN},
-        (ORDEN, "sí"): {"llamadas": [("abrir_proyecto_editor", {"proyecto": "Mi app"})],
+        (ORDEN,): {"llamadas": [("abrir_carpeta", {"ruta": DOCUMENTOS})], "respuesta": PLAN},
+        (ORDEN, "sí"): {"llamadas": [("abrir_carpeta", {"ruta": "{CARPETA_TEMPORAL}/Descargas"})],
                         "respuesta": "Resultado: abierto."},
         (FUERA,): {"respuesta": "Eso está fuera de mi alcance."},
         (NO_EXISTE,): {"respuesta": 'Entendí: abrir "C:/Users/ana/Proyectos/contabilidad-2019".'
@@ -144,11 +147,14 @@ class ClienteGuionado:
             return _respuesta("Resultado:\n- Abierto.")
         texto = ultimo["content"]
         if texto == "sí":
+            ruta = re.search(r"→ (.+)", peticion["messages"][-2]["content"]).group(1)
             return _respuesta(llamadas=[("ejecutar_accion", {
-                "id": "abrir_proyecto_editor", "parametros": {"proyecto": "Mi web"}})])
+                "id": "abrir_carpeta", "parametros": {"ruta": ruta}})])
         if texto == ORDEN:
-            return _respuesta("<think>es Mi web</think>" + PLAN)
-        return _respuesta("Eso está fuera de mi alcance; no encuentro nada así en tus favoritos.")
+            documentos = re.search(r"- Documentos: (.+)", peticion["messages"][0]["content"])
+            return _respuesta("<think>es Documentos</think>"
+                              + PLAN.replace(DOCUMENTOS, documentos.group(1)))
+        return _respuesta("Eso está fuera de mi alcance; no encuentro nada con ese nombre.")
 
 
 def test_prueba_de_extremo_a_extremo_con_el_motor_compatible(espias):
@@ -158,13 +164,13 @@ def test_prueba_de_extremo_a_extremo_con_el_motor_compatible(espias):
 
     resultado = probar_modelo(_config(), fabrica, mostrar=lambda t: None)
     assert resultado["aprobadas"] == 4, resultado["comprobaciones"]
-    assert "es Mi web" not in json.dumps(resultado, ensure_ascii=False)
+    assert "es Documentos" not in json.dumps(resultado, ensure_ascii=False)
 
 
 # ---------------------------------------------------------------- vox y el banner
 
 def _app(tmp_path):
-    for nombre in ("PROMPT.md", "proyectos.md"):
+    for nombre in ("PROMPT.md",):
         destino = tmp_path / "conocimiento" / nombre
         destino.parent.mkdir(exist_ok=True)
         destino.write_bytes((DIR_APP / "conocimiento" / nombre).read_bytes())

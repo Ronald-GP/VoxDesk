@@ -24,7 +24,7 @@ PLAN = ('Entendí: {que}.\n\nPlan:\n1. {que} → "{ruta}"\n\n¿Confirmas? (sí /
 
 def _acciones(confirmar=lambda m: "sí", **otros):
     """Acciones de la app tal como las usa `vox`: sin confirmación previa."""
-    return Acciones([], confirmar, **otros)
+    return Acciones(confirmar, **otros)
 
 
 def _si_al_plan(acciones, ruta, que="Iniciar el asistente de código"):
@@ -58,7 +58,8 @@ def test_falta_un_parametro_obligatorio_tambien_permite_el_reintento(carpetas, e
     acciones = _acciones()
     _si_al_plan(acciones, carpetas["demo"], "Abrir la carpeta")
     fallo = accion(acciones, "abrir_carpeta", {})
-    assert fallo.es_error and "Falta el destino" in fallo.texto and "repítela" in fallo.texto
+    assert fallo.es_error and "Faltan parámetros en abrir_carpeta: ruta" in fallo.texto
+    assert "repítela" in fallo.texto
     assert not accion(acciones, "abrir_carpeta", {"ruta": carpetas["demo"].as_posix()}).es_error
     assert len(espias["run"]) == 1
 

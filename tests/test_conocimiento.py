@@ -1,100 +1,18 @@
-"""Lectura de proyectos.md (o proyectos.local.md) y resolución de alias."""
+"""Utilidades de conocimiento.py y retirada de los favoritos (fase 3 de la V4)."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-import pytest
-
 from voxdesk import __main__ as modulo_main
-from voxdesk import conocimiento as modulo_conocimiento
 from voxdesk.agente import construir_system_prompt
-from voxdesk.conocimiento import (
-    archivo_de_proyectos,
-    cargar_proyectos,
-    leer_texto,
-    normalizar,
-    parsear_proyectos,
-    resolver,
-)
+from voxdesk.carpetas import CarpetaConocida
 from voxdesk.config import Configuracion
+from voxdesk.conocimiento import leer_texto, normalizar
 from voxdesk.eval import cargar_conocimiento
 
 DIR_APP = Path(__file__).resolve().parent.parent
-EJEMPLOS = DIR_APP / "conocimiento" / "proyectos.md"
-
-
-@pytest.fixture(scope="module")
-def reales():
-    """Los favoritos versionados: solo ejemplos genéricos."""
-    return cargar_proyectos(EJEMPLOS)
-
-
-def test_proyectos_de_ejemplo_sin_plantilla(reales):
-    assert [p.nombre for p in reales.proyectos] == ["Mi web", "Mi app"]
-
-
-def test_ruta_y_archivo_de_mi_web(reales):
-    web = reales.proyectos[0]
-    assert web.ruta == "C:/Users/<usuario>/Proyectos/mi-web"
-    assert web.archivo_principal == "index.html"
-    assert "mi-web" in web.alias
-    assert web.notas.startswith("Proyecto web en HTML y JavaScript")
-    assert "index.html" in web.notas
-
-
-def test_ejemplos_sin_datos_de_este_equipo(reales):
-    """Las rutas de proyectos.md son genéricas: ni el usuario ni la carpeta personal del equipo."""
-    texto = EJEMPLOS.read_text(encoding="utf-8")
-    assert Path.home().name not in texto
-    assert Path.home().as_posix() not in texto
-    for proyecto in reales.proyectos:
-        assert proyecto.ruta.startswith("C:/Users/<usuario>/Proyectos/")
-
-
-def test_rutina_inicio_de_jornada(reales):
-    assert len(reales.rutinas) == 1
-    rutina = reales.rutinas[0]
-    assert rutina.nombre == "Inicio de jornada de programación"
-    assert "empezar a programar" in rutina.alias
-
-
-def test_ruta_ignora_notas_fuera_de_los_backticks(proyectos_md, carpetas):
-    perdido = parsear_proyectos(proyectos_md).proyectos[1]
-    assert perdido.ruta == (carpetas["tmp"] / "no-existe").as_posix()
-
-
-@pytest.mark.parametrize("texto", [
-    "mi-web",
-    "Mi Web",
-    "MI-WEB",
-    "abre el proyecto de mi web",
-    "quiero trabajar en mi web",
-])
-def test_alias_de_mi_web(reales, texto):
-    assert [p.nombre for p in resolver(texto, reales.proyectos)] == ["Mi web"]
-
-
-def test_la_web_ya_no_es_alias_de_mi_web(reales):
-    """«la web» no es alias del favorito de ejemplo: «la página web de la empresa» (caso C4) no
-    debe tomarse por «Mi web»."""
-    assert resolver("la web", reales.proyectos) == []
-    assert resolver("abre el proyecto de la página web de la empresa", reales.proyectos) == []
-
-
-@pytest.mark.parametrize("texto, esperado", [
-    ("mi app", "Mi app"),
-    ("mi-app", "Mi app"),
-    ("abre la app en vs code", "Mi app"),
-    ("la app", "Mi app"),
-])
-def test_otros_alias(reales, texto, esperado):
-    assert [p.nombre for p in resolver(texto, reales.proyectos)] == [esperado]
-
-
-@pytest.mark.parametrize("texto", ["proyecto inexistente", "", "mi-we", "miwebsite"])
-def test_sin_coincidencias(reales, texto):
-    assert resolver(texto, reales.proyectos) == []
 
 
 def test_normalizar():
@@ -105,89 +23,69 @@ def test_leer_texto_inexistente(tmp_path):
     assert leer_texto(tmp_path / "no-existe.md") is None
 
 
-# ---------------------------------------------------------------- proyectos.local.md
-
-LOCAL = """# Favoritos de este equipo
-
-## Proyectos
-
-### Tienda
-- **Alias:** mi-tienda, la tienda
-- **Ruta:** `{ruta}`
-- **Descripción:** Favorito local de prueba.
-"""
-
-
-@pytest.fixture
-def app_local(tmp_path, monkeypatch):
-    """Copia mínima de la app con proyectos.md de ejemplo y el nombre real de proyectos.local.md
-    (la fixture automática de conftest.py lo cambia para que no se lea el del equipo)."""
-    monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.md")
+def _app_con_archivos_de_favoritos(tmp_path: Path) -> Path:
+    """Copia mínima de la app con archivos de favoritos de la fase 2 que ya no deben leerse."""
     carpeta = tmp_path / "conocimiento"
     carpeta.mkdir()
-    for nombre in ("PROMPT.md", "proyectos.md"):
-        (carpeta / nombre).write_bytes((DIR_APP / "conocimiento" / nombre).read_bytes())
-    tienda = tmp_path / "tienda"
-    tienda.mkdir()
-    return tmp_path, carpeta, tienda
+    (carpeta / "PROMPT.md").write_bytes((DIR_APP / "conocimiento" / "PROMPT.md").read_bytes())
+    favoritos = "# Favoritos\n\n## Proyectos\n\n### Tienda secreta\n- **Ruta:** `C:/x/tienda`\n"
+    (carpeta / "proyectos.md").write_text(favoritos, encoding="utf-8")
+    (carpeta / "proyectos.local.md").write_text(favoritos, encoding="utf-8")
+    return tmp_path
 
 
-def _crear_local(carpeta: Path, tienda: Path) -> Path:
-    local = carpeta / "proyectos.local.md"
-    local.write_text(LOCAL.format(ruta=tienda.as_posix()), encoding="utf-8")
-    return local
-
-
-def test_con_proyectos_local_se_usan_sus_alias(app_local):
-    _, carpeta, tienda = app_local
-    local = _crear_local(carpeta, tienda)
-    assert archivo_de_proyectos(carpeta) == local
-    proyectos = cargar_proyectos(archivo_de_proyectos(carpeta)).proyectos
-    assert [p.nombre for p in resolver("abre mi-tienda", proyectos)] == ["Tienda"]
-    assert resolver("mi-web", proyectos) == []  # los ejemplos no se mezclan
-
-
-def test_sin_proyectos_local_se_usan_los_de_proyectos_md(app_local):
-    _, carpeta, _ = app_local
-    assert archivo_de_proyectos(carpeta) == carpeta / "proyectos.md"
-    proyectos = cargar_proyectos(archivo_de_proyectos(carpeta)).proyectos
-    assert [p.nombre for p in resolver("mi-web", proyectos)] == ["Mi web"]
-    assert resolver("mi-tienda", proyectos) == []
-
-
-def test_app_y_prompt_usan_proyectos_local_y_el_eval_no(app_local, monkeypatch):
-    dir_app, carpeta, tienda = app_local
-    _crear_local(carpeta, tienda)
+def test_la_app_no_lee_archivos_de_favoritos(tmp_path, monkeypatch):
+    """B1: ni el prompt ni las acciones leen proyectos.md o proyectos.local.md aunque existan."""
+    dir_app = _app_con_archivos_de_favoritos(tmp_path)
     prompt = construir_system_prompt(dir_app)
-    assert "- Tienda" in prompt and "- Mi web" not in prompt
+    assert "Tienda secreta" not in prompt and "<favoritos>" not in prompt
     monkeypatch.setattr(modulo_main, "DIR_APP", dir_app)
     acciones = modulo_main.crear_acciones(Configuracion())
-    herramienta = next(h for h in acciones.herramientas() if h["name"] == "ejecutar_accion")
-    parametros = herramienta["input_schema"]["properties"]["parametros"]["properties"]
-    assert parametros["proyecto"]["enum"] == ["Tienda"]
-    # El eval, no: siempre los favoritos genéricos de proyectos.md (resultados reproducibles).
-    proyectos = cargar_conocimiento(carpeta).proyectos
-    assert proyectos == (carpeta / "proyectos.md").read_text(encoding="utf-8")
-    assert "### Mi web" in proyectos and "### Tienda" not in proyectos
+    assert "listar_favoritos" not in acciones.catalogo.ids()
+    parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
+    assert "proyecto" not in parametros["properties"]
 
 
-def test_eval_con_conocimiento_usa_proyectos_md_aunque_exista_el_local(monkeypatch):
-    """`--conocimiento conocimiento` evalúa siempre los favoritos genéricos de proyectos.md,
-    aunque este equipo tenga conocimiento/proyectos.local.md (con su nombre real)."""
-    monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.md")
-    base = cargar_conocimiento("conocimiento")
-    assert base.proyectos == EJEMPLOS.read_text(encoding="utf-8")
-    assert [p.nombre for p in parsear_proyectos(base.proyectos).proyectos] == ["Mi web", "Mi app"]
+def test_el_eval_solo_necesita_el_prompt(tmp_path):
+    carpeta = _app_con_archivos_de_favoritos(tmp_path) / "conocimiento"
+    (carpeta / "proyectos.md").unlink()
+    base = cargar_conocimiento(carpeta)
+    assert base.prompt.startswith("# VOX Desk") and not hasattr(base, "proyectos")
 
 
-def test_las_pruebas_no_leen_el_proyectos_local_real():
-    """La fixture automática de conftest.py: nunca se usa conocimiento/proyectos.local.md."""
-    assert archivo_de_proyectos(DIR_APP / "conocimiento") == EJEMPLOS
-    from voxdesk.agente import favoritos_compactos
-    assert favoritos_compactos(EJEMPLOS.read_text(encoding="utf-8")) in \
-        construir_system_prompt(DIR_APP)
+def test_prompt_con_carpetas_conocidas(tmp_path):
+    carpetas = [CarpetaConocida("documentos", "Documentos", tmp_path / "Docs")]
+    prompt = construir_system_prompt(DIR_APP, carpetas)
+    assert prompt.endswith(f"<carpetas_conocidas>\n- Documentos: {(tmp_path / 'Docs').as_posix()}"
+                           "\n</carpetas_conocidas>")
 
 
-def test_proyectos_local_esta_en_gitignore():
+def test_el_codigo_no_nombra_los_archivos_de_favoritos():
+    """Ningún módulo lee ni menciona proyectos.md ni proyectos.local.md."""
+    for archivo in (DIR_APP / "voxdesk").glob("*.py"):
+        texto = archivo.read_text(encoding="utf-8")
+        assert not re.search(r"proyectos(\.local)?\.md", texto), archivo.name
+
+
+def test_proyectos_md_ya_no_esta_en_conocimiento():
+    assert not (DIR_APP / "conocimiento" / "proyectos.md").exists()
+
+
+def test_archivos_locales_en_gitignore():
+    """*.local.md sigue ignorado (los archivos de cada equipo nunca van a git), sin nombrar el
+    archivo de favoritos retirado."""
     lineas = (DIR_APP / ".gitignore").read_text(encoding="utf-8").splitlines()
-    assert "conocimiento/proyectos.local.md" in lineas
+    assert "*.local.md" in lineas
+    assert not any("proyectos" in linea for linea in lineas)
+
+
+def test_la_documentacion_no_menciona_favoritos():
+    """B1: ni el prompt, ni el primer arranque, ni config.ejemplo.toml, ni .gitignore, ni la
+    documentación de uso hablan de favoritos o de sus archivos. (CAMBIOS_V4.md y
+    evals/comparacion_motores.md cuentan la historia de las fases anteriores y no se reescriben.)"""
+    archivos = ["conocimiento/PROMPT.md", "voxdesk/primer_arranque.py", "config.ejemplo.toml",
+                ".gitignore", "README.md", "ESPECIFICACION_app.md", "CONTRIBUTING.md"]
+    for nombre in archivos:
+        texto = (DIR_APP / nombre).read_text(encoding="utf-8").lower()
+        for prohibido in ("favorit", "proyectos.md", "proyectos.local", "listar_favoritos"):
+            assert prohibido not in texto, (nombre, prohibido)

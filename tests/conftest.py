@@ -1,5 +1,6 @@
-"""Fixtures comunes. Ninguna prueba abre programas ni llama a la red:
-subprocess.run, os.startfile y shutil.which se sustituyen por espías."""
+"""Fixtures comunes. Ninguna prueba abre programas, llama a la red ni lee el equipo real:
+subprocess.run, os.startfile y shutil.which se sustituyen por espías, y las carpetas conocidas,
+el menú Inicio y las consultas del equipo, por carpetas temporales y datos simulados."""
 
 from __future__ import annotations
 
@@ -12,13 +13,13 @@ import pytest
 
 from voxdesk import __main__ as modulo_main
 from voxdesk import acciones as modulo_acciones
+from voxdesk import aplicaciones as modulo_aplicaciones
 from voxdesk import capacidad as modulo_capacidad
+from voxdesk import carpetas as modulo_carpetas
 from voxdesk import config as modulo_config
-from voxdesk import conocimiento as modulo_conocimiento
 from voxdesk import eval as modulo_eval
 from voxdesk import registro as modulo_registro
 from voxdesk.acciones import Acciones
-from voxdesk.conocimiento import parsear_proyectos
 
 @pytest.fixture(autouse=True)
 def raices_de_prueba(monkeypatch, tmp_path):
@@ -35,10 +36,17 @@ def raices_de_prueba(monkeypatch, tmp_path):
     # Ninguna prueba lee el config.toml real del equipo ni hereda una configuración activada.
     monkeypatch.setenv(modulo_config.VARIABLE_ENTORNO, str(tmp_path / "sin-config.toml"))
     monkeypatch.setattr(modulo_config, "_activa", None)
-    # Ninguna prueba lee los favoritos reales de este equipo (conocimiento/proyectos.local.md):
-    # con este nombre nunca existe. Las pruebas de proyectos.local.md lo restauran en su carpeta
-    # temporal.
-    monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.nunca-en-pruebas.md")
+    # Ninguna prueba consulta las carpetas conocidas reales (SHGetKnownFolderPath), el menú Inicio
+    # real ni los comandos de consulta (Get-StartApps, tasklist): las carpetas conocidas están en
+    # una carpeta personal de prueba que no existe salvo que la prueba la cree.
+    casa = tmp_path / "casa-de-prueba"
+    monkeypatch.setattr(modulo_carpetas, "ruta_del_sistema",
+                        lambda clave: casa / modulo_carpetas.CARPETAS[clave][2])
+    monkeypatch.setattr(modulo_aplicaciones, "carpetas_del_menu_inicio", lambda: [])
+
+    def consulta_prohibida(argv):
+        raise OSError(f"las pruebas no ejecutan comandos de consulta ({argv[0]})")
+    monkeypatch.setattr(modulo_acciones, "_consultar", consulta_prohibida)
     # Las carpetas temporales del eval, en la de la prueba y no en la carpeta personal real. La
     # carpeta personal que el eval quita de los resultados no existe: las pruebas de esa
     # sustitución fijan la suya.
@@ -68,40 +76,9 @@ def carpetas(tmp_path):
 
 
 @pytest.fixture
-def proyectos_md(carpetas):
-    demo = carpetas["demo"].as_posix()
-    perdido = (carpetas["tmp"] / "no-existe").as_posix()
-    return f"""# Guía de proyectos
-
-## Proyectos
-
-### Proyecto demo
-- **Alias:** demo, el demo
-- **Ruta:** `{demo}`
-- **Descripción:** Proyecto de prueba.
-- **Archivo principal:** `index.html`
-- **Notas para el asistente de código:** No tocar las fórmulas.
-
-### Proyecto perdido
-- **Alias:** perdido
-- **Ruta:** `{perdido}`  ← COMPLETAR/VERIFICAR
-- **Descripción:** Su carpeta no existe.
-
-### Proyecto raro
-- **Alias:** raro
-- **Ruta:** `C:/tmp/a&b`
-- **Descripción:** Ruta con metacaracteres de cmd.
-
-### (Plantilla — copia y completa)
-- **Alias:**
-- **Ruta:** `C:/...`
-
-## Rutinas
-
-### Inicio de jornada de programación
-- **Alias:** inicio de jornada, empezar a programar
-- **Pasos:** abrir el proyecto en VS Code → iniciar el asistente de código sin instrucción.
-"""
+def demo(carpetas):
+    """La ruta de «Proyecto demo» tal como la daría el usuario (con «/»)."""
+    return carpetas["demo"].as_posix()
 
 
 # Carpeta del PATH simulado: una ruta absoluta en el sistema donde corren las pruebas.
@@ -152,12 +129,12 @@ def espias(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def crear_acciones(proyectos_md):
+def crear_acciones(carpetas):
     """Acciones para probar cada acción por separado: se llaman directamente, sin un turno del
     usuario, así que cuentan como ya confirmadas (`confirmacion_previa`; la app nunca lo activa).
     Las pruebas de la puerta de ejecución (test_catalogo.py, test_v4.py) la usan sin esto."""
     def _crear(confirmar=lambda mensaje: "sí", simular=False, confirmacion_previa=True, **otros):
-        return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular,
-                        confirmacion_previa=confirmacion_previa, **otros)
+        return Acciones(confirmar, simular=simular, confirmacion_previa=confirmacion_previa,
+                        **otros)
     return _crear
 

@@ -11,8 +11,8 @@
 # Nombre para mostrar.
 nombre_usuario = "Tu nombre"
 
-# Carpetas dentro de las cuales VOX Desk puede abrir carpetas, archivos y proyectos. Si la lista
-# está vacía o no existe, solo tu carpeta personal. Al cargar se descartan, con un aviso, las
+# Carpetas dentro de las cuales VOX Desk puede buscar y abrir carpetas, archivos y proyectos. Si
+# la lista está vacía o no existe, solo tu carpeta personal. Al cargar se descartan, con un aviso, las
 # que no existen, la raíz de una unidad (C:/) y las de sistema o protegidas (Windows, Program
 # Files, ProgramData, AppData, .ssh...). Dentro de cada raíz nunca se abren las carpetas
 # protegidas (AppData, .ssh, .gnupg, .aws, .azure, .docker, .kube, .config, .git, .voxdesk y las
@@ -22,6 +22,12 @@ raices_permitidas = [
     "~",
     "D:/Proyectos",
 ]
+
+# Niveles de carpetas que recorre la acción buscar por debajo de cada carpeta de partida (de 1 a
+# 10). La búsqueda nunca entra en las carpetas protegidas ni en las pesadas (.git, node_modules,
+# .venv, __pycache__, $Recycle.Bin, AppData), dura como mucho 3 segundos, da como mucho 10
+# resultados y no descarga los archivos que solo están en la nube.
+profundidad_busqueda = 5
 
 # Editor de código: un nombre del PATH (code, cursor...) o una ruta absoluta a su ejecutable.
 comando_editor = "code"
@@ -36,7 +42,7 @@ argumentos_asistente = ["--permission-mode", "plan"]
 
 # Perfil: qué acciones permite VOX Desk según su nivel de riesgo (README, «Perfiles y
 # confirmaciones»). Solo se cambia aquí: ninguna orden ni acción puede cambiarlo.
-#   lectura   nivel 0: solo consultar (favoritos, qué hice hoy)
+#   lectura   nivel 0: solo consultar (buscar, aplicaciones, datos del equipo, qué hice hoy)
 #   estandar  niveles 0 a 2: además abrir cosas e iniciar el asistente de código (por defecto)
 #   completo  niveles 0 a 3: además acciones con vista previa y «confirmo» escrito
 #   admin     niveles 0 a 4: además acciones con permisos de administrador (todavía no hay)

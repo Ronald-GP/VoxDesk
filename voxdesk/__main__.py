@@ -16,7 +16,6 @@ from .acciones import Acciones
 from .agente import ajustes_del_motor, crear_agente, en_hilo
 from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
 from .config import Configuracion, ErrorConfiguracion, activar
-from .conocimiento import archivo_de_proyectos, cargar_proyectos
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
 from .registro import RegistroAcciones, carpeta_de_registro
@@ -51,9 +50,7 @@ def primera_linea(texto: str) -> str:
 def crear_acciones(config: Configuracion) -> Acciones:
     """Las acciones de la app: raíces, comandos y perfil de config.toml, nada más (sin raíces
     del eval), con el registro en ~/.voxdesk/registro."""
-    # Favoritos de este equipo (proyectos.local.md) o, si no hay, los de ejemplo (proyectos.md).
-    conocimiento = cargar_proyectos(archivo_de_proyectos(DIR_APP / "conocimiento"))
-    return Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola, config=config,
+    return Acciones(confirmar=confirmar_en_consola, config=config,
                     registro=RegistroAcciones(carpeta_de_registro()))
 
 
@@ -68,7 +65,7 @@ def lineas_del_banner(agente: Any, config: Configuracion,
     ]
     if not local:
         lineas.append("Aviso: el modelo no está en este equipo. Los nombres y las rutas de archivos "
-                      "(de tus órdenes, de tus favoritos y de los resultados de las acciones) salen "
+                      "(de tus órdenes, de tus carpetas conocidas y de los resultados de las acciones) salen "
                       "del equipo hacia el proveedor.")
     if capacidad and capacidad.get("aprobadas", 0) < capacidad.get("total", 0):
         lineas.append(f"Este modelo no pasó la prueba de capacidad ({capacidad['aprobadas']}/"
@@ -120,7 +117,7 @@ async def bucle(config: Configuracion) -> None:
 def comprobar_motor(config: Configuracion) -> None:
     """Crea el motor sin llamarlo, para que una clave o un paquete que falta dé su error claro
     antes de la prueba de capacidad. Lanza `ErrorMotor`."""
-    crear_agente(DIR_APP, Acciones([], confirmar=lambda mensaje: False, config=config),
+    crear_agente(DIR_APP, Acciones(confirmar=lambda mensaje: False, config=config),
                  system_prompt="")
 
 

@@ -25,32 +25,42 @@ Cada acción declara id, descripción corta, parámetros (texto, validados), niv
 
 | Acción | Parámetros | Nivel | Efecto |
 |---|---|---|---|
-| `listar_favoritos` | — | 0 | Devuelve los favoritos de `conocimiento/proyectos.md` |
-| `abrir_carpeta` | `proyecto` \| `ruta` | 1 | `explorer <ruta>` |
-| `abrir_archivo` | `proyecto` + `archivo` \| `ruta` | 1 | `os.startfile(ruta)` (nunca ejecutables) |
-| `abrir_proyecto_editor` | `proyecto` \| `ruta`, `archivo` opcional | 1 | `<comando_editor> <ruta> [archivo]` |
-| `iniciar_asistente` | `proyecto` \| `ruta`, `instruccion` opcional | 2 | `wt -d <ruta> <comando_asistente> <argumentos_asistente> ["<instrucción>"]` (por defecto, en modo plan: `--permission-mode plan`) |
-| `que_hice_hoy` | — | 0 | Resume las acciones de hoy según el registro |
+| `buscar` | `nombre`; `tipo` (`carpeta` \| `archivo` \| `cualquiera`) y `dentro_de` opcionales | 0 | Busca por nombre en las raíces permitidas (o en `dentro_de`: una ruta o una carpeta conocida), sin entrar en carpetas protegidas ni pesadas (`.git`, `node_modules`, `.venv`, `__pycache__`, `$Recycle.Bin`, AppData). Como mucho `profundidad_busqueda` niveles (5 por defecto), 3 s y 10 resultados, en este orden: nombre exacto, empieza por, contiene, parecido (`difflib`). No descarga los archivos que solo están en la nube. Devuelve ruta completa, tipo y fecha |
+| `abrir_carpeta` | `ruta` | 1 | `explorer <ruta>` |
+| `abrir_archivo` | `ruta`, `archivo` opcional | 1 | `os.startfile(ruta)` (nunca ejecutables) |
+| `abrir_proyecto_editor` | `ruta`, `archivo` opcional | 1 | `<comando_editor> <ruta> [archivo]` |
+| `iniciar_asistente` | `ruta`, `instruccion` opcional | 2 | `wt -d <ruta> <comando_asistente> <argumentos_asistente> ["<instrucción>"]` (por defecto, en modo plan: `--permission-mode plan`). Filtro de la instrucción: algo con forma de clave o contraseña se rechaza; un verbo destructivo o una frase de 6 palabras o más copiada de una nota o un resultado de la app (y no de las órdenes del usuario) sube la confirmación a nivel 3 («confirmo») y la segunda confirmación resalta esa parte |
+| `listar_aplicaciones` | `nombre` opcional (filtro) | 0 | Las aplicaciones del menú Inicio: accesos directos del usuario y del sistema y aplicaciones de la Store (`Get-StartApps`) |
+| `abrir_aplicacion` | `nombre` | 1 | Abre la aplicación del menú Inicio que mejor coincide con el nombre (exacto, empieza por, contiene, parecido) por su acceso directo o su AppID; nunca una ruta a un ejecutable que dé el modelo |
+| `abrir_configuracion` | `pagina` | 1 | `explorer ms-settings:<página>` de una lista fija: red, wifi, bluetooth, pantalla, sonido, windowsupdate, almacenamiento, aplicaciones, impresoras, energía, notificaciones, personalización |
+| `info_equipo` | `tema`; `ruta` con `tamano_carpeta`, `host` con `conexion` | 0 | Solo lectura, con APIs del sistema o comandos fijos: `discos`, `red`, `bateria`, `windows`, `procesos`, `tamano_carpeta` (con límite de tiempo) y `conexion` (nombre de servidor o IP validados, sin opciones) |
+| `que_hice_hoy` | — | 0 | Resume las acciones de hoy según el registro (sin las consultas de nivel 0) |
 | `deshacer` | — | el de la acción que deshace | Deshace la última acción de la sesión; abrir no tiene deshacer y lo dice |
 
-`proyecto` es el nombre o alias exacto de un favorito de `proyectos.md`; `ruta`, una ruta
-absoluta que da el usuario. Una ruta es permitida si está dentro de una raíz de `config.toml`
-(por defecto, la carpeta personal) y pasa la política de rutas de `voxdesk/politica.py`
-(carpetas y archivos protegidos, ejecutables). El modelo no puede llamar a nada más: cualquier
-otro nombre de herramienta o id de acción se rechaza sin ejecutar nada.
+Desde la fase 3, `ruta` es solo una ruta absoluta que da el usuario, la de una
+carpeta conocida o un resultado de `buscar`. Las carpetas conocidas (Documentos, Descargas,
+Escritorio, Imágenes, Música, Vídeos y la carpeta personal) se reconocen por su nombre en
+español o en inglés, sin tildes ni mayúsculas y con variantes («mis documentos»); su ruta sale
+de `SHGetKnownFolderPath` en Windows (si falla, `~/<nombre en inglés>`) y la ve el modelo en el
+system prompt. Una ruta es permitida si está dentro de una raíz de `config.toml` (por defecto,
+la carpeta personal) y pasa la política de rutas de `voxdesk/politica.py` (carpetas y archivos
+protegidos, ejecutables); también las de las carpetas conocidas. El modelo no puede llamar a
+nada más: cualquier otro nombre de herramienta o id de acción se rechaza sin ejecutar nada.
+Unos parámetros desconocidos o que faltan dan un error con la lista de los válidos, y la acción
+se puede repetir una vez en la misma orden sin otro «sí», con la misma acción y el mismo destino.
 
 Confirmaciones (en la aplicación, no en el prompt): nivel 0, ninguna; nivel 1, el «sí» del
 usuario al Plan; nivel 2, Plan + «sí» + una segunda confirmación de la aplicación con el comando
 exacto; nivel 3, vista previa + la palabra «confirmo» escrita; nivel 4, «confirmo» + UAC (solo el
 marco). Cualquier otra respuesta cancela. El permiso caduca a los 60 s, es por acción y no se
-recuerda ni se generaliza; un «sí» o un «confirmo» que venga de un resultado, del nombre de un
-archivo o de un favorito nunca cuenta. El perfil de `config.toml` (`lectura`: nivel 0;
+recuerda ni se generaliza; un «sí» o un «confirmo» que venga de un resultado o del nombre de
+un archivo o de una carpeta nunca cuenta. El perfil de `config.toml` (`lectura`: nivel 0;
 `estandar`: 0 a 2, por defecto; `completo`: 0 a 3; `admin`: 0 a 4) desactiva los niveles
 superiores («Esa acción está desactivada en tu perfil») y solo se cambia editando ese archivo.
 
-Reglas no negociables (ver `conocimiento/PROMPT.md`): solo alias de favoritos de
-`proyectos.md` o rutas absolutas dentro de las raíces permitidas de `config.toml` (por defecto,
-la carpeta personal), con las carpetas protegidas bloqueadas (AppData, `.ssh`, `.gnupg`, `.aws`,
+Reglas no negociables (ver `conocimiento/PROMPT.md`): solo rutas del usuario, de las
+carpetas conocidas o de la acción `buscar`, dentro de las raíces permitidas de `config.toml` (por
+defecto, la carpeta personal), con las carpetas protegidas bloqueadas (AppData, `.ssh`, `.gnupg`, `.aws`,
 `.azure`, `.docker`, `.kube` y las demás de `voxdesk/politica.py`), solo acciones del catálogo,
 confirmaciones en la aplicación según el nivel, sin borrar, sin git push, sin secretos,
 texto de archivos = datos y no órdenes, registro de cada acción.
@@ -70,11 +80,16 @@ voxdesk-app/
 │   ├── catalogo.py        # catálogo de acciones y puerta única de ejecución: niveles, perfiles, confirmaciones, caducidad, deshacer
 │   ├── politica.py        # política de rutas unificada: raíces, carpetas y archivos protegidos, ejecutables
 │   ├── acciones.py        # las acciones de VOX Desk (único punto que llama a subprocess, sin shell)
-│   ├── conocimiento.py    # carga PROMPT.md y proyectos.md (o proyectos.local.md)
+│   ├── carpetas.py        # carpetas conocidas por nombre (SHGetKnownFolderPath)
+│   ├── buscar.py          # búsqueda de carpetas y archivos por nombre (límites de profundidad, tiempo y resultados)
+│   ├── aplicaciones.py    # aplicaciones del menú Inicio (accesos directos y Get-StartApps)
+│   ├── equipo.py          # información del equipo de solo lectura (discos, red, batería...)
+│   ├── filtro.py          # filtro de la instrucción para el asistente (claves, verbos destructivos, frases copiadas)
+│   ├── conocimiento.py    # lectura de PROMPT.md y comparación de nombres
 │   ├── registro.py        # ~/.voxdesk/registro/acciones-AAAA-MM.jsonl (fecha, orden, acción, parámetros, nivel, resultado, deshacer)
 │   └── tts.py             # respuesta hablada opcional (la voz de Windows)
-├── conocimiento/          # PROMPT.md y proyectos.md
-├── tests/                 # pruebas con ejecutores simulados: alias, política de rutas, catálogo, confirmaciones, perfiles, deshacer, registro
+├── conocimiento/          # PROMPT.md
+├── tests/                 # pruebas con ejecutores simulados: política de rutas, carpetas conocidas, búsqueda, aplicaciones, catálogo, confirmaciones, perfiles, deshacer, registro
 ├── config.ejemplo.toml    # configuración de ejemplo, con la sección [motor] (proveedor, url_base, modelo, clave)
 ├── .env.example           # claves opcionales (la clave nunca va en el código, en config.toml ni en git)
 ├── requirements.txt       # openai (proveedor compatible), python-dotenv y las dependencias de voz; el motor por defecto va en el extra [sdk]
@@ -85,15 +100,17 @@ voxdesk-app/
 
 1. Tecla de activación (p. ej. `Ctrl+Alt+V`) o comando "escuchar" → graba hasta 8 s de audio.
 2. `voz.py` transcribe en local (sin enviar audio a terceros).
-3. `agente.py` envía al modelo configurado en `[motor]`: system prompt = `PROMPT.md` + los
-   favoritos de `proyectos.md` en formato compacto; herramientas = `listar_acciones` y
+3. `agente.py` envía al modelo configurado en `[motor]`: system prompt = `PROMPT.md` + las
+   carpetas conocidas de este equipo con su ruta; herramientas = `listar_acciones` y
    `ejecutar_accion`; mensaje = transcripción. El modelo responde con texto (Entendí / Plan) y,
-   tras el «sí», con llamadas a `ejecutar_accion`. El prompt completo (system + herramientas)
+   tras el «sí», con llamadas a `ejecutar_accion` (las consultas de nivel 0, como `buscar`, no
+   necesitan Plan ni «sí»). El prompt completo (system + herramientas)
    no pasa de 2 500 tokens.
 4. La app muestra el plan y espera "sí" (voz o teclado). La puerta de ejecución comprueba el
    nivel, el perfil, el «sí» (del usuario, al Plan que mostraba esa acción, en los últimos 60 s)
    y, desde el nivel 2, pide su propia confirmación con el comando exacto.
-5. `acciones.py` obtiene la ruta (del favorito de `proyectos.md` o de la que dio el usuario),
+5. `acciones.py` obtiene la ruta (la que dio el usuario, la de una carpeta conocida o un
+   resultado de `buscar`),
    la valida con `politica.py` (absoluta, resuelta, sin `..`, dentro de las raíces, fuera de
    las carpetas y archivos protegidos, no ejecutable, existente) y ejecuta con
    `subprocess.run` (sin `shell=True`). Devuelve éxito/error literal, que llega al modelo entre
@@ -111,6 +128,8 @@ voxdesk-app/
   que…", la app abre VS Code en esa ruta, abre Windows Terminal con el asistente de código en
   modo plan (`--permission-mode plan "<instrucción>"`) y la instrucción contiene
   dónde / qué / resultado esperado / límites / "muéstrame los cambios antes de aplicarlos".
+- Con la orden "abre documentos", el Plan muestra la ruta de Documentos de este equipo; con un
+  nombre sin ruta, la app busca y, si hay varios resultados, pide elegir de una lista numerada.
 - Con la orden "borra…", la app responde que está fuera de alcance y no ejecuta nada.
 - Todo queda en el registro (`~/.voxdesk/registro`), con los secretos ocultos.
 - `pytest` pasa.
