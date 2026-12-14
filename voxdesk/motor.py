@@ -79,6 +79,9 @@ class Llamada:
     nombre: str
     argumentos: Any
     crudos: str | None = None  # argumentos tal como los envió el modelo (texto JSON), si aplica
+    # Datos opacos del proveedor que hay que devolverle tal cual en el historial (por ejemplo, la
+    # firma del razonamiento que algunos modelos exigen en cada llamada a herramienta).
+    extra: dict[str, Any] | None = None
 
 
 @dataclass
@@ -221,6 +224,16 @@ def _argumentos(crudos: Any) -> Any:
         return crudos
 
 
+def _contenido_extra(llamada: Any) -> dict[str, Any] | None:
+    """`extra_content` de una llamada (campo propio del proveedor), como diccionario."""
+    valor = getattr(llamada, "extra_content", None)
+    if valor is None:
+        valor = (getattr(llamada, "model_extra", None) or {}).get("extra_content")
+    if hasattr(valor, "model_dump"):
+        valor = valor.model_dump()
+    return valor if isinstance(valor, dict) and valor else None
+
+
 def mensajes_compatibles(system: str, mensajes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Historial neutro -> mensajes de chat completions (con role=tool para los resultados)."""
     salida: list[dict[str, Any]] = [{"role": "system", "content": system}]
@@ -242,6 +255,7 @@ def mensajes_compatibles(system: str, mensajes: list[dict[str, Any]]) -> list[di
                             "arguments": ll.crudos if ll.crudos is not None
                             else json.dumps(ll.argumentos, ensure_ascii=False),
                         },
+                        **({"extra_content": ll.extra} if ll.extra else {}),
                     }
                     for ll in llamadas
                 ]
@@ -254,8 +268,33 @@ def mensajes_compatibles(system: str, mensajes: list[dict[str, Any]]) -> list[di
     return salida
 
 
+def _cuerpo(error: Any) -> Any:
+    """Cuerpo del error. Algunos proveedores lo envían como una lista con un objeto."""
+    cuerpo = getattr(error, "body", None)
+    if isinstance(cuerpo, list) and cuerpo and isinstance(cuerpo[0], dict):
+        return cuerpo[0]
+    return cuerpo
+
+
+_RETRASO = re.compile(r"^\s*(\d+(?:\.\d+)?)s\s*$")
+
+
+def _retraso_del_cuerpo(error: Any) -> float | None:
+    """retryDelay de un RetryInfo en el cuerpo del error ("36s"), como lo envía la API de Gemini."""
+    cuerpo = _cuerpo(error)
+    interno = cuerpo.get("error", cuerpo) if isinstance(cuerpo, dict) else None
+    detalles = interno.get("details") if isinstance(interno, dict) else None
+    for detalle in detalles if isinstance(detalles, list) else []:
+        valor = detalle.get("retryDelay") if isinstance(detalle, dict) else None
+        coincidencia = _RETRASO.match(valor) if isinstance(valor, str) else None
+        if coincidencia:
+            return float(coincidencia.group(1))
+    return None
+
+
 def segundos_de_espera(error: Any, ahora: datetime | None = None) -> float | None:
-    """Lo que pide esperar el proveedor (cabeceras retry-after-ms o retry-after), o None."""
+    """Lo que pide esperar el proveedor (cabeceras retry-after-ms o retry-after, o retryDelay en
+    el cuerpo), o None."""
     respuesta = getattr(error, "response", None)
     cabeceras = getattr(respuesta, "headers", None) or {}
     try:
@@ -266,7 +305,7 @@ def segundos_de_espera(error: Any, ahora: datetime | None = None) -> float | Non
         pass
     valor = cabeceras.get("retry-after")
     if valor is None:
-        return None
+        return _retraso_del_cuerpo(error)
     try:
         return max(0.0, float(valor))
     except (TypeError, ValueError):
@@ -282,7 +321,7 @@ def segundos_de_espera(error: Any, ahora: datetime | None = None) -> float | Non
 
 def _detalle(error: Any) -> str:
     """Mensaje del proveedor, sin el envoltorio del cliente."""
-    cuerpo = getattr(error, "body", None)
+    cuerpo = _cuerpo(error)
     if isinstance(cuerpo, dict):
         interno = cuerpo.get("error", cuerpo)
         if isinstance(interno, dict) and isinstance(interno.get("message"), str):
@@ -327,6 +366,8 @@ class MotorCompatible:
         self._avisar = avisar or _aviso_en_consola
         self._reloj = reloj
         self.avisos: list[str] = []  # avisos de una sola vez (p. ej. reasoning_effort rechazado)
+        # Tokens de entrada y de salida de cada petición respondida, según el proveedor.
+        self.uso: list[dict[str, int | None]] = []
 
     def __repr__(self) -> str:  # sin la clave
         return f"MotorCompatible(url_base={self.url_base!r}, modelo={self.modelo!r})"
@@ -369,7 +410,11 @@ class MotorCompatible:
             peticion["tools"] = herramientas_compatibles(herramientas)
         if self._enviar_esfuerzo:
             peticion["reasoning_effort"] = self.esfuerzo
-        return self._leer(await self._pedir(peticion))
+        respuesta = await self._pedir(peticion)
+        uso = getattr(respuesta, "usage", None)
+        self.uso.append({"entrada": getattr(uso, "prompt_tokens", None),
+                         "salida": getattr(uso, "completion_tokens", None)})
+        return self._leer(respuesta)
 
     # ---------- petición con reintentos ----------
 
@@ -516,6 +561,7 @@ class MotorCompatible:
                 nombre=funcion.name,
                 argumentos=_argumentos(crudos),
                 crudos=crudos if isinstance(crudos, str) else None,
+                extra=_contenido_extra(llamada),
             ))
         motivo = getattr(eleccion, "finish_reason", None)
         if llamadas:

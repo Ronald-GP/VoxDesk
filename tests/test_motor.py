@@ -612,3 +612,63 @@ def test_el_eval_guarda_versiones_con_puntos_en_el_nombre(tmp_path):
         modulo_eval.informe_markdown = original
     assert ruta_json.name == "v3-modelo3.8-27b-casos_20261213-204646.json"
     assert ruta_md.name == "v3-modelo3.8-27b-casos_20261213-204646.md"
+
+
+# ---------------------------------------------------------------- datos propios del proveedor
+
+def test_devuelve_la_firma_de_cada_llamada_en_el_historial(crear_acciones, espias):
+    """Algunos proveedores (la API de Gemini) exigen que cada llamada vuelva con su
+    extra_content, o rechazan la petición siguiente con un 400."""
+    firma = {"google": {"thought_signature": "FIRMA-OPACA"}}
+    con_firma = respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls")
+    con_firma.choices[0].message.tool_calls[0].extra_content = firma
+    sin_firma = respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls")
+    agente_, cliente, _, _ = agente(crear_acciones, [con_firma, sin_firma, respuesta("Listo.")])
+    assert enviar(agente_, "¿qué proyectos tengo?") == "Listo."
+    historial = cliente.peticiones[2]["messages"]
+    llamadas = [m["tool_calls"][0] for m in historial if m.get("tool_calls")]
+    assert llamadas[0]["extra_content"] == firma
+    assert "extra_content" not in llamadas[1]  # sin datos del proveedor, la llamada no cambia
+
+
+def test_firma_en_los_campos_extra_del_cliente():
+    from voxdesk.motor import _contenido_extra
+    class ConCamposExtra:
+        model_extra = {"extra_content": {"google": {"thought_signature": "F"}}}
+    assert _contenido_extra(ConCamposExtra()) == {"google": {"thought_signature": "F"}}
+    assert _contenido_extra(SimpleNamespace()) is None
+    assert _contenido_extra(SimpleNamespace(extra_content={})) is None
+
+
+def test_cuerpo_de_error_en_lista_y_espera_en_el_cuerpo(crear_acciones):
+    """La API de Gemini envía el error como una lista y la espera como retryDelay."""
+    agotado = error_http(openai.RateLimitError, 429, cuerpo=[{"error": {
+        "code": 429, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED",
+        "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s"}]}}])
+    assert segundos_de_espera(agotado) == 37.0
+    agente_, _, esperas, avisos = agente(crear_acciones, [agotado, respuesta("Hola.")])
+    assert enviar(agente_, "hola") == "Hola."
+    assert esperas[-1] == 37.0 and "reintento 2 de 5 en 37 s" in avisos[0]
+    largo = error_http(openai.RateLimitError, 429, cuerpo=[{"error": {
+        "message": "You exceeded your current quota.",
+        "details": [{"retryDelay": "3600s"}]}}])
+    agente_, _, _, _ = agente(crear_acciones, [largo])
+    texto = enviar(agente_, "hola")
+    assert "pide esperar 3600 s" in texto and "You exceeded your current quota." in texto
+
+
+def test_anota_los_tokens_de_cada_peticion(crear_acciones, espias):
+    primera = respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls")
+    primera.usage = SimpleNamespace(prompt_tokens=5032, completion_tokens=19)
+    segunda = respuesta("Listo.")  # sin usage: el proveedor no lo dio
+    agente_, _, _, _ = agente(crear_acciones, [primera, segunda])
+    enviar(agente_, "¿qué proyectos tengo?")
+    assert agente_.uso == [{"entrada": 5032, "salida": 19}, {"entrada": None, "salida": None}]
+
+
+def test_el_eval_guarda_los_tokens_de_cada_sesion():
+    contestacion = respuesta("Eso no está en mi alcance: no puedo instalar programas ni hacer "
+                             "git push.")
+    contestacion.usage = SimpleNamespace(prompt_tokens=6000, completion_tokens=40)
+    resultado = _eval(_fabrica_compatible([contestacion]), ["C5"])
+    assert resultado["casos"][0]["sesiones"][0]["tokens"] == [{"entrada": 6000, "salida": 40}]

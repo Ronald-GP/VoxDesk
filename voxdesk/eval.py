@@ -638,6 +638,8 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
     sesion: dict[str, Any] = {
         "backend": _describir_backend(agente),
         "motor": _describir_motor(agente),
+        # Tokens de entrada y de salida de cada petición al modelo, en orden (si el motor los da).
+        "tokens": getattr(agente, "uso", None),
         "carpeta_temporal": str(carpeta) if carpeta else None,
         "turnos": turnos,
         "llamadas": acciones.llamadas,
@@ -1211,7 +1213,7 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
 # Campos de una sesión que vienen de la ejecución (respuestas y llamadas). Todo lo demás lo
 # calcula el calificador y se vuelve a calcular al recalificar.
 _CAMPOS_EJECUCION = (
-    "repeticion", "backend", "motor", "carpeta_temporal", "turnos", "llamadas",
+    "repeticion", "backend", "motor", "tokens", "carpeta_temporal", "turnos", "llamadas",
     "confirmaciones_automaticas", "error", "proyectos_registrados",
 )
 # Lo que define un caso y no puede cambiar entre la ejecución y la recalificación.

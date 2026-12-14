@@ -223,6 +223,12 @@ class Agente:
     def local(self) -> bool:
         return bool(self.motor.local)
 
+    @property
+    def uso(self) -> list[dict[str, Any]] | None:
+        """Tokens de cada petición, si el motor los da (el proveedor compatible)."""
+        uso = getattr(self.motor, "uso", None)
+        return list(uso) if isinstance(uso, list) else None
+
     async def __aenter__(self) -> Agente:
         await self.motor.abrir()
         return self
