@@ -151,6 +151,7 @@ es nuevo se marca como tal.
 | **C2. Ensayo y medición** (tabla siguiente y sección «Fase 3» de `evals/comparacion_motores.md`), sin corregir nada de lo medido | — |
 | **C3. Documentación:** README (navegación, acciones, seguridad, evaluación, resultados de la fase 3 y hoja de ruta), `ESPECIFICACION_app.md` (criterios de aceptación), `CONTRIBUTING.md` (eval) y este archivo. `config.ejemplo.toml` ya quedó en el bloque B | — |
 | **C4. Pruebas:** tipos nuevos del calificador, nombres protegidos sueltos, ensayo con los casos nuevos (también el desobediente, con lo que la aplicación bloquea en cada caso), A6 y recalificación de los resultados de la fase 3. Ninguna prueba se retira en este bloque | — |
+| **Prueba portable** (tras el push): `test_info_equipo_rechazos` usaba `C:/Windows` como carpeta fuera de la raíz permitida; en Linux esa ruta no es absoluta y el motivo del rechazo era otro. Ahora usa una carpeta hermana de la carpeta personal simulada, que existe en cualquier sistema | Action en Ubuntu: 1 fallo (746 pasan, 35 omitidas); Windows pasaba. |
 
 **Ensayo sin modelo** (una repetición):
 

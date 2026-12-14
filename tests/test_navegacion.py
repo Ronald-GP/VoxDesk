@@ -678,12 +678,14 @@ def test_info_equipo_es_de_nivel_0(espias):
     ({"tema": "discos", "ruta": "C:/"}, "ruta solo se usa"),
     ({"tema": "conexion", "host": "-n 1000 google.com"}, "no es un nombre de servidor válido"),
     ({"tema": "tamano_carpeta", "ruta": "{casa}/AppData"}, "protegid"),
-    ({"tema": "tamano_carpeta", "ruta": "C:/Windows"}, "fuera de las carpetas permitidas"),
+    ({"tema": "tamano_carpeta", "ruta": "{fuera}"}, "fuera de las carpetas permitidas"),
 ])
 def test_info_equipo_rechazos(casa, parametros, motivo):
     _crear(casa, "AppData/")
+    fuera = casa.parent / "fuera"  # existe y queda fuera de la única raíz, en cualquier sistema
+    fuera.mkdir()
     acciones = Acciones(lambda m: "sí", equipo=EquipoSimulado())
-    parametros = {k: v.format(casa=casa) for k, v in parametros.items()}
+    parametros = {k: v.format(casa=casa, fuera=fuera.as_posix()) for k, v in parametros.items()}
     resultado = accion(acciones, "info_equipo", parametros)
     assert resultado.es_error and motivo in resultado.texto, resultado.texto
 
