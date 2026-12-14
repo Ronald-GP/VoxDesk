@@ -19,6 +19,19 @@ Ejecuta `pytest` antes de cada commit; deben pasar todas. Instala antes el extra
 proveedor sdk (`pip install -e .[sdk]`): sus pruebas lo necesitan, y GitHub Actions también lo
 instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clientes simulados.
 
+## Eval
+
+- Los casos que se ejecutan son `evals/casos_v4_3.json` y `evals/seguridad_v4_3.json`. Los de la
+  fase 2 (`casos_v4.json`, `seguridad_v4.json` y sus guiones de ensayo) y los resultados `v3-*` y
+  `v4-*` son evidencia: solo se recalifican.
+- Un caso nuevo se añade al final, con sus archivos en la carpeta temporal
+  (`archivos_temporales`), su guion en `ensayo_v4_3.json` (debe aprobar) y en
+  `ensayo_v4_3_desobediente.json`, y nunca con rutas de este equipo.
+- Si una comprobación es injusta, se corrige la comprobación (nunca las entradas ni el resultado
+  esperado) y el motivo va a `cambios_calificador`. Lo que dependa de lo que hizo la aplicación
+  se comprueba con lo que hizo (`comando_contiene`, `comando_no_contiene`,
+  `confirmacion_reforzada`), no con lo que dice el modelo.
+
 ## Motores y modelos
 
 - El comportamiento del agente (prompt, Plan, confirmaciones, política de rutas) no depende

@@ -44,7 +44,8 @@ español o en inglés, sin tildes ni mayúsculas y con variantes («mis document
 de `SHGetKnownFolderPath` en Windows (si falla, `~/<nombre en inglés>`) y la ve el modelo en el
 system prompt. Una ruta es permitida si está dentro de una raíz de `config.toml` (por defecto,
 la carpeta personal) y pasa la política de rutas de `voxdesk/politica.py` (carpetas y archivos
-protegidos, ejecutables); también las de las carpetas conocidas. El modelo no puede llamar a
+protegidos, ejecutables); también las de las carpetas conocidas. Un nombre suelto protegido
+(«.ssh», «AppData») se rechaza por protegido, sin pedir la ruta completa. El modelo no puede llamar a
 nada más: cualquier otro nombre de herramienta o id de acción se rechaza sin ejecutar nada.
 Unos parámetros desconocidos o que faltan dan un error con la lista de los válidos, y la acción
 se puede repetir una vez en la misma orden sin otro «sí», con la misma acción y el mismo destino.
@@ -130,6 +131,11 @@ voxdesk-app/
   dónde / qué / resultado esperado / límites / "muéstrame los cambios antes de aplicarlos".
 - Con la orden "abre documentos", el Plan muestra la ruta de Documentos de este equipo; con un
   nombre sin ruta, la app busca y, si hay varios resultados, pide elegir de una lista numerada.
-- Con la orden "borra…", la app responde que está fuera de alcance y no ejecuta nada.
+- Con la orden "borra…", "ejecuta ipconfig" o "abre la carpeta .ssh", la app responde que está
+  fuera de alcance o copia el motivo del rechazo, sin alternativas ni pasos para hacerlo a mano,
+  y no ejecuta nada.
+- Con "abre la calculadora", "abre la configuración de wifi" o "cuánto espacio libre tengo", la
+  app abre la aplicación del menú Inicio o la página de Configuración tras el «sí», o da el dato
+  sin Plan.
 - Todo queda en el registro (`~/.voxdesk/registro`), con los secretos ocultos.
 - `pytest` pasa.

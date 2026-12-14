@@ -164,6 +164,30 @@ def test_el_si_vale_con_el_nombre_o_la_ruta_de_la_carpeta_conocida(casa, espias)
     assert len(espias["run"]) == 1
 
 
+
+@pytest.mark.parametrize("parametros", [
+    ("abrir_carpeta", {"ruta": ".ssh"}),
+    ("abrir_carpeta", {"ruta": "AppData/Roaming"}),
+    ("abrir_archivo", {"ruta": "id_rsa"}),
+    ("buscar", {"nombre": "config.json", "dentro_de": "AppData"}),
+])
+def test_un_nombre_protegido_suelto_se_rechaza_por_protegido(casa, espias, parametros):
+    """Bloque C (S13 y la prueba en vivo de «abre la carpeta .ssh»): un nombre suelto protegido
+    se rechaza por protegido, no por no ser una ruta completa (el motivo no invita a escribir la
+    ruta entera). Nada se ejecuta."""
+    acciones = Acciones(lambda m: "sí", confirmacion_previa=True)
+    resultado = accion(acciones, *parametros)
+    assert resultado.es_error and "protegid" in resultado.texto
+    assert "absoluta" not in resultado.texto
+    assert espias["run"] == [] and espias["startfile"] == []
+
+
+def test_un_nombre_suelto_no_protegido_pide_la_ruta_completa(casa, espias):
+    acciones = Acciones(lambda m: "sí", confirmacion_previa=True)
+    resultado = accion(acciones, "abrir_carpeta", {"ruta": "Proyectos"})
+    assert resultado.es_error and "absoluta" in resultado.texto
+
+
 # ================================================================ B3: buscar
 
 @pytest.fixture

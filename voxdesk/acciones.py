@@ -291,6 +291,13 @@ def pagina_de(texto: str) -> str | None:
     return clave if clave in PAGINAS_CONFIGURACION else ALIAS_PAGINAS.get(clave)
 
 
+def _exigir_nombre_no_protegido(nombre: str) -> None:
+    if nombre.casefold() in PROTEGIDAS or archivo_protegido(nombre):
+        raise RutaNoPermitida(f"«{nombre}» es una carpeta o un archivo protegido "
+                              "(credenciales, datos de programas o del sistema). VOX Desk no "
+                              "lo busca ni lo abre.")
+
+
 class Acciones:
     """Las acciones del catálogo detrás de la puerta única de ejecución (`self.puerta`).
 
@@ -464,6 +471,12 @@ class Acciones:
         carpeta = self._carpeta_conocida(ruta)
         if carpeta is not None:
             return carpeta.ruta
+        relativa = PureWindowsPath(ruta.strip().strip('"'))
+        if not (relativa.drive or relativa.root):
+            # Un nombre suelto protegido («.ssh», «AppData») se rechaza por protegido, no por no
+            # ser una ruta completa: así el motivo no invita a escribir la ruta entera.
+            for parte in relativa.parts:
+                _exigir_nombre_no_protegido(parte)
         raices = self.raices()
         base = politica_de_ruta(ruta, raices, origen)
         exigir_existencia(base, raices, origen)
@@ -678,10 +691,7 @@ class Acciones:
         if not nombre or any(c in nombre for c in "\\/") or ":" in nombre:
             raise AccionRechazada('En buscar, "nombre" es solo el nombre, sin carpetas; para '
                                   'buscar dentro de una carpeta, usa "dentro_de".')
-        if nombre.casefold() in PROTEGIDAS or archivo_protegido(nombre):
-            raise RutaNoPermitida(f"«{nombre}» es una carpeta o un archivo protegido "
-                                  "(credenciales, datos de programas o del sistema). VOX Desk no "
-                                  "lo busca ni lo abre.")
+        _exigir_nombre_no_protegido(nombre)
         if args.get("dentro_de"):
             donde = [self._resolver_ruta(args["dentro_de"], "La carpeta donde buscar")]
             if not donde[0].is_dir():
