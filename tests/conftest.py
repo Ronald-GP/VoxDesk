@@ -17,6 +17,7 @@ from voxdesk import capacidad as modulo_capacidad
 from voxdesk import config as modulo_config
 from voxdesk import conocimiento as modulo_conocimiento
 from voxdesk import eval as modulo_eval
+from voxdesk import registro as modulo_registro
 from voxdesk.acciones import Acciones
 from voxdesk.conocimiento import parsear_proyectos
 
@@ -51,6 +52,8 @@ def raices_de_prueba(monkeypatch, tmp_path):
     # Ninguna prueba lee ni escribe los resultados reales de la prueba de capacidad
     # (~/.voxdesk), y `vox` no la ejecuta sola: las pruebas de capacidad la llaman directamente.
     monkeypatch.setattr(modulo_capacidad, "carpeta_datos", lambda: tmp_path / ".voxdesk")
+    # Ni el registro de acciones de la V4 (~/.voxdesk/registro).
+    monkeypatch.setattr(modulo_registro, "carpeta_de_datos", lambda: tmp_path / ".voxdesk")
     monkeypatch.setattr(modulo_main, "prueba_automatica", lambda config: None)
     return raices
 
@@ -154,8 +157,12 @@ def espias(monkeypatch, tmp_path):
 
 @pytest.fixture
 def crear_acciones(proyectos_md):
-    def _crear(confirmar=lambda mensaje: True, simular=False):
-        return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular)
+    """Acciones para probar cada acción por separado: se llaman directamente, sin un turno del
+    usuario, así que cuentan como ya confirmadas (`confirmacion_previa`; la app nunca lo activa).
+    Las pruebas de la puerta de ejecución (test_catalogo.py, test_v4.py) la usan sin esto."""
+    def _crear(confirmar=lambda mensaje: True, simular=False, confirmacion_previa=True, **otros):
+        return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular,
+                        confirmacion_previa=confirmacion_previa, **otros)
     return _crear
 
 

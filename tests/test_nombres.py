@@ -40,13 +40,18 @@ PROHIBIDOS_EN_BANNER = ("claude", "anthropic")
 
 def test_v3_solo_ofrece_iniciar_asistente(proyectos_md, tmp_path):
     acciones = Acciones([], confirmar=lambda m: True)
+    # V4: dos herramientas; la acción iniciar_asistente está en el catálogo que describe
+    # ejecutar_accion y, entre los alias de la V3, nunca con el nombre antiguo.
     nombres = [h["name"] for h in acciones.herramientas()]
-    assert nombres == list(NOMBRES_HERRAMIENTAS)
-    assert "iniciar_asistente" in nombres and NOMBRE_ANTIGUO not in nombres
-    # El prompt de la V3 (con la adaptación de la V3) no nombra la herramienta antigua.
+    assert nombres == ["listar_acciones", "ejecutar_accion"]
+    assert "iniciar_asistente" in acciones.herramientas()[1]["description"]
+    alias_v3 = [h["name"] for h in acciones.herramientas_v3()]
+    assert alias_v3 == list(NOMBRES_HERRAMIENTAS)
+    assert "iniciar_asistente" in alias_v3 and NOMBRE_ANTIGUO not in alias_v3
+    # El prompt de la app no nombra la herramienta antigua ni lleva la adaptación de la V3.
     prompt = construir_system_prompt(DIR_APP)
-    assert "iniciar_asistente" in prompt and NOMBRE_ANTIGUO not in prompt
-    assert ADAPTACION_APP.strip() in prompt
+    assert NOMBRE_ANTIGUO not in prompt
+    assert ADAPTACION_APP.strip() not in prompt
     # Los dos backends ofrecen al modelo exactamente esas herramientas.
     api = AgenteAPI("prompt", acciones, api_key="sk-ant-prueba")
     assert [h["name"] for h in api._herramientas] == nombres
@@ -139,6 +144,8 @@ def test_acciones_eval_de_versiones_congeladas_usan_el_nombre_de_entonces(crear_
     from voxdesk.conocimiento import parsear_proyectos
 
     acciones = AccionesEval(parsear_proyectos(proyectos_md).proyectos, nombres_v1_v2=True)
+    # V4: la puerta exige el «sí» del usuario a un Plan con ese proyecto.
+    acciones.nuevo_turno("sí", 'Plan:\n1. Iniciar el asistente en "Proyecto demo"\n¿Confirmas?')
     nombres = [h["name"] for h in acciones.herramientas()]
     assert NOMBRE_ANTIGUO in nombres and "iniciar_asistente" not in nombres
     resultado = acciones.ejecutar(NOMBRE_ANTIGUO, {"proyecto": "Proyecto demo"})

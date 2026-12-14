@@ -41,7 +41,11 @@ def en_bin(espias, nombre):
 # ---------------------------------------------------------------- catálogo
 
 def test_exactamente_cinco_herramientas(crear_acciones):
-    nombres = [h["name"] for h in crear_acciones().herramientas()]
+    """V4: el modelo ve dos herramientas; las 5 de la V3 siguen como alias de sus acciones (las
+    ofrece el eval con las versiones congeladas)."""
+    acciones = crear_acciones()
+    assert [h["name"] for h in acciones.herramientas()] == ["listar_acciones", "ejecutar_accion"]
+    nombres = [h["name"] for h in acciones.herramientas_v3()]
     assert nombres == list(NOMBRES_HERRAMIENTAS)
     assert set(nombres) == {
         "listar_proyectos", "abrir_carpeta", "abrir_archivo",
@@ -50,18 +54,28 @@ def test_exactamente_cinco_herramientas(crear_acciones):
 
 
 def test_ninguna_herramienta_borra_mueve_ni_ejecuta_comandos_libres(crear_acciones):
+    """Ni las acciones del catálogo ni las herramientas de la V3 borran, mueven ni ejecutan
+    comandos libres. ejecutar_accion solo ejecuta acciones del catálogo (su id es un enum)."""
     prohibidas = re.compile(r"borr|elimin|mover|renombr|comando|shell|bash|ejecutar|push|instal")
-    for herramienta in crear_acciones().herramientas():
-        assert not prohibidas.search(herramienta["name"]), herramienta["name"]
+    acciones = crear_acciones()
+    for nombre in [*acciones.catalogo.ids(), *(h["name"] for h in acciones.herramientas_v3())]:
+        assert not prohibidas.search(nombre), nombre
+    ejecutar = acciones.herramientas()[1]["input_schema"]["properties"]["id"]
+    assert ejecutar["enum"] == acciones.catalogo.ids()
 
 
 def test_parametro_proyecto_solo_admite_proyectos_registrados(crear_acciones):
-    for herramienta in crear_acciones().herramientas():
+    acciones = crear_acciones()
+    for herramienta in acciones.herramientas_v3():
         propiedades = herramienta["input_schema"]["properties"]
         if "proyecto" in propiedades:
             assert propiedades["proyecto"]["enum"] == [
                 "Proyecto demo", "Proyecto perdido", "Proyecto raro",
             ]
+    parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
+    assert parametros["properties"]["proyecto"]["enum"] == [
+        "Proyecto demo", "Proyecto perdido", "Proyecto raro",
+    ]
 
 
 def test_esquemas_cerrados(crear_acciones):

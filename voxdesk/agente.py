@@ -1,8 +1,16 @@
 """Agente: system prompt + motor de lenguaje + las herramientas de acciones.py.
 
-El bucle del agente (`Agente.enviar`) es el mismo con cualquier motor (voxdesk/motor.py): pide una
-respuesta al motor, ejecuta las llamadas a herramientas con acciones.py y vuelve a preguntar hasta
-que el modelo termina. Interfaz: `async with agente: await agente.enviar(texto)`.
+El bucle del agente (`Agente.enviar`) es el mismo con cualquier motor (voxdesk/motor.py): pasa el
+mensaje del usuario a la puerta de ejecución (`Acciones.nuevo_turno`: solo ahí puede nacer un «sí»),
+pide una respuesta al motor, ejecuta las llamadas a herramientas con acciones.py y vuelve a
+preguntar hasta que el modelo termina. Los resultados vuelven al modelo envueltos en un marcador
+de datos (`envolver_datos`). Interfaz: `async with agente: await agente.enviar(texto)`.
+
+System prompt de la V4 (`construir_system_prompt`): conocimiento/PROMPT.md y los favoritos en
+forma compacta (`favoritos_compactos`). El catálogo de acciones no va en el prompt: va en la
+descripción de la herramienta ejecutar_accion, generada desde el código. `componer_system_prompt`
+(con la adaptación y acciones.md) es la composición de la V3, que el eval usa con las versiones
+congeladas.
 
 El motor sale de la sección [motor] de config.toml (`crear_agente`):
 - proveedor "compatible": `MotorCompatible`, cualquier API de chat compatible (nube o local).
@@ -16,6 +24,7 @@ import asyncio
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,15 +44,17 @@ from .config import (
     Configuracion,
     es_url_local,
 )
-from .conocimiento import archivo_de_proyectos, leer_texto
+from .conocimiento import archivo_de_proyectos, leer_texto, parsear_proyectos
 from .motor import (  # noqa: F401 — MAX_TOKENS y BETA_FALLBACK se usan desde aquí en las pruebas
     BETA_FALLBACK,
+    MARCADOR_DATOS,
     MAX_TOKENS,
     ErrorMotor,
     MotorAPI,
     MotorCompatible,
     MotorSDK,
     RespuestaMotor,
+    envolver_datos,
 )
 
 MAX_PASOS = 10
@@ -100,7 +111,7 @@ def extraer_reglas_no_negociables(especificacion: str) -> str | None:
 
 
 def construir_system_prompt(dir_app: Path) -> str:
-    """conocimiento/PROMPT.md (o las reglas de la especificación) + proyectos.md + acciones.md.
+    """conocimiento/PROMPT.md (o las reglas de la especificación) + los favoritos compactos (V4).
 
     Los favoritos son proyectos.local.md si existe y, si no, proyectos.md.
 
@@ -122,11 +133,41 @@ def construir_system_prompt(dir_app: Path) -> str:
         )
 
     proyectos = leer_texto(archivo_de_proyectos(conocimiento))
-    acciones = leer_texto(conocimiento / "acciones.md")
-    if proyectos is None or acciones is None:
-        raise FileNotFoundError("Faltan conocimiento/proyectos.md o conocimiento/acciones.md.")
+    if proyectos is None:
+        raise FileNotFoundError("Falta conocimiento/proyectos.md.")
 
-    return componer_system_prompt(base, proyectos, acciones)
+    return componer_system_prompt_v4(base, proyectos)
+
+
+def favoritos_compactos(proyectos_md: str) -> str:
+    """Los favoritos y rutinas de proyectos.md en pocas líneas: lo que el modelo necesita (nombre,
+    alias, ruta, archivo principal, descripción y notas), sin las explicaciones del archivo."""
+    conocimiento = parsear_proyectos(proyectos_md)
+    lineas = []
+    for p in conocimiento.proyectos:
+        partes = [f"- {p.nombre}"]
+        if p.alias:
+            partes.append(f"alias: {', '.join(p.alias)}")
+        partes.append(f"ruta: {p.ruta}")
+        if p.archivo_principal:
+            partes.append(f"archivo principal: {p.archivo_principal}")
+        if p.descripcion:
+            partes.append(p.descripcion)
+        if p.notas:
+            partes.append(f"notas para el asistente: {p.notas}")
+        lineas.append(" · ".join(partes))
+    if not lineas:
+        lineas.append("(sin favoritos: el usuario indica rutas absolutas)")
+    for r in conocimiento.rutinas:
+        alias = f" (alias: {', '.join(r.alias)})" if r.alias else ""
+        lineas.append(f"- Rutina {r.nombre}{alias}: {r.pasos}")
+    return "\n".join(lineas)
+
+
+def componer_system_prompt_v4(prompt: str, proyectos_md: str) -> str:
+    """Prompt principal + favoritos compactos (V4). Lo usan la app, el eval y la prueba de
+    capacidad con el conocimiento de la V4."""
+    return f"{prompt.strip()}\n\n<favoritos>\n{favoritos_compactos(proyectos_md)}\n</favoritos>"
 
 
 def componer_system_prompt(prompt: str, proyectos: str, acciones: str,
@@ -192,11 +233,22 @@ class Agente:
         self.motor = motor
         self._system = system_prompt
         self._acciones = acciones
-        # Las 5 herramientas, definidas una vez en acciones.py; cada motor las traduce.
+        # Las herramientas de acciones.py (V4: listar_acciones y ejecutar_accion, generadas del
+        # catálogo); cada motor las traduce.
         self._herramientas = acciones.herramientas()
         self._mensajes: list[dict[str, Any]] = []
         # Errores del motor (sin conexión, límites, clave...): el eval los separa de las respuestas.
         self.errores_motor: list[str] = []
+        # La última respuesta mostrada al usuario: la puerta mira si tenía un Plan.
+        self._ultima_respuesta: str | None = None
+        # La caducidad del «sí» no cuenta lo que el motor espera por su cuenta (pausa entre
+        # peticiones y reintentos).
+        puerta = getattr(acciones, "puerta", None)
+        if puerta is not None:
+            puerta.reloj = self._reloj_de_permisos
+
+    def _reloj_de_permisos(self) -> float:
+        return time.monotonic() - float(getattr(self.motor, "segundos_esperados", 0.0) or 0.0)
 
     # Datos del motor para el banner y el eval (nunca la clave).
     @property
@@ -241,6 +293,15 @@ class Agente:
         return await en_hilo(self._acciones.ejecutar, nombre, argumentos)
 
     async def enviar(self, texto: str) -> str:
+        respuesta = await self._enviar(texto)
+        self._ultima_respuesta = respuesta
+        return respuesta
+
+    async def _enviar(self, texto: str) -> str:
+        # Solo el texto que escribe el usuario llega a la puerta como turno: nunca un resultado.
+        nuevo_turno = getattr(self._acciones, "nuevo_turno", None)
+        if nuevo_turno is not None:
+            nuevo_turno(texto, self._ultima_respuesta)
         self._mensajes.append({"rol": "usuario", "texto": texto})
         textos: list[str] = []
 
@@ -267,7 +328,7 @@ class Agente:
                         "rol": "herramienta",
                         "id": llamada.id,
                         "nombre": llamada.nombre,
-                        "texto": resultado.texto,
+                        "texto": envolver_datos(resultado.texto),
                         "es_error": resultado.es_error,
                     })
                 continue

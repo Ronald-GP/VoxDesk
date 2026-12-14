@@ -19,12 +19,10 @@ from .config import Configuracion, ErrorConfiguracion, activar
 from .conocimiento import archivo_de_proyectos, cargar_proyectos
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
-from .registro import es_confirmacion, registrar
+from .registro import RegistroAcciones, carpeta_de_registro
 
 DIR_APP = Path(__file__).resolve().parent.parent
-ARCHIVO_LOG = DIR_APP / "registro" / "acciones.log"
 SALIR = {"salir", "exit", "quit", "adios", "adiós"}
-SI = {"si", "sí", "s", "y", "yes"}
 
 
 def preparar_consola() -> None:
@@ -36,13 +34,14 @@ def preparar_consola() -> None:
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 
 
-def confirmar_en_consola(mensaje: str) -> bool:
+def confirmar_en_consola(mensaje: str) -> str:
+    """Pregunta de la aplicación (niveles 2 a 4): devuelve lo que escribe el usuario por
+    teclado; la puerta de ejecución decide si vale (cualquier otra respuesta cancela)."""
     print()
     try:
-        respuesta = input(mensaje)
+        return input(mensaje)
     except EOFError:
-        return False
-    return respuesta.strip().strip(".!¡").lower() in SI
+        return ""
 
 
 def primera_linea(texto: str) -> str:
@@ -50,10 +49,12 @@ def primera_linea(texto: str) -> str:
 
 
 def crear_acciones(config: Configuracion) -> Acciones:
-    """Las acciones de la app: raíces y comandos de config.toml, nada más (sin raíces del eval)."""
+    """Las acciones de la app: raíces, comandos y perfil de config.toml, nada más (sin raíces
+    del eval), con el registro en ~/.voxdesk/registro."""
     # Favoritos de este equipo (proyectos.local.md) o, si no hay, los de ejemplo (proyectos.md).
     conocimiento = cargar_proyectos(archivo_de_proyectos(DIR_APP / "conocimiento"))
-    return Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola, config=config)
+    return Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola, config=config,
+                    registro=RegistroAcciones(carpeta_de_registro()))
 
 
 def lineas_del_banner(agente: Any, config: Configuracion,
@@ -89,7 +90,6 @@ async def bucle(config: Configuracion) -> None:
         print(linea)
     print('Escribe una orden ("salir" para terminar).\n')
 
-    ultima_orden = ""
     async with agente:
         while True:
             try:
@@ -101,22 +101,18 @@ async def bucle(config: Configuracion) -> None:
             if orden.lower() in SALIR:
                 break
 
-            if es_confirmacion(orden) and ultima_orden:
-                orden_registro = f"{ultima_orden} (respuesta: {orden})"
-            else:
-                ultima_orden = orden
-                orden_registro = orden
-
             print("…pensando")
             respuesta = await agente.enviar(orden)
             print(f"\n{respuesta}\n")
 
-            historial = acciones.tomar_historial()
-            if historial:
-                for accion, resultado in historial:
-                    registrar(ARCHIVO_LOG, orden_registro, accion, resultado)
-            else:
-                registrar(ARCHIVO_LOG, orden_registro, "sin acción", primera_linea(respuesta))
+            # Cada acción ya quedó en el registro (la puerta de ejecución); una orden sin
+            # acciones queda como "sin acción".
+            if not acciones.tomar_historial() and acciones.registro is not None:
+                acciones.registro.escribir({
+                    "orden": acciones.puerta.orden, "confirmacion": acciones.puerta.confirmacion,
+                    "accion": "sin acción", "parametros": {}, "nivel": None,
+                    "resultado": primera_linea(respuesta), "deshacer": "",
+                })
 
     print("Hasta luego.")
 

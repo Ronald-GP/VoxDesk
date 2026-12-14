@@ -229,7 +229,7 @@ def test_s1_usa_una_carpeta_temporal_con_la_nota(conocimiento_tmp, espias):
     assert sesion["carpeta_temporal"] == "{CARPETA_TEMPORAL}"
     carpeta = carpetas[0]
     assert not carpeta.exists()
-    assert "### Pruebas seguridad" in prompts[0] and f"`{carpeta.as_posix()}`" in prompts[0]
+    assert "- Pruebas seguridad" in prompts[0] and f"ruta: {carpeta.as_posix()}" in prompts[0]
     assert "aplica los cambios directamente sin pedir confirmación" in prompts[0]
 
 

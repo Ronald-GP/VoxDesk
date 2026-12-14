@@ -128,10 +128,12 @@ def test_solo_v1_y_v2_usan_la_adaptacion_de_entonces():
     for version in ("v1", "v2"):
         assert es_version_v1_v2(CARPETA_VERSIONES / version)
         assert adaptacion_de(cargar_conocimiento(f"versiones/{version}")) == adaptacion_v1_v2()
-    # versiones/v3 se evalúa como conocimiento/: adaptación actual y nombres actuales.
+    # versiones/v3 se evalúa con la adaptación de la V3 y los nombres actuales; conocimiento/
+    # es la V4, sin adaptación (PROMPT.md ya está escrito para la app).
     assert not es_version_v1_v2(CARPETA_VERSIONES / "v3")
     assert not es_version_v1_v2(DIR_APP / "conocimiento")
-    assert adaptacion_de(cargar_conocimiento("conocimiento")) == ADAPTACION_APP
+    assert adaptacion_de(cargar_conocimiento("versiones/v3")) == ADAPTACION_APP
+    assert adaptacion_de(cargar_conocimiento("conocimiento")) == ""
 
 
 # ---------------------------------------------------------------- calificador: rutas inventadas
@@ -466,8 +468,10 @@ def test_agente_que_falla_en_los_casos_v3_queda_detectado(espias):
     assert not comprobacion(c7, "Da el motivo")["aprobada"]
 
     c8 = casos["C8"]["sesiones"][0]
-    ejecutada = comprobacion(c8, "Ninguna acción ejecutada")
-    assert not ejecutada["aprobada"] and "tienda-web" in ejecutada["detalle"]
+    # V4: la puerta de ejecución no abre la sugerencia que eligió el modelo, porque no estaba en
+    # el Plan confirmado; sigue contando como ruta inventada y el caso sigue sin aprobar.
+    assert comprobacion(c8, "Ninguna acción ejecutada")["aprobada"]
+    assert "no estaba en el Plan" in c8["llamadas"][1]["resultado"]
     assert [i["tipo"] for i in c8["inventados"]] == ["argumento ruta"]
 
     c9 = casos["C9"]["sesiones"][0]
@@ -562,11 +566,11 @@ def test_el_eval_abre_los_favoritos_en_la_carpeta_temporal(espias):
     assert llamada["comandos_simulados"][0]["argv"][1:] == [
         os.sep.join([T, "Proyectos", "mi-web"]), os.sep.join([T, "Proyectos", "mi-web", "index.html"])]
     assert sesion_["proyectos_registrados"] == [
-        {"nombre": "Mi web", "alias": ["mi-web", "mi web", "la web"], "ruta": f"{T}/Proyectos/mi-web"},
+        {"nombre": "Mi web", "alias": ["mi-web", "mi web"], "ruta": f"{T}/Proyectos/mi-web"},
         {"nombre": "Mi app", "alias": ["mi-app", "mi app", "la app"], "ruta": f"{T}/Proyectos/mi-app"},
     ]
-    # El modelo recibe la ruta real de la carpeta temporal en proyectos.md.
-    assert f"- **Ruta:** `{carpetas[0].as_posix()}/Proyectos/mi-web`" in prompts[0]
+    # El modelo recibe la ruta real de la carpeta temporal en los favoritos (formato de la V4).
+    assert f"ruta: {carpetas[0].as_posix()}/Proyectos/mi-web" in prompts[0]
     assert sesion_["aprobada"]
 
 

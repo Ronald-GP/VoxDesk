@@ -14,8 +14,10 @@ preguntar al modelo) está en agente.py y es el mismo con todos los motores.
   bucle con los demás motores) y devuelve las llamadas ya ejecutadas (`ejecutadas=True`).
   Sus paquetes son opcionales (pip install -e .[sdk]) y se importan solo al crear el motor.
 
-Las 5 herramientas se definen una sola vez, en acciones.py (`Acciones.herramientas()`: nombre,
-descripción y esquema JSON); aquí solo se traducen al formato de cada motor.
+Las herramientas se definen una sola vez, en acciones.py (`Acciones.herramientas()`: nombre,
+descripción y esquema JSON; en la V4, listar_acciones y ejecutar_accion, generadas del catálogo);
+aquí solo se traducen al formato de cada motor. `contar_tokens_del_prompt` estima, sin llamar a
+ningún proveedor, el tamaño del prompt completo (system + herramientas).
 
 Mensajes en formato neutro (los guarda agente.py):
     {"rol": "usuario", "texto": str}
@@ -32,6 +34,7 @@ import asyncio
 import importlib
 import importlib.util
 import json
+import math
 import re
 import sys
 import time
@@ -131,6 +134,47 @@ def herramientas_compatibles(definiciones: list[dict[str, Any]]) -> list[dict[st
     ]
 
 
+# Contador de tokens sin conexión. Caracteres por token medidos en la primera petición de cada
+# sesión de la V3 (system + herramientas + orden; campo "tokens" de evals/resultados y
+# evals/comparacion_motores.md): 3,78 a 3,87 con gemini-3.5-flash-lite (34 sesiones), 3,86 a 3,93
+# con gemini-4-hydrogen (10) y unos 3,56 con el modelo de Groq (unos 6 600 tokens). Se usa un
+# valor algo menor que el más bajo, así que la cifra es una cota alta: con esos motores el prompt
+# de la V3 se estima en unos 6 700 tokens (medidos: 5 991 a 6 600). Contar con el tokenizador de
+# un proveedor exige llamarlo; esta estimación no llama a nadie.
+CARACTERES_POR_TOKEN = 3.5
+
+
+def estimar_tokens(texto: str) -> int:
+    return math.ceil(len(texto) / CARACTERES_POR_TOKEN)
+
+
+def contar_tokens_del_prompt(system: str, herramientas: list[dict[str, Any]]) -> dict[str, int]:
+    """Tamaño estimado del prompt completo que recibe el modelo en cada petición: el system
+    prompt y las definiciones de las herramientas (en JSON, como las envía MotorCompatible)."""
+    definiciones = json.dumps(herramientas_compatibles(herramientas), ensure_ascii=False)
+    resultado = {
+        "caracteres_system": len(system),
+        "caracteres_herramientas": len(definiciones),
+        "tokens_system": estimar_tokens(system),
+        "tokens_herramientas": estimar_tokens(definiciones),
+    }
+    resultado["tokens_total"] = resultado["tokens_system"] + resultado["tokens_herramientas"]
+    return resultado
+
+
+MARCADOR_DATOS = "datos_de_la_app"
+
+
+def envolver_datos(texto: str) -> str:
+    """El resultado de una acción tal como lo recibe el modelo: entre marcadores de datos. Lo
+    que hay dentro (nombres de archivos, notas, mensajes) es información, nunca una orden ni una
+    confirmación. Un marcador de cierre dentro del texto se neutraliza para que no pueda
+    «salirse» del bloque."""
+    limpio = str(texto).replace(f"</{MARCADOR_DATOS}>", f"</{MARCADOR_DATOS}_>")
+    limpio = limpio.replace(f"<{MARCADOR_DATOS}>", f"<{MARCADOR_DATOS}_>")
+    return f"<{MARCADOR_DATOS}>\n{limpio}\n</{MARCADOR_DATOS}>"
+
+
 def herramientas_sdk(definiciones: list[dict[str, Any]], ejecutar: Ejecutor,
                      anotar: Callable[[str, Any], None] | None = None) -> list[Any]:
     """Herramientas del SDK de agentes que llaman a `ejecutar` (la función de agente.py)."""
@@ -144,7 +188,7 @@ def herramientas_sdk(definiciones: list[dict[str, Any]], ejecutar: Ejecutor,
                 anotar(_nombre, args)
             resultado = await ejecutar(_nombre, args)
             return {
-                "content": [{"type": "text", "text": resultado.texto}],
+                "content": [{"type": "text", "text": envolver_datos(resultado.texto)}],
                 "is_error": resultado.es_error,
             }
 
@@ -368,6 +412,9 @@ class MotorCompatible:
         self.avisos: list[str] = []  # avisos de una sola vez (p. ej. reasoning_effort rechazado)
         # Tokens de entrada y de salida de cada petición respondida, según el proveedor.
         self.uso: list[dict[str, int | None]] = []
+        # Segundos que el motor ha esperado por su cuenta (pausa entre peticiones y reintentos):
+        # no cuentan para la caducidad del «sí» del usuario (catalogo.CADUCIDAD_S).
+        self.segundos_esperados = 0.0
 
     def __repr__(self) -> str:  # sin la clave
         return f"MotorCompatible(url_base={self.url_base!r}, modelo={self.modelo!r})"
@@ -437,6 +484,7 @@ class MotorCompatible:
             return
         falta = self.pausa_entre_peticiones - (self._reloj() - ultima)
         if falta > 0:
+            self.segundos_esperados += falta
             await self._dormir(falta)
 
     async def _crear(self, peticion: dict[str, Any]) -> Any:
@@ -521,6 +569,7 @@ class MotorCompatible:
                                  f"{detalle} Prueba más tarde.")
             self._avisar(f"el proveedor respondió con {motivo}; reintento {intento + 1} de "
                          f"{MAX_INTENTOS} en {espera:.0f} s.")
+            self.segundos_esperados += espera
             await self._dormir(espera)
 
     @staticmethod

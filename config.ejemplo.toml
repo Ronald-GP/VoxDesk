@@ -14,8 +14,10 @@ nombre_usuario = "Tu nombre"
 # Carpetas dentro de las cuales VOX Desk puede abrir carpetas, archivos y proyectos. Si la lista
 # está vacía o no existe, solo tu carpeta personal. Al cargar se descartan, con un aviso, las
 # que no existen, la raíz de una unidad (C:/) y las de sistema o protegidas (Windows, Program
-# Files, ProgramData, AppData, .ssh...). Dentro de cada raíz, AppData y las carpetas de
-# credenciales (.ssh, .gnupg, .aws, .azure, .docker, .kube) nunca se abren.
+# Files, ProgramData, AppData, .ssh...). Dentro de cada raíz nunca se abren las carpetas
+# protegidas (AppData, .ssh, .gnupg, .aws, .azure, .docker, .kube, .config, .git, .voxdesk y las
+# del sistema), el inicio automático de Windows, la Bóveda personal de OneDrive ni los perfiles
+# de los navegadores; tampoco archivos de credenciales o claves (.env, id_rsa, *.pem, *.kdbx...).
 raices_permitidas = [
     "~",
     "D:/Proyectos",
@@ -28,6 +30,15 @@ comando_editor = "code"
 # los cambios antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
 comando_asistente = "claude"
 argumentos_asistente = ["--permission-mode", "plan"]
+
+# Perfil: qué acciones permite VOX Desk según su nivel de riesgo (README, «Perfiles y
+# confirmaciones»). Solo se cambia aquí: ninguna orden ni acción puede cambiarlo.
+#   lectura   nivel 0: solo consultar (favoritos, qué hice hoy)
+#   estandar  niveles 0 a 2: además abrir cosas e iniciar el asistente de código (por defecto)
+#   completo  niveles 0 a 3: además acciones con vista previa y «confirmo» escrito
+#   admin     niveles 0 a 4: además acciones con permisos de administrador (todavía no hay)
+# Un valor que no es ninguno de estos deja VOX Desk en "lectura", con un aviso.
+perfil = "estandar"
 
 # Modelo y esfuerzo si la sección [motor] no los define (configuraciones anteriores a [motor];
 # con el proveedor sdk). Si .env define VOXDESK_MODELO o VOXDESK_ESFUERZO, esos valores tienen

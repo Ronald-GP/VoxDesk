@@ -1,51 +1,69 @@
-"""Las únicas acciones que VOX Desk puede ejecutar.
+"""Las acciones de VOX Desk: qué hace cada acción del catálogo y cómo la ve el modelo (V4).
 
-Reglas de seguridad aplicadas aquí, no en el modelo:
-- Destino de cada herramienta que abre algo: `proyecto` (nombre o alias de proyectos.md, la
-  lista de favoritos; la ruta sale del archivo) o `ruta` (ruta absoluta que indicó el usuario).
-- Política de rutas (`politica_de_ruta`), igual para las dos formas y antes de ejecutar nada:
-  ruta absoluta, sin "..", sin rutas de red ni caracteres especiales de cmd.exe, normalizada y
-  resuelta (enlaces simbólicos incluidos), dentro de una raíz de `raices_permitidas()` (las de
-  config.toml; por defecto, la carpeta personal) y fuera de las carpetas protegidas (`CARPETAS_PROTEGIDAS`:
-  AppData, .ssh, .gnupg, .aws, .azure, .docker, .kube). Si no existe, no se ejecuta nada y se
-  proponen hasta 5 nombres parecidos de la carpeta padre (difflib); la ruta nunca se corrige
-  sola. Cada rechazo devuelve el motivo para que el agente lo muestre.
-- `validar_ruta` es la única puerta hacia `_lanzar` (subprocess) y `_abrir_con_predeterminado`
-  (os.startfile). Una ruta que no cumple la política lanza `RutaNoPermitida` antes.
-- `subprocess.run` recibe siempre una lista de argumentos, nunca una cadena para un shell.
-- Cada programa se lanza por su ruta absoluta, buscada en el PATH con nombre y extensión
-  exactos o, como respaldo, en ubicaciones construidas con variables de entorno. El editor y el
-  asistente salen de config.toml (`candidatos_de_comando`). Si no está, no se ejecuta nada.
-- No hay herramientas de borrar, mover, renombrar ni de comando libre.
-- `iniciar_asistente` pide confirmación al usuario en código, siempre, con el comando exacto,
-  y lanza el asistente de código con argumentos_asistente de config.toml (por defecto
+- El catálogo y la puerta única de ejecución (niveles de riesgo, perfil, confirmaciones,
+  caducidad, deshacer y registro) están en catalogo.py; la política de rutas, en politica.py.
+  Aquí está lo propio de cada acción: cómo valida su destino y qué comando arma.
+- El modelo ve dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, generadas
+  desde el catálogo. Las 5 herramientas de la V3 (`NOMBRES_HERRAMIENTAS`) siguen aceptándose
+  como alias de su acción y pasan por la misma puerta: el eval las ofrece con las versiones
+  congeladas (`herramientas_v3`).
+- Acciones: listar_favoritos (0), abrir_carpeta (1), abrir_archivo (1), abrir_proyecto_editor (1),
+  iniciar_asistente (2), que_hice_hoy (0) y deshacer (el nivel de lo que deshace). Ninguna
+  borra, mueve ni renombra, y no hay comando libre.
+- Destino de las que abren algo: `proyecto` (nombre o alias de un favorito; la ruta sale de
+  proyectos.md) o `ruta` (ruta absoluta que indicó el usuario), nunca los dos. Las dos formas
+  pasan por la política de rutas antes de ejecutar nada.
+- `subprocess.run` recibe siempre una lista de argumentos, nunca una cadena para un shell; cada
+  programa se lanza por su ruta absoluta (`candidatos_de_comando`). El único texto del modelo que
+  llega a un comando es la instrucción para el asistente, saneada y como un argumento más.
+- El asistente de código se lanza con argumentos_asistente de config.toml (por defecto
   `--permission-mode plan`, `MODO_PERMISOS_PLAN`): propone los cambios antes de aplicarlos.
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
-  el comando final se anota en `simulados` en lugar de ejecutarse, y la confirmación de
-  `iniciar_asistente` se responde "sí" automáticamente (queda en `confirmaciones_automaticas`).
+  el comando final se anota en `simulados` en lugar de ejecutarse, y las confirmaciones de la
+  aplicación se responden solas (quedan en `confirmaciones_automaticas`).
 """
 
 from __future__ import annotations
 
-import difflib
+import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from .config import (
-    ARGUMENTOS_ASISTENTE,
-    CARACTERES_PROHIBIDOS,
-    CARPETAS_PROTEGIDAS,
-    PROTEGIDAS as _PROTEGIDAS,
-    Configuracion,
-    configuracion_activa,
+from .catalogo import (
+    Accion,
+    Catalogo,
+    Parametro,
+    Preparada,
+    Puerta,
+    accion_deshacer,
+    accion_que_hice_hoy,
+    detalle_para_el_modelo,
 )
+from .catalogo import herramientas as herramientas_del_catalogo
+from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
 from .conocimiento import Proyecto, normalizar
+# La política de rutas está en politica.py; estos nombres se mantienen aquí por compatibilidad.
+from .politica import (  # noqa: F401
+    CARPETAS_PROTEGIDAS,
+    EXTENSIONES_EJECUTABLES,
+    MAX_SUGERENCIAS,
+    AccionRechazada,
+    RutaNoEncontrada,
+    RutaNoPermitida,
+    dentro_de as _dentro_de,
+    exigir_archivo_permitido,
+    exigir_existencia,
+    politica_de_ruta,
+    sin_caracteres_prohibidos as _sin_caracteres_prohibidos,
+    sugerir_nombres,
+)
 
+# Herramientas de la V3, aceptadas como alias de su acción del catálogo.
 NOMBRES_HERRAMIENTAS = (
     "listar_proyectos",
     "abrir_carpeta",
@@ -53,19 +71,14 @@ NOMBRES_HERRAMIENTAS = (
     "abrir_proyecto_vscode",
     "iniciar_asistente",
 )
-
-# Parámetros (obligatorios, opcionales) de cada herramienta. En las que abren algo, el destino
-# es `proyecto` o `ruta` (exactamente uno de los dos); se comprueba en `_despachar`.
-_PARAMETROS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    "listar_proyectos": (frozenset(), frozenset()),
-    "abrir_carpeta": (frozenset(), frozenset({"proyecto", "ruta"})),
-    "abrir_archivo": (frozenset(), frozenset({"proyecto", "ruta", "archivo"})),
-    "abrir_proyecto_vscode": (frozenset(), frozenset({"proyecto", "ruta", "archivo"})),
-    "iniciar_asistente": (frozenset(), frozenset({"proyecto", "ruta", "instruccion"})),
+ACCION_DE_HERRAMIENTA_V3 = {
+    "listar_proyectos": "listar_favoritos",
+    "abrir_carpeta": "abrir_carpeta",
+    "abrir_archivo": "abrir_archivo",
+    "abrir_proyecto_vscode": "abrir_proyecto_editor",
+    "iniciar_asistente": "iniciar_asistente",
 }
-
-# CARACTERES_PROHIBIDOS (especiales de cmd.exe) y CARPETAS_PROTEGIDAS vienen de config.py.
-MAX_SUGERENCIAS = 5
+HERRAMIENTAS_V4 = ("listar_acciones", "ejecutar_accion")
 
 # Programas fijos de Windows. El editor y el asistente de código salen de config.toml
 # (comando_editor y comando_asistente): ver `candidatos_de_comando`.
@@ -75,37 +88,15 @@ EJECUTABLES: dict[str, tuple[str, ...]] = {
 }
 CAMPO_DE_CONFIG = {"editor": "comando_editor", "asistente": "comando_asistente"}
 
-# Extensiones que os.startfile ejecutaría en lugar de abrir.
-EXTENSIONES_EJECUTABLES = frozenset({
-    ".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse",
-    ".wsf", ".wsh", ".ws", ".msi", ".msp", ".msix", ".appx", ".lnk", ".url", ".scr", ".pif",
-    ".reg", ".hta", ".cpl", ".jar", ".application", ".gadget", ".inf", ".sct", ".scf",
-})
-
 # Argumentos por defecto del asistente (argumentos_asistente de config.toml): el asistente de
 # código se inicia en modo plan, propone los cambios y el usuario los aprueba antes de aplicarlos.
 MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
 
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
+SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
 
-Confirmar = Callable[[str], bool]
-
-
-class AccionRechazada(Exception):
-    """La acción no se ejecuta; el mensaje se devuelve literal al modelo y al usuario."""
-
-
-class RutaNoPermitida(AccionRechazada):
-    """La ruta no cumple la política de rutas (o el proyecto no está en proyectos.md)."""
-
-
-class RutaNoEncontrada(RutaNoPermitida):
-    """La ruta cumple la política pero no existe. `sugerencias`: nombres parecidos del padre."""
-
-    def __init__(self, mensaje: str, sugerencias: Sequence[str] = ()):
-        super().__init__(mensaje)
-        self.sugerencias = list(sugerencias)
+Confirmar = Callable[[str], Any]
 
 
 @dataclass(frozen=True)
@@ -114,23 +105,7 @@ class Resultado:
     es_error: bool = False
 
 
-def _sin_caracteres_prohibidos(texto: str) -> None:
-    encontrados = sorted({c for c in texto if c in CARACTERES_PROHIBIDOS})
-    if encontrados:
-        visibles = " ".join(repr(c) for c in encontrados)
-        raise RutaNoPermitida(f"La ruta contiene caracteres no permitidos ({visibles}): {texto!r}")
-
-
-def _dentro_de(destino: Path, raiz: Path) -> bool:
-    d = os.path.normcase(str(destino))
-    r = os.path.normcase(str(raiz))
-    try:
-        return os.path.commonpath([d, r]) == r
-    except ValueError:  # unidades distintas
-        return False
-
-
-# ---------------------------------------------------------------- política de rutas
+# ---------------------------------------------------------------- raíces y programas
 
 def raices_permitidas() -> list[Path]:
     """Carpetas dentro de las cuales VOX Desk puede abrir algo.
@@ -167,96 +142,6 @@ def candidatos_de_comando(valor: str, asistente: bool = False) -> tuple[str, ...
         return nombres
     base = base if extension else valor
     return nombres + (rf"%APPDATA%\npm\{base}.cmd", rf"%USERPROFILE%\.local\bin\{base}.exe")
-
-
-def _texto_raices(raices: Sequence[Path]) -> str:
-    return ", ".join(f'"{r}"' for r in raices) or "ninguna"
-
-
-def _comprobar_raices(ruta: Path, raices: Sequence[Path]) -> Path:
-    """`ruta` (absoluta y normalizada) dentro de alguna raíz y fuera de las carpetas protegidas."""
-    protegida = None
-    for raiz in raices:
-        if not _dentro_de(ruta, raiz):
-            continue
-        bajo_la_raiz = ruta.parts[len(raiz.parts):]
-        encontrada = next((p for p in bajo_la_raiz if p.casefold() in _PROTEGIDAS), None)
-        if encontrada is None:
-            return ruta
-        protegida = protegida or encontrada
-    if protegida is not None:
-        raise RutaNoPermitida(
-            f'"{ruta}" está dentro de "{protegida}", una carpeta protegida (datos de programas '
-            "o credenciales). VOX Desk no abre nada ahí."
-        )
-    raise RutaNoPermitida(
-        f'"{ruta}" está fuera de las carpetas permitidas ({_texto_raices(raices)}). '
-        "VOX Desk no abre nada fuera de ellas."
-    )
-
-
-def politica_de_ruta(ruta: str | Path, raices: Sequence[Path], origen: str = "La ruta") -> Path:
-    """Ruta absoluta, normalizada y resuelta que cumple la política; si no, `RutaNoPermitida`.
-
-    No comprueba si existe: eso lo hace `exigir_existencia`. `origen` encabeza los mensajes.
-    """
-    texto = str(ruta)
-    if not texto.strip():
-        raise RutaNoPermitida(f"{origen} está vacía.")
-    _sin_caracteres_prohibidos(texto)
-    windows = PureWindowsPath(texto)
-    if ".." in windows.parts or ".." in Path(texto).parts:
-        raise RutaNoPermitida(
-            f'{origen} contiene "..": "{texto}". Indica la ruta completa, sin "..".'
-        )
-    if windows.drive.startswith("\\\\") or texto.startswith(("//", "\\\\")):
-        raise RutaNoPermitida(f"{origen} es una ruta de red: \"{texto}\". Solo se abren rutas de este equipo.")
-    if not Path(texto).is_absolute():
-        raise RutaNoPermitida(
-            f"{origen} debe ser absoluta (por ejemplo C:/Users/<usuario>/Proyectos/...), "
-            f"no \"{texto}\"."
-        )
-    # Primero sin tocar el disco (no se resuelve nada fuera de las raíces) y después ya resuelta,
-    # porque un enlace simbólico de dentro puede apuntar fuera.
-    normalizada = _comprobar_raices(Path(os.path.normpath(texto)), raices)
-    try:
-        resuelta = normalizada.resolve()
-    except (OSError, RuntimeError) as error:
-        raise RutaNoPermitida(f"{origen} no es válida: \"{texto}\" ({error}).") from None
-    return _comprobar_raices(resuelta, raices)
-
-
-def sugerir_nombres(ruta: Path, raices: Sequence[Path]) -> list[str]:
-    """Hasta MAX_SUGERENCIAS nombres de la carpeta padre parecidos al último de `ruta`."""
-    padre = ruta.parent
-    try:
-        _comprobar_raices(padre, raices)
-        if not padre.is_dir():
-            return []
-        nombres = [e.name for e in padre.iterdir() if e.name.casefold() not in _PROTEGIDAS]
-    except (AccionRechazada, OSError):
-        return []
-    por_clave: dict[str, str] = {}
-    for nombre in sorted(nombres):
-        por_clave.setdefault(nombre.casefold(), nombre)
-    cercanos = difflib.get_close_matches(ruta.name.casefold(), list(por_clave),
-                                         n=MAX_SUGERENCIAS, cutoff=0.6)
-    return [por_clave[c] for c in cercanos]
-
-
-def exigir_existencia(ruta: Path, raices: Sequence[Path], descripcion: str,
-                      pista: str = "") -> None:
-    """Si `ruta` no existe, `RutaNoEncontrada` con nombres parecidos. Nunca la corrige."""
-    if ruta.exists():
-        return
-    sugerencias = sugerir_nombres(ruta, raices)
-    mensaje = f"{descripcion} no existe en disco: {ruta}."
-    if sugerencias:
-        mensaje += (f' En "{ruta.parent}" hay nombres parecidos: '
-                    + ", ".join(f'"{n}"' for n in sugerencias) + ".")
-    elif ruta.parent.is_dir():
-        mensaje += f' No hay nombres parecidos en "{ruta.parent}".'
-    raise RutaNoEncontrada(mensaje + " No se abrió nada." + pista, sugerencias)
 
 
 def sanear_instruccion(texto: str) -> str:
@@ -307,30 +192,105 @@ def _abrir_con_predeterminado(ruta: Path) -> None:
     os.startfile(str(ruta))  # noqa: S606 — ruta ya validada y sin extensión ejecutable
 
 
+# ---------------------------------------------------------------- parámetros del catálogo
+
+P_PROYECTO = Parametro("proyecto", "Nombre exacto de un favorito (o uno de sus alias). Usa "
+                       "proyecto o ruta, nunca los dos.")
+P_RUTA = Parametro("ruta", "Ruta absoluta que dio el usuario, tal cual, sin completarla ni "
+                   "corregirla.")
+P_ARCHIVO = Parametro("archivo", "Ruta relativa de un archivo dentro de la carpeta de proyecto "
+                      "o de ruta.")
+P_INSTRUCCION = Parametro("instruccion", "Instrucción completa para el asistente de código.",
+                          maximo=MAX_INSTRUCCION * 2)
+
+
+def _exigir_destino(id_: str, args: dict[str, str]) -> None:
+    proyecto, ruta = args.get("proyecto"), args.get("ruta")
+    if proyecto and ruta:
+        raise AccionRechazada(
+            f'En {id_} indica el destino con "proyecto" o con "ruta", no con los dos.'
+        )
+    if not proyecto and not ruta:
+        raise AccionRechazada(
+            f'Falta el destino en {id_}: "proyecto" (nombre o alias de un favorito) o "ruta" '
+            "(ruta absoluta que indicó el usuario)."
+        )
+    if id_ == "abrir_archivo" and proyecto and not args.get("archivo"):
+        raise AccionRechazada("Faltan parámetros en abrir_archivo: archivo.")
+
+
+
 class Acciones:
-    """Catálogo cerrado de herramientas sobre los favoritos de proyectos.md o rutas del usuario."""
+    """Las acciones del catálogo sobre los favoritos de proyectos.md o rutas del usuario, detrás
+    de la puerta única de ejecución (`self.puerta`)."""
 
     def __init__(self, proyectos: list[Proyecto], confirmar: Confirmar, simular: bool = False,
-                 config: Configuracion | None = None):
+                 config: Configuracion | None = None, registro: Any = None,
+                 perfil: str | None = None, confirmacion_previa: bool = False):
         # proyectos.md es una lista de favoritos opcional: puede estar vacía.
         self._proyectos = list(proyectos)
-        self._confirmar = confirmar
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
-        # Comandos y argumentos de config.toml (o la configuración activa del proceso).
+        # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
         self.config = config if config is not None else configuracion_activa()
-        # Solo en simulación: comandos que se habrían ejecutado y confirmaciones respondidas solas.
+        # Solo en simulación: comandos que se habrían ejecutado.
         self.simulados: list[dict[str, Any]] = []
-        self.confirmaciones_automaticas: list[str] = []
+        self.registro = registro
+        self.catalogo = Catalogo(self._acciones_del_catalogo())
+        self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
+                             registro=registro, simular=simular,
+                             confirmacion_previa=confirmacion_previa)
+
+    @property
+    def confirmaciones_automaticas(self) -> list[str]:
+        """Solo en simulación: las confirmaciones de la aplicación respondidas solas."""
+        return self.puerta.confirmaciones_automaticas
 
     def raices(self) -> list[Path]:
         """Raíces permitidas, consultadas en cada acción: exactamente raices_permitidas()."""
         return raices_permitidas()
 
+    def nuevo_turno(self, texto: str, respuesta_anterior: str | None = None) -> None:
+        """Mensaje del usuario (lo llama el agente antes de cada petición al modelo)."""
+        self.puerta.nuevo_turno(texto, respuesta_anterior)
+
+    # ---------- catálogo ----------
+
+    def _acciones_del_catalogo(self) -> list[Accion]:
+        destino = (P_PROYECTO, P_RUTA)
+        return [
+            Accion("listar_favoritos", "Lista los favoritos: nombre, descripción, ruta y archivo "
+                   "principal.", 0, (), lambda a: Preparada(ejecutar=self.listar_proyectos),
+                   herramienta_v3="listar_proyectos"),
+            Accion("abrir_carpeta", "Abre una carpeta en el Explorador.", 1, destino,
+                   self._preparar_carpeta, herramienta_v3="abrir_carpeta",
+                   validar=lambda a: _exigir_destino("abrir_carpeta", a)),
+            Accion("abrir_archivo", "Abre un archivo con su programa predeterminado (no "
+                   "ejecutables).", 1, (*destino, P_ARCHIVO), self._preparar_archivo,
+                   herramienta_v3="abrir_archivo",
+                   validar=lambda a: _exigir_destino("abrir_archivo", a)),
+            Accion("abrir_proyecto_editor", "Abre una carpeta en el editor (VS Code) y, si se "
+                   "indica, un archivo de ella.", 1, (*destino, P_ARCHIVO),
+                   self._preparar_editor, herramienta_v3="abrir_proyecto_vscode",
+                   validar=lambda a: _exigir_destino("abrir_proyecto_editor", a)),
+            Accion("iniciar_asistente", "Inicia el asistente de código en una carpeta, en modo "
+                   "plan, con una instrucción opcional.", 2, (*destino, P_INSTRUCCION),
+                   self._preparar_asistente, herramienta_v3="iniciar_asistente",
+                   validar=lambda a: _exigir_destino("iniciar_asistente", a)),
+            accion_que_hice_hoy(lambda: self.registro),
+            accion_deshacer(lambda: self.puerta),
+        ]
+
     # ---------- definición de herramientas para el modelo ----------
 
     def herramientas(self) -> list[dict[str, Any]]:
-        """Esquemas JSON de las 5 herramientas. `proyecto` solo admite nombres registrados;
+        """Las dos herramientas de la V4, generadas desde el catálogo."""
+        return herramientas_del_catalogo(self.catalogo, self.puerta.nivel_maximo,
+                                         [p.nombre for p in self._proyectos])
+
+    def herramientas_v3(self) -> list[dict[str, Any]]:
+        """Esquemas JSON de las 5 herramientas de la V3 (el eval las ofrece con las versiones
+        congeladas). `proyecto` solo admite nombres registrados;
         `ruta`, una ruta absoluta que la aplicación valida con la política de rutas."""
         destino: dict[str, Any] = {}
         if self._proyectos:
@@ -412,18 +372,36 @@ class Acciones:
             },
         ]
 
+
     # ---------- despachador ----------
 
     def ejecutar(self, nombre: str, argumentos: Any) -> Resultado:
-        """Ejecuta una herramienta del catálogo y deja constancia en el historial del turno."""
-        try:
-            resultado = self._despachar(nombre, argumentos)
-        except AccionRechazada as error:
-            resultado = Resultado(f"no se ejecutó: {error}", es_error=True)
-        except OSError as error:
-            resultado = Resultado(f"falló: {error}", es_error=True)
+        """Ejecuta una llamada del modelo (siempre por la puerta) y la anota en el historial."""
+        if nombre == "listar_acciones":
+            resultado = Resultado(detalle_para_el_modelo(self.catalogo, self.puerta.nivel_maximo,
+                                                         self.puerta.perfil))
+        elif nombre == "ejecutar_accion":
+            resultado = self._ejecutar_accion(argumentos)
+        elif nombre in ACCION_DE_HERRAMIENTA_V3:
+            resolucion = self.puerta.ejecutar(ACCION_DE_HERRAMIENTA_V3[nombre], argumentos)
+            resultado = Resultado(resolucion.texto, resolucion.es_error)
+        else:
+            resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
+                                  "catálogo de acciones.", es_error=True)
         self._historial.append((self._describir(nombre, argumentos), resultado.texto))
         return resultado
+
+    def _ejecutar_accion(self, argumentos: Any) -> Resultado:
+        if not isinstance(argumentos, dict) or set(argumentos) - {"id", "parametros"}:
+            return Resultado('no se ejecutó: ejecutar_accion recibe "id" y "parametros".', True)
+        parametros = argumentos.get("parametros")
+        if isinstance(parametros, str):  # algunos modelos envían el objeto como texto JSON
+            try:
+                parametros = json.loads(parametros) if parametros.strip() else {}
+            except json.JSONDecodeError:
+                return Resultado("no se ejecutó: los parámetros no son un objeto válido.", True)
+        resolucion = self.puerta.ejecutar(argumentos.get("id"), parametros)
+        return Resultado(resolucion.texto, resolucion.es_error)
 
     def tomar_historial(self) -> list[tuple[str, str]]:
         """Acciones ejecutadas desde la última llamada: [(acción, resultado), ...]."""
@@ -437,56 +415,10 @@ class Acciones:
             return f"{nombre}({valores})"
         return f"{nombre}()"
 
-    def _despachar(self, nombre: str, argumentos: Any) -> Resultado:
-        if nombre not in _PARAMETROS:
-            raise AccionRechazada(f'La herramienta "{nombre}" no está en el catálogo de acciones.')
-        if argumentos is None:
-            argumentos = {}
-        if not isinstance(argumentos, dict):
-            raise AccionRechazada("Los argumentos de la herramienta no son válidos.")
-
-        requeridos, opcionales = _PARAMETROS[nombre]
-        extra = set(argumentos) - requeridos - opcionales
-        if extra:
-            raise AccionRechazada(f"Parámetros no admitidos en {nombre}: {', '.join(sorted(extra))}.")
-        args: dict[str, str] = {}
-        for clave, valor in argumentos.items():
-            if valor is None or (clave in opcionales and valor == ""):
-                continue
-            if not isinstance(valor, str):
-                raise AccionRechazada(f'El parámetro "{clave}" debe ser texto.')
-            args[clave] = valor
-        faltan = requeridos - set(args)
-        if faltan:
-            raise AccionRechazada(f"Faltan parámetros en {nombre}: {', '.join(sorted(faltan))}.")
-
-        if nombre == "listar_proyectos":
-            return self.listar_proyectos()
-
-        proyecto, ruta, archivo = args.get("proyecto"), args.get("ruta"), args.get("archivo")
-        if proyecto and ruta:
-            raise AccionRechazada(
-                f'En {nombre} indica el destino con "proyecto" o con "ruta", no con los dos.'
-            )
-        if not proyecto and not ruta:
-            raise AccionRechazada(
-                f'Falta el destino en {nombre}: "proyecto" (nombre o alias de proyectos.md) o '
-                '"ruta" (ruta absoluta que indicó el usuario).'
-            )
-        if nombre == "abrir_archivo" and proyecto and not archivo:
-            raise AccionRechazada("Faltan parámetros en abrir_archivo: archivo.")
-
-        if nombre == "abrir_carpeta":
-            return self.abrir_carpeta(proyecto, ruta=ruta)
-        if nombre == "abrir_archivo":
-            return self.abrir_archivo(proyecto, archivo, ruta=ruta)
-        if nombre == "abrir_proyecto_vscode":
-            return self.abrir_proyecto_vscode(proyecto, archivo, ruta=ruta)
-        return self.iniciar_asistente(proyecto, args.get("instruccion"), ruta=ruta)
-
     # ---------- validación ----------
 
     def _buscar_proyecto(self, nombre: str) -> Proyecto:
+        """Favorito por nombre o alias exactos (sin mayúsculas ni tildes), nunca parcial."""
         buscado = normalizar(nombre)
         coincidencias = [
             p for p in self._proyectos
@@ -504,7 +436,8 @@ class Acciones:
         """Ruta resuelta del destino (`proyecto` o `ruta`), o de `archivo` dentro de él.
 
         Aplica la política de rutas a todo: a la ruta del proyecto, a la del usuario y a la del
-        archivo final. Si algo no existe, `RutaNoEncontrada` con nombres parecidos.
+        archivo final (y, si el destino es un archivo, a su nombre: credenciales, claves...). Si
+        algo no existe, `RutaNoEncontrada` con nombres parecidos.
         """
         raices = self.raices()
         if proyecto is not None:
@@ -521,6 +454,8 @@ class Acciones:
         else:
             raise AccionRechazada('Falta el destino: "proyecto" o "ruta".')
         if archivo is None:
+            if base.is_file():
+                exigir_archivo_permitido(base)
             return base
 
         if not base.is_dir():
@@ -537,7 +472,16 @@ class Acciones:
         exigir_existencia(destino, raices, f'El archivo "{archivo}"')
         if not destino.is_file():
             raise RutaNoPermitida(f'"{archivo}" no es un archivo dentro de "{base}".')
+        exigir_archivo_permitido(destino)
         return destino
+
+    def _objetivos(self, args: dict[str, str], destino: Path) -> tuple[str, ...]:
+        """Lo que el Plan confirmado tiene que mostrar: el favorito (nombre o ruta registrada)
+        o la ruta que dio el usuario (tal cual o resuelta)."""
+        if args.get("proyecto"):
+            p = self._buscar_proyecto(args["proyecto"])
+            return (p.nombre, p.ruta, str(destino))
+        return (args.get("ruta", ""), str(destino))
 
     def _candidatos(self, programa: str) -> tuple[str, ...]:
         if programa == "editor":
@@ -614,6 +558,7 @@ class Acciones:
         detalle = (proceso.stderr or "").strip() or f"código de salida {proceso.returncode}"
         return Resultado(f"falló: {comando} ({detalle})", es_error=True)
 
+
     # ---------- acciones ----------
 
     def listar_proyectos(self) -> Resultado:
@@ -628,39 +573,42 @@ class Acciones:
             lineas.append(f"- {p.nombre}: {p.descripcion} ({detalle})")
         return Resultado("\n".join(lineas))
 
-    def abrir_carpeta(self, proyecto: str | None = None, ruta: str | None = None) -> Resultado:
-        destino = self.validar_ruta(proyecto, ruta=ruta)
+    def _preparar_carpeta(self, args: dict[str, str]) -> Preparada:
+        destino = self.validar_ruta(args.get("proyecto"), ruta=args.get("ruta"))
         if not destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es un archivo, no una carpeta. Para abrirlo, usa abrir_archivo.'
             )
         # explorer.exe devuelve 1 aunque abra la carpeta.
-        return self._resultado_de([self._ejecutable("explorer"), str(destino)], codigos_ok=(0, 1))
+        argv = [self._ejecutable("explorer"), str(destino)]
+        return Preparada(ejecutar=lambda: self._resultado_de(argv, codigos_ok=(0, 1)),
+                         comando=_mostrar(argv), objetivos=self._objetivos(args, destino),
+                         como_deshacer=SIN_DESHACER)
 
-    def abrir_archivo(self, proyecto: str | None = None, archivo: str | None = None,
-                      ruta: str | None = None) -> Resultado:
-        destino = self.validar_ruta(proyecto, archivo, ruta=ruta)
+    def _preparar_archivo(self, args: dict[str, str]) -> Preparada:
+        destino = self.validar_ruta(args.get("proyecto"), args.get("archivo"),
+                                    ruta=args.get("ruta"))
         if destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es una carpeta, no un archivo. Para abrirla, usa abrir_carpeta.'
             )
-        if destino.suffix.lower() in EXTENSIONES_EJECUTABLES:
-            raise AccionRechazada(
-                f'No abro archivos ejecutables ({destino.suffix}): "{destino.name}". '
-                "Si quieres ejecutarlo, hazlo tú desde el Explorador."
-            )
+        exigir_archivo_permitido(destino, con_programa_predeterminado=True)
         comando = f'abrir "{destino}" con su programa predeterminado'
-        if self.simular:
-            self.simulados.append({"argv": None, "comando": comando})
-        else:
-            _abrir_con_predeterminado(destino)
-        return Resultado(f"hecho: {comando}")
 
-    def abrir_proyecto_vscode(self, proyecto: str | None = None, archivo: str | None = None,
-                              ruta: str | None = None) -> Resultado:
+        def ejecutar() -> Resultado:
+            if self.simular:
+                self.simulados.append({"argv": None, "comando": comando})
+            else:
+                _abrir_con_predeterminado(destino)
+            return Resultado(f"hecho: {comando}")
+        return Preparada(ejecutar=ejecutar, comando=comando,
+                         objetivos=self._objetivos(args, destino), como_deshacer=SIN_DESHACER)
+
+    def _preparar_editor(self, args: dict[str, str]) -> Preparada:
+        proyecto, archivo, ruta = args.get("proyecto"), args.get("archivo"), args.get("ruta")
         destino = self.validar_ruta(proyecto, ruta=ruta)
         if destino.is_file():
-            # `ruta` apunta a un archivo: se abre su carpeta con ese archivo (A4).
+            # `ruta` apunta a un archivo: se abre su carpeta con ese archivo.
             if archivo:
                 raise RutaNoPermitida(f'"{destino}" es un archivo: "archivo" solo se usa con '
                                       "una carpeta.")
@@ -669,11 +617,12 @@ class Acciones:
             argv = [self._ejecutable("editor"), str(destino)]
             if archivo:
                 argv.append(str(self.validar_ruta(proyecto, archivo, ruta=ruta)))
-        return self._resultado_de(argv)
+        return Preparada(ejecutar=lambda: self._resultado_de(argv), comando=_mostrar(argv),
+                         objetivos=self._objetivos(args, destino), como_deshacer=SIN_DESHACER)
 
-    def iniciar_asistente(self, proyecto: str | None = None, instruccion: str | None = None,
-                          ruta: str | None = None) -> Resultado:
-        destino = self.validar_ruta(proyecto, ruta=ruta)
+    def _preparar_asistente(self, args: dict[str, str]) -> Preparada:
+        instruccion = args.get("instruccion")
+        destino = self.validar_ruta(args.get("proyecto"), ruta=args.get("ruta"))
         if not destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es un archivo: el asistente de código se inicia en una carpeta.'
@@ -686,14 +635,12 @@ class Acciones:
         if texto:
             argv.append(texto)
         # El comando tal como se va a ejecutar (argumentos de config.toml incluidos) y la ruta
-        # del programa del asistente.
+        # del programa del asistente: es lo que confirma el usuario (nivel 2).
         nombre = Path(asistente).stem
         partes = [f'wt -d "{destino}"', nombre, *(f'"{a}"' if " " in a else a for a in argumentos)]
         comando = " ".join(partes) + (f' "{texto}"' if texto else "")
-        mensaje = (f"VOX Desk va a ejecutar:\n  {comando}\n  (asistente: {asistente})\n"
-                   "¿Confirmas? (sí/no): ")
-        if self.simular:
-            self.confirmaciones_automaticas.append(mensaje)  # respondida "sí" automáticamente
-        elif not self._confirmar(mensaje):
-            return Resultado("cancelado por el usuario: no se ejecutó nada.")
-        return self._resultado_de(argv)
+        return Preparada(ejecutar=lambda: self._resultado_de(argv),
+                         comando=f"{comando}\n  (asistente: {asistente})",
+                         objetivos=self._objetivos(args, destino),
+                         como_deshacer="no tiene deshacer: cierra la ventana del asistente si "
+                                       "quieres")

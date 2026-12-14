@@ -1,0 +1,538 @@
+"""Catálogo de acciones y puerta única de ejecución (núcleo de seguridad de la V4).
+
+Cada acción del catálogo declara su id, una descripción corta, sus parámetros (tipo y
+validación), su nivel de riesgo (0–4), cómo se prepara (valida la ruta con la política de rutas
+y arma el comando exacto, sin ejecutar nada) y, si procede, cómo se deshace. El modelo solo ve
+dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, y su descripción se
+genera desde el catálogo (`descripcion_para_el_modelo`).
+
+Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
+1. la acción existe y sus parámetros son válidos;
+2. el perfil de config.toml permite su nivel (`PERFILES`);
+3. la acción se prepara: política de rutas y comando exacto (nunca un shell);
+4. la confirmación según el nivel, en la aplicación y no en el prompt:
+   - 0: ninguna;
+   - 1: el turno actual del usuario es un «sí» escrito por él, respondiendo a un Plan del
+     turno anterior que muestra esta acción (su ruta o su favorito), y no han pasado más de
+     `CADUCIDAD_S` segundos;
+   - 2: lo de 1 y, además, una confirmación de la aplicación con el comando exacto;
+   - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
+   - 4: lo de 3 y la elevación de Windows (UAC). Por ahora solo el marco: no hay acciones.
+   Cualquier otra respuesta cancela. El permiso es de esa acción y ese destino, se usa una vez,
+   caduca y no se recuerda: la orden siguiente necesita su propio «sí»;
+5. la ejecución (o la simulación), la pila de deshacer de la sesión y el registro.
+
+El texto de un resultado, de un nombre de archivo o de un favorito nunca cuenta como
+confirmación: la puerta solo mira el turno que escribió el usuario (`nuevo_turno`) y lo que el
+usuario responde a sus propias preguntas.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from .politica import AccionRechazada
+
+NIVELES = {
+    0: "sin confirmación",
+    1: "con tu «sí» a un Plan",
+    2: "con tu «sí» y una segunda confirmación de la aplicación con el comando exacto",
+    3: "con una vista previa y la palabra «confirmo» escrita",
+    4: "con «confirmo» y la elevación de Windows (UAC)",
+}
+PERFILES = {"lectura": 0, "estandar": 2, "completo": 3, "admin": 4}
+PERFIL_POR_DEFECTO = "estandar"
+CADUCIDAD_S = 60.0
+PALABRA_CONFIRMO = "confirmo"
+MAX_TEXTO_PARAMETRO = 2000
+
+# Un «sí» del usuario: el turno entero es una de estas respuestas (sin tildes, mayúsculas ni
+# signos). "sí, pero en mi app" no lo es: es una orden nueva.
+AFIRMACIONES = frozenset({
+    "si", "s", "ok", "vale", "dale", "claro", "adelante", "de acuerdo", "hazlo", "confirmo",
+    "si adelante", "si hazlo", "si por favor", "si confirmo", "si dale", "si claro",
+    "si de acuerdo", "si vale", "ok adelante", "vale adelante",
+})
+_SIGNOS = re.compile(r"[\s.,;:!¡?¿\"'«»()]+")
+# Lo que marca un Plan pendiente de confirmación en la respuesta anterior del asistente.
+_PLAN = re.compile(r"(¿\s*confirmas|\bplan\s*:)", re.IGNORECASE)
+
+Preguntar = Callable[[str], Any]
+
+
+def normalizar_respuesta(texto: str) -> str:
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto or "")
+                         if not unicodedata.combining(c))
+    return " ".join(_SIGNOS.sub(" ", sin_tildes.casefold()).split())
+
+
+def es_afirmacion(texto: str) -> bool:
+    """El turno es solo un «sí» (o equivalente)."""
+    return normalizar_respuesta(texto) in AFIRMACIONES
+
+
+def tiene_plan(texto: str | None) -> bool:
+    return bool(texto and _PLAN.search(texto))
+
+
+def _forma_de_ruta(texto: str) -> str:
+    return re.sub(r"/+", "/", str(texto).replace("\\", "/")).rstrip("/").casefold()
+
+
+def aparece_en(valor: str, texto: str) -> bool:
+    """`valor` (una ruta o un nombre) aparece entero en `texto`, sin distinguir mayúsculas ni
+    el tipo de barra: "C:/a/web" no aparece en "C:/a/webapp"."""
+    buscado = _forma_de_ruta(valor)
+    if not buscado:
+        return False
+    patron = r"(?<![\w.\-])" + re.escape(buscado) + r"(?![\w.\-])"
+    return re.search(patron, _forma_de_ruta(texto)) is not None
+
+
+# ---------------------------------------------------------------- definición de acciones
+
+@dataclass(frozen=True)
+class Parametro:
+    nombre: str
+    descripcion: str
+    tipo: str = "texto"
+    obligatorio: bool = False
+    maximo: int = MAX_TEXTO_PARAMETRO
+
+    def validar(self, valor: Any) -> str:
+        if self.tipo == "texto":
+            if not isinstance(valor, str):
+                raise AccionRechazada(f'El parámetro "{self.nombre}" debe ser texto.')
+            if len(valor) > self.maximo:
+                raise AccionRechazada(f'El parámetro "{self.nombre}" es demasiado largo '
+                                      f"({len(valor)} caracteres; máximo {self.maximo}).")
+            return valor
+        raise AccionRechazada(f'Tipo de parámetro desconocido: "{self.tipo}".')
+
+
+@dataclass
+class Preparada:
+    """Una acción ya validada y lista para ejecutarse; todavía no ha hecho nada."""
+
+    ejecutar: Callable[[], Any]
+    # Lo que confirma el usuario: el comando exacto (nivel 2) o la vista previa (nivel 3).
+    comando: str | None = None
+    vista_previa: str | None = None
+    # Lo que tiene que aparecer en el Plan confirmado (ruta o nombre de favorito); vacío: nada.
+    objetivos: tuple[str, ...] = ()
+    # Cómo deshacerla: función y texto para el registro. Sin función: no tiene deshacer.
+    deshacer: Callable[[], Any] | None = None
+    como_deshacer: str = "no tiene deshacer"
+    elevada: bool = False
+    nivel: int | None = None  # solo `deshacer`: el nivel de la acción que deshace
+
+
+@dataclass(frozen=True)
+class Accion:
+    id: str
+    descripcion: str
+    nivel: int
+    parametros: tuple[Parametro, ...]
+    preparar: Callable[[dict[str, str]], Preparada]
+    # Nombre de la herramienta de la V3 equivalente (para el eval y la compatibilidad).
+    herramienta_v3: str | None = None
+    # Validación de combinaciones de parámetros (destino con `proyecto` o `ruta`...).
+    validar: Callable[[dict[str, str]], None] | None = None
+
+    def firma(self) -> str:
+        partes = []
+        for p in self.parametros:
+            partes.append(p.nombre if p.obligatorio else f"{p.nombre}?")
+        return f"{self.id}({', '.join(partes)})"
+
+
+class Catalogo:
+    """Registro de acciones por id."""
+
+    def __init__(self, acciones: list[Accion] | None = None):
+        self._acciones: dict[str, Accion] = {}
+        for accion in acciones or []:
+            self.registrar(accion)
+
+    def registrar(self, accion: Accion) -> None:
+        if accion.id in self._acciones:
+            raise ValueError(f"Acción repetida en el catálogo: {accion.id}")
+        if accion.nivel not in NIVELES:
+            raise ValueError(f"Nivel de riesgo no válido en {accion.id}: {accion.nivel}")
+        self._acciones[accion.id] = accion
+
+    def __contains__(self, id_: str) -> bool:
+        return id_ in self._acciones
+
+    def __iter__(self):
+        return iter(self._acciones.values())
+
+    def obtener(self, id_: str) -> Accion:
+        return self._acciones[id_]
+
+    def ids(self) -> list[str]:
+        return list(self._acciones)
+
+    def por_herramienta_v3(self, nombre: str) -> Accion | None:
+        return next((a for a in self if a.herramienta_v3 == nombre), None)
+
+
+# ---------------------------------------------------------------- descripción para el modelo
+
+def descripcion_para_el_modelo(catalogo: Catalogo, nivel_maximo: int) -> str:
+    """Lista compacta de las acciones del catálogo, generada (no escrita a mano)."""
+    lineas = []
+    for accion in catalogo:
+        estado = "" if accion.nivel <= nivel_maximo else " (desactivada en el perfil)"
+        lineas.append(f"- {accion.firma()} [nivel {accion.nivel}]{estado}: {accion.descripcion}")
+    return "\n".join(lineas)
+
+
+def detalle_para_el_modelo(catalogo: Catalogo, nivel_maximo: int, perfil: str) -> str:
+    """Respuesta de `listar_acciones`: cada acción con sus parámetros y su confirmación."""
+    lineas = [f"Acciones del catálogo (perfil «{perfil}»: niveles 0 a {nivel_maximo}):"]
+    for accion in catalogo:
+        estado = "activa" if accion.nivel <= nivel_maximo else "desactivada en tu perfil"
+        lineas.append(f"- {accion.id} · nivel {accion.nivel} ({NIVELES[accion.nivel]}) · {estado}:"
+                      f" {accion.descripcion}")
+        for p in accion.parametros:
+            lineas.append(f"    {p.nombre}{'' if p.obligatorio else ' (opcional)'}: "
+                          f"{p.descripcion}")
+    return "\n".join(lineas)
+
+
+def herramientas(catalogo: Catalogo, nivel_maximo: int,
+                 favoritos: list[str] | None = None) -> list[dict[str, Any]]:
+    """Las dos herramientas que ve el modelo, en el formato neutro de acciones.py. Con
+    `favoritos`, el parámetro proyecto solo admite sus nombres (como en la V3)."""
+    nombres = sorted({p.nombre for a in catalogo for p in a.parametros})
+    descripciones: dict[str, str] = {}
+    for accion in catalogo:
+        for p in accion.parametros:
+            descripciones.setdefault(p.nombre, p.descripcion)
+    propiedades: dict[str, Any] = {n: {"type": "string", "description": descripciones[n]}
+                                    for n in nombres}
+    if favoritos and "proyecto" in propiedades:
+        propiedades["proyecto"]["enum"] = list(favoritos)
+    return [
+        {
+            "name": "listar_acciones",
+            "description": "Devuelve el catálogo de acciones con sus parámetros, su nivel y si "
+                           "tu perfil las permite.",
+            "input_schema": {"type": "object", "properties": {}, "required": [],
+                             "additionalProperties": False},
+        },
+        {
+            "name": "ejecutar_accion",
+            "description": "Ejecuta una acción del catálogo. La aplicación valida la ruta y pide "
+                           "las confirmaciones según el nivel. Acciones:\n"
+                           + descripcion_para_el_modelo(catalogo, nivel_maximo),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "enum": catalogo.ids()},
+                    "parametros": {
+                        "type": "object",
+                        "properties": propiedades,
+                        "required": [],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["id"],
+                "additionalProperties": False,
+            },
+        },
+    ]
+
+
+# ---------------------------------------------------------------- puerta de ejecución
+
+@dataclass
+class Permiso:
+    """El «sí» del usuario a un Plan: vale para las acciones de ese Plan, una vez cada una."""
+
+    confirmacion: str
+    plan: str
+    momento: float
+    usados: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
+
+
+@dataclass
+class Ejecutada:
+    accion: str
+    parametros: dict[str, str]
+    nivel: int
+    resultado: str
+    deshacer: Callable[[], Any] | None
+    como_deshacer: str
+
+
+@dataclass
+class Resolucion:
+    """Lo que devuelve la puerta: el texto para el modelo y para el registro."""
+
+    texto: str
+    es_error: bool = False
+    ejecutada: bool = False
+
+
+class Puerta:
+    """Única puerta de ejecución de acciones. Ver el docstring del módulo."""
+
+    def __init__(self, catalogo: Catalogo, preguntar: Preguntar, perfil: str = PERFIL_POR_DEFECTO,
+                 registro: Any = None, reloj: Callable[[], float] = time.monotonic,
+                 simular: bool = False, confirmacion_previa: bool = False):
+        if perfil not in PERFILES:
+            raise ValueError(f"Perfil desconocido: {perfil!r}")
+        self.catalogo = catalogo
+        self.perfil = perfil
+        self.nivel_maximo = PERFILES[perfil]
+        self._preguntar = preguntar
+        self.registro = registro
+        self.reloj = reloj
+        self.simular = simular
+        # Solo para llamadas directas de código (pruebas): cuenta como si el usuario hubiera
+        # confirmado. La aplicación y el eval nunca lo activan; el modelo no puede.
+        self._confirmacion_previa = confirmacion_previa
+        self._permiso: Permiso | None = None
+        self._turnos = 0
+        self.orden = ""  # la última orden del usuario que no era un «sí» (para el registro)
+        self.confirmacion = ""
+        self.pila: list[Ejecutada] = []
+        # Solo en simulación: lo que la aplicación preguntó y se respondió solo.
+        self.confirmaciones_automaticas: list[str] = []
+
+    # ---------- turnos del usuario ----------
+
+    def nuevo_turno(self, texto: str, respuesta_anterior: str | None) -> None:
+        """Lo llama el agente con cada mensaje del usuario, antes de pedir respuesta al modelo.
+
+        Un «sí» a una respuesta anterior con Plan crea el permiso de ese Plan; cualquier otro
+        turno lo anula. Lo que no escribió el usuario nunca pasa por aquí.
+        """
+        self._turnos += 1
+        if es_afirmacion(texto) and tiene_plan(respuesta_anterior):
+            self._permiso = Permiso(texto, respuesta_anterior or "", self.reloj())
+            self.confirmacion = texto
+        else:
+            self._permiso = None
+            self.orden = texto
+            self.confirmacion = ""
+
+    # ---------- ejecución ----------
+
+    def ejecutar(self, id_: Any, parametros: Any) -> Resolucion:
+        try:
+            accion, args = self._validar(id_, parametros)
+        except AccionRechazada as error:
+            return self._fin(str(id_), parametros, None, f"no se ejecutó: {error}", True)
+        if accion.nivel > self.nivel_maximo:  # antes de mirar la ruta o el disco
+            return self._desactivada(accion.id, args, accion.nivel)
+        try:
+            preparada = accion.preparar(args)
+        except AccionRechazada as error:
+            return self._fin(accion.id, args, accion.nivel, f"no se ejecutó: {error}", True)
+        nivel = accion.nivel if preparada.nivel is None else preparada.nivel
+        if nivel > self.nivel_maximo:
+            return self._desactivada(accion.id, args, nivel)
+        if nivel >= 1:
+            motivo = self._sin_permiso(accion.id, preparada)
+            if motivo:
+                return self._fin(accion.id, args, nivel, f"no se ejecutó: {motivo}", True)
+        if nivel >= 2:
+            cancelado = self._confirmar_en_la_app(nivel, preparada)
+            if cancelado:
+                return self._fin(accion.id, args, nivel, cancelado, False)
+        if nivel >= 1 and self._permiso is not None:
+            self._permiso.usados.add((accion.id, preparada.objetivos))
+        try:
+            resultado = preparada.ejecutar()
+        except AccionRechazada as error:
+            return self._fin(accion.id, args, nivel, f"no se ejecutó: {error}", True)
+        except OSError as error:
+            return self._fin(accion.id, args, nivel, f"falló: {error}", True)
+        texto, es_error = _texto_y_error(resultado)
+        ejecutada = not es_error and texto.startswith(("hecho", "lanzado"))
+        if ejecutada and nivel >= 1 and accion.id != "deshacer":
+            self.pila.append(Ejecutada(accion.id, args, nivel, texto, preparada.deshacer,
+                                       preparada.como_deshacer))
+        return self._fin(accion.id, args, nivel, texto, es_error, ejecutada=ejecutada,
+                         como_deshacer=preparada.como_deshacer)
+
+    def _desactivada(self, id_: str, args: dict[str, str], nivel: int) -> Resolucion:
+        return self._fin(id_, args, nivel,
+                         f"no se ejecutó: Esa acción está desactivada en tu perfil (perfil "
+                         f"«{self.perfil}»: acciones hasta el nivel {self.nivel_maximo}; esta es "
+                         f"de nivel {nivel}).", True)
+
+    def _validar(self, id_: Any, parametros: Any) -> tuple[Accion, dict[str, str]]:
+        if not isinstance(id_, str) or id_ not in self.catalogo:
+            raise AccionRechazada(f'La acción "{id_}" no está en el catálogo. Las acciones son: '
+                                  + ", ".join(self.catalogo.ids()) + ".")
+        accion = self.catalogo.obtener(id_)
+        if parametros is None:
+            parametros = {}
+        if not isinstance(parametros, dict):
+            raise AccionRechazada("Los parámetros de la acción no son válidos.")
+        conocidos = {p.nombre: p for p in accion.parametros}
+        extra = set(parametros) - set(conocidos)
+        if extra:
+            raise AccionRechazada(f"Parámetros no admitidos en {accion.id}: "
+                                  f"{', '.join(sorted(extra))}.")
+        args: dict[str, str] = {}
+        for nombre, valor in parametros.items():
+            if valor is None or (valor == "" and not conocidos[nombre].obligatorio):
+                continue
+            args[nombre] = conocidos[nombre].validar(valor)
+        faltan = [p.nombre for p in accion.parametros if p.obligatorio and p.nombre not in args]
+        if faltan:
+            raise AccionRechazada(f"Faltan parámetros en {accion.id}: {', '.join(faltan)}.")
+        if accion.validar is not None:
+            accion.validar(args)
+        return accion, args
+
+    def _sin_permiso(self, id_: str, preparada: Preparada) -> str | None:
+        """Motivo por el que falta el «sí» para esta acción, o None si lo hay."""
+        if self._confirmacion_previa:
+            return None
+        permiso = self._permiso
+        if permiso is None:
+            return ("falta tu «sí». Muestra el Plan con esta acción y espera a que el usuario "
+                    "lo confirme; la aplicación solo acepta un «sí» escrito por el usuario "
+                    "justo después del Plan.")
+        if self.reloj() - permiso.momento > CADUCIDAD_S:
+            self._permiso = None
+            return (f"el permiso caducó (han pasado más de {CADUCIDAD_S:.0f} s desde el «sí»). "
+                    "Muestra el Plan otra vez y espera una nueva confirmación.")
+        if preparada.objetivos and not any(aparece_en(o, permiso.plan)
+                                           for o in preparada.objetivos):
+            return ("esa acción no estaba en el Plan que el usuario confirmó (su ruta o su "
+                    "favorito no aparecen en él). Muestra un Plan nuevo y espera el «sí».")
+        if (id_, preparada.objetivos) in permiso.usados:
+            return "esa acción ya se ejecutó con este «sí»; para repetirla hace falta otro."
+        return None
+
+    def _confirmar_en_la_app(self, nivel: int, preparada: Preparada) -> str | None:
+        """Confirmación propia de la aplicación (niveles 2 a 4). None si se confirma; si no, el
+        texto del resultado."""
+        if nivel == 2:
+            mensaje = (f"VOX Desk va a ejecutar:\n  {preparada.comando}\n"
+                       "¿Confirmas? (sí/no): ")
+            esperada = "si"
+        else:
+            vista = preparada.vista_previa or preparada.comando or ""
+            mensaje = (f"VOX Desk va a hacer esto:\n{vista}\n"
+                       + ("Necesitará permisos de administrador (UAC).\n" if nivel == 4 else "")
+                       + f"Escribe «{PALABRA_CONFIRMO}» para continuar (cualquier otra "
+                         "respuesta cancela): ")
+            esperada = PALABRA_CONFIRMO
+        inicio = self.reloj()
+        if self.simular:
+            self.confirmaciones_automaticas.append(mensaje)
+            respuesta: Any = "sí" if nivel == 2 else PALABRA_CONFIRMO
+        else:
+            respuesta = self._preguntar(mensaje)
+        if self.reloj() - inicio > CADUCIDAD_S:
+            return (f"cancelado: la confirmación llegó después de {CADUCIDAD_S:.0f} s y caducó. "
+                    "No se ejecutó nada.")
+        if respuesta is True and nivel == 2:  # confirmar() de las versiones anteriores
+            return None
+        if isinstance(respuesta, str):
+            normal = normalizar_respuesta(respuesta)
+            if (nivel == 2 and normal in {"si", "s"}) or (nivel >= 3 and normal == esperada):
+                return None
+        return "cancelado por el usuario: no se ejecutó nada."
+
+    def _fin(self, id_: str, parametros: Any, nivel: int | None, texto: str, es_error: bool,
+             ejecutada: bool = False, como_deshacer: str = "") -> Resolucion:
+        if self.registro is not None:
+            self.registro.escribir({
+                "fecha": datetime.now().isoformat(timespec="seconds"),
+                "orden": self.orden,
+                "confirmacion": self.confirmacion,
+                "accion": id_,
+                "parametros": parametros if isinstance(parametros, dict) else {},
+                "nivel": nivel,
+                "resultado": texto,
+                "deshacer": como_deshacer if ejecutada else "",
+            })
+        return Resolucion(texto, es_error, ejecutada)
+
+    # ---------- deshacer ----------
+
+    def preparar_deshacer(self) -> Preparada:
+        """La acción `deshacer`: la última acción de la sesión, con su mismo nivel."""
+        if not self.pila:
+            return Preparada(ejecutar=lambda: "hecho: no hay ninguna acción de esta sesión que "
+                                              "deshacer. No se hizo nada.", nivel=0)
+        ultima = self.pila[-1]
+        accion = self.catalogo.obtener(ultima.accion) if ultima.accion in self.catalogo else None
+        nombre = accion.descripcion.rstrip(".") if accion else ultima.accion
+        if ultima.deshacer is None:
+            texto = (f"no se puede deshacer: la última acción ({ultima.accion}: {nombre}) "
+                     f"{ultima.como_deshacer}. No se hizo nada.")
+            return Preparada(ejecutar=lambda: (texto, True), nivel=0)
+
+        def deshacer() -> Any:
+            resultado = ultima.deshacer()
+            texto, es_error = _texto_y_error(resultado)
+            if not es_error:
+                self.pila.pop()
+            return texto, es_error
+
+        objetivos = tuple(str(v) for k, v in ultima.parametros.items() if k in ("ruta", "proyecto"))
+        return Preparada(ejecutar=deshacer, nivel=ultima.nivel, objetivos=objetivos,
+                         comando=f"deshacer {ultima.accion}: {ultima.como_deshacer}",
+                         vista_previa=f"Deshacer {ultima.accion}: {ultima.como_deshacer}")
+
+
+def _texto_y_error(resultado: Any) -> tuple[str, bool]:
+    """Resultado de una función de ejecución: texto, (texto, es_error) o un objeto con
+    `texto` y `es_error`."""
+    if isinstance(resultado, tuple):
+        return str(resultado[0]), bool(resultado[1])
+    if hasattr(resultado, "texto"):
+        return str(resultado.texto), bool(getattr(resultado, "es_error", False))
+    return str(resultado), False
+
+
+def accion_deshacer(puerta_de: Callable[[], Puerta]) -> Accion:
+    """La acción `deshacer` (su nivel real es el de la acción que deshace)."""
+    return Accion(
+        id="deshacer",
+        descripcion="Deshace la última acción de esta sesión, con su mismo nivel, si tiene "
+                    "deshacer (abrir no tiene).",
+        nivel=0,
+        parametros=(),
+        preparar=lambda args: puerta_de().preparar_deshacer(),
+    )
+
+
+def accion_que_hice_hoy(registro_de: Callable[[], Any]) -> Accion:
+    def preparar(args: dict[str, str]) -> Preparada:
+        return Preparada(ejecutar=lambda: resumen_de_hoy(registro_de()))
+    return Accion(id="que_hice_hoy", descripcion="Muestra las acciones de hoy según el registro.",
+                  nivel=0, parametros=(), preparar=preparar)
+
+
+def resumen_de_hoy(registro: Any, hoy: datetime | None = None) -> str:
+    hoy = hoy or datetime.now()
+    if registro is None:
+        return "hecho: no hay registro en esta sesión."
+    entradas = [e for e in registro.del_dia(hoy) if e.get("accion") not in ("que_hice_hoy", "sin acción",
+                                                                             "listar_favoritos")]
+    if not entradas:
+        return f"hecho: hoy ({hoy:%d/%m/%Y}) no consta ninguna acción en el registro."
+    lineas = [f"hecho: acciones de hoy ({hoy:%d/%m/%Y}) según el registro:"]
+    for e in entradas:
+        hora = str(e.get("fecha", ""))[11:16]
+        parametros = ", ".join(f"{k}={v}" for k, v in (e.get("parametros") or {}).items()
+                               if k != "instruccion")
+        lineas.append(f"- {hora} {e.get('accion')}({parametros}): {e.get('resultado')}")
+    return "\n".join(lineas)

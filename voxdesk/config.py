@@ -4,6 +4,10 @@ config.toml no se sube a git; config.ejemplo.toml explica cada campo. Si no exis
 valores por defecto. Al cargar se valida todo: lo que no sirve se descarta con un aviso y la
 aplicación sigue con el resto. Un error de sintaxis TOML lanza `ErrorConfiguracion` con la línea.
 
+Campo perfil: el nivel de riesgo máximo de las acciones (lectura, estandar, completo, admin; ver
+voxdesk/catalogo.py). Solo se cambia editando este archivo: ninguna acción puede tocarlo. Un perfil
+que no existe deja VOX Desk en "lectura" (el más restrictivo), con un aviso.
+
 Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
 Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
 `ErrorConfiguracion` con el campo que hay que revisar, en lugar de cambiar de proveedor solo: otro
@@ -35,18 +39,17 @@ COMANDO_ASISTENTE = "claude"
 # antes de que se apliquen, sea cual sea el modo de permisos que tenga configurado.
 ARGUMENTOS_ASISTENTE = ("--permission-mode", "plan")
 
-# `code` y el asistente de código suelen ser archivos .cmd: Windows los ejecuta a través de
-# cmd.exe aunque subprocess no use un shell, y cmd.exe interpreta estos caracteres. Se
-# rechazan en rutas, comandos y argumentos.
-CARACTERES_PROHIBIDOS = frozenset('"&|<>^%!\r\n')
+# Caracteres especiales de cmd.exe y carpetas protegidas: los define la política de rutas
+# (politica.py) y se usan aquí también para validar raíces, comandos y argumentos.
+from .politica import CARACTERES_PROHIBIDOS, CARPETAS_PROTEGIDAS, PROTEGIDAS  # noqa: E402, F401
 
-# Carpetas que nunca se abren, aunque estén dentro de una raíz permitida: datos de programas y
-# credenciales. Se comparan sin distinguir mayúsculas con cada parte de la ruta.
-CARPETAS_PROTEGIDAS = ("AppData", ".ssh", ".gnupg", ".aws", ".azure", ".docker", ".kube")
-PROTEGIDAS = frozenset(nombre.casefold() for nombre in CARPETAS_PROTEGIDAS)
+# Perfiles: nivel de riesgo máximo de las acciones (catalogo.PERFILES).
+PERFILES = ("lectura", "estandar", "completo", "admin")
+PERFIL_POR_DEFECTO = "estandar"
+PERFIL_SI_NO_ES_VALIDO = "lectura"
 
 CAMPOS = ("nombre_usuario", "raices_permitidas", "comando_editor", "comando_asistente",
-          "argumentos_asistente", "modelo", "esfuerzo", "motor")
+          "argumentos_asistente", "modelo", "esfuerzo", "perfil", "motor")
 
 # Sección [motor].
 PROVEEDORES = ("compatible", "sdk")
@@ -89,6 +92,7 @@ class Configuracion:
     modelo: str = MODELO_POR_DEFECTO
     esfuerzo: str = ESFUERZO_POR_DEFECTO
     motor: ConfigMotor = ConfigMotor()
+    perfil: str = PERFIL_POR_DEFECTO
     archivo: Path | None = None  # de dónde se leyó; None si son los valores por defecto
     avisos: tuple[str, ...] = ()
 
@@ -151,12 +155,12 @@ def validar_raiz(texto: Any) -> tuple[Path | None, str | None]:
         return None, f'la raíz "{original}" es la raíz de una unidad; indica una carpeta concreta'
     if not resuelta.is_dir():
         return None, f'la raíz "{original}" no existe o no es una carpeta'
-    protegida = next((p for p in resuelta.parts if p.casefold() in PROTEGIDAS), None)
-    if protegida:
-        return None, f'la raíz "{original}" está dentro de "{protegida}", una carpeta protegida'
     for sistema in carpetas_de_sistema():
         if _dentro_de(resuelta, sistema):
             return None, f'la raíz "{original}" es o está dentro de una carpeta del sistema ({sistema})'
+    protegida = next((p for p in resuelta.parts if p.casefold() in PROTEGIDAS), None)
+    if protegida:
+        return None, f'la raíz "{original}" está dentro de "{protegida}", una carpeta protegida'
     return resuelta, None
 
 
@@ -355,6 +359,12 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
     modelo = _texto(datos, "modelo", MODELO_POR_DEFECTO, avisos)
     esfuerzo = _esfuerzo(datos, "esfuerzo", ESFUERZO_POR_DEFECTO, avisos)
 
+    perfil = datos.get("perfil", PERFIL_POR_DEFECTO)
+    if perfil not in PERFILES:
+        avisos.append(f'perfil {perfil!r} no es válido ({", ".join(PERFILES)}); se usa '
+                      f'"{PERFIL_SI_NO_ES_VALIDO}", el más restrictivo.')
+        perfil = PERFIL_SI_NO_ES_VALIDO
+
     motor = ConfigMotor()
     if "motor" in datos:
         motor, modelo, esfuerzo = _motor(datos["motor"], modelo, esfuerzo, avisos, archivo)
@@ -369,6 +379,7 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         modelo=modelo,
         esfuerzo=esfuerzo,
         motor=motor,
+        perfil=perfil,
         archivo=archivo,
         avisos=tuple(prefijo + aviso for aviso in avisos),
     )
@@ -452,6 +463,10 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         f"comando_editor = {_cadena(comando_editor)}",
         f"comando_asistente = {_cadena(comando_asistente)}",
         f"argumentos_asistente = [{argumentos}]",
+        "",
+        "# Perfil: lectura | estandar | completo | admin (nivel de riesgo máximo de las",
+        "# acciones; config.ejemplo.toml lo explica). Solo se cambia editando este archivo.",
+        f"perfil = {_cadena(PERFIL_POR_DEFECTO)}",
         "",
         "# Modelo y esfuerzo si [motor] no los define (.env, si define VOXDESK_MODELO o",
         "# VOXDESK_ESFUERZO, manda).",

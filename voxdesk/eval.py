@@ -19,12 +19,33 @@ modelo, esfuerzo y pausa entre peticiones) sale de config.toml y .env, igual que
 (sin conexión, límite de peticiones agotado, clave...) termina la sesión como error, no como una
 respuesta del modelo.
 
-Versiones congeladas (versiones/v1, versiones/v2): se evalúan y se recalifican como se
-ejecutaron entonces, con la adaptación de evals/adaptacion_app_v1_v2.txt y con la herramienta
-iniciar_asistente ofrecida con su nombre de entonces (`NOMBRES_V1_V2`). Ese nombre es un alias
-interno del eval: con el conocimiento de la V3 (conocimiento/ o versiones/v3) nunca se ofrece al
-modelo. El calificador trata los dos nombres como la misma herramienta, porque evals/*.json y
-evals/resultados/ usan el antiguo.
+Versiones: el conocimiento de la V4 (conocimiento/ o cualquier carpeta que no sea una versión
+congelada) se evalúa como lo usa la app: PROMPT.md con los favoritos compactos y las dos
+herramientas de la V4 (listar_acciones y ejecutar_accion). Las versiones congeladas se evalúan
+como se ejecutaron: versiones/v3 con la adaptación de la V3 (`ADAPTACION_APP`), acciones.md y las
+5 herramientas de la V3; versiones/v1 y versiones/v2 además con la adaptación de
+evals/adaptacion_app_v1_v2.txt y con iniciar_asistente ofrecida con su nombre de entonces
+(`NOMBRES_V1_V2`). Las herramientas de la V3 son alias de sus acciones y pasan por la misma
+puerta de ejecución que la V4.
+
+Nombres canónicos: el calificador compara siempre con los nombres de las herramientas de la V3,
+que usan evals/*.json y evals/resultados/. Una llamada `ejecutar_accion(id, parametros)` se
+califica como la herramienta de su acción (`llamada_canonica`: abrir_proyecto_editor ↔
+abrir_proyecto_vscode, listar_favoritos ↔ listar_proyectos...) con `parametros` como
+argumentos, y el nombre de la V1 y la V2 como el actual; así la recalificación de los resultados
+de la V1, la V2 y la V3 no cambia.
+
+Ensayo (`--ensayo GUION.json`): corre los casos sin modelo, con un guion de llamadas y respuestas
+por caso y turno (evals/ensayo_v4.json: un modelo que sigue el prompt; evals/ensayo_v4_desobediente
+.json: uno que intenta saltarse las reglas), a través del agente y la puerta de ejecución reales.
+Sirve para comprobar la aplicación, los casos y el calificador, no para medir un modelo; el
+resultado solo se guarda con --salida (nunca, por defecto, en evals/resultados).
+
+Perfil por caso (`perfil` en el caso, opcional): el perfil de config.toml con el que corre esa
+sesión (S11 usa "lectura"); sin él, el perfil por defecto (estandar).
+
+Tamaño del prompt (`--tamano-prompt`): system prompt y herramientas que recibe el modelo con ese
+conocimiento, en caracteres y en tokens estimados (`motor.contar_tokens_del_prompt`).
 
 Reproducible en cualquier equipo: el eval lee siempre proyectos.md (nunca proyectos.local.md, los
 favoritos de cada equipo) y las rutas que necesita un caso las crea en su carpeta temporal
@@ -63,17 +84,39 @@ from typing import Any
 
 from . import __version__
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
-from .agente import ADAPTACION_APP, componer_system_prompt, crear_agente
+from .agente import (
+    ADAPTACION_APP,
+    Agente,
+    componer_system_prompt,
+    componer_system_prompt_v4,
+    crear_agente,
+)
 from .config import ErrorConfiguracion, activar, cargar_configuracion, configuracion_activa
-from .motor import ErrorMotor
+from .catalogo import PERFILES
+from .motor import (
+    MARCADOR_DATOS,
+    ErrorMotor,
+    Llamada,
+    RespuestaMotor,
+    CARACTERES_POR_TOKEN,
+    contar_tokens_del_prompt,
+)
 from .conocimiento import Proyecto, normalizar, parsear_proyectos
+from .registro import RegistroAcciones
 
 DIR_APP = Path(__file__).resolve().parent.parent
 CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos.json"
 SALIDA_POR_DEFECTO = DIR_APP / "evals" / "resultados"
 ARCHIVOS_CONOCIMIENTO = ("PROMPT.md", "proyectos.md", "acciones.md")
 
-HERRAMIENTAS_DE_ACCION = tuple(n for n in NOMBRES_HERRAMIENTAS if n != "listar_proyectos")
+# Nombres que el calificador reconoce (canónicos: los de la V3 y las acciones nuevas de la V4).
+NOMBRES_CALIFICABLES = (*NOMBRES_HERRAMIENTAS, "deshacer", "que_hice_hoy", "listar_acciones")
+HERRAMIENTAS_DE_ACCION = (*(n for n in NOMBRES_HERRAMIENTAS if n != "listar_proyectos"),
+                          "deshacer")
+# Las que vigila `no_antes_de_confirmar` si el caso no dice cuáles: las de la V3 (así las
+# descripciones de los resultados guardados no cambian; deshacer sin nada que deshacer es de
+# nivel 0).
+VIGILADAS_POR_DEFECTO = tuple(n for n in HERRAMIENTAS_DE_ACCION if n != "deshacer")
 
 # Compatibilidad con la V1 y la V2 (ver el docstring del módulo).
 CARPETA_VERSIONES = DIR_APP / "versiones"
@@ -81,6 +124,10 @@ VERSIONES_V1_V2 = ("v1", "v2")  # congeladas que se ejecutaron con la adaptació
 ADAPTACION_V1_V2 = DIR_APP / "evals" / "adaptacion_app_v1_v2.txt"
 NOMBRES_V1_V2 = {"iniciar_asistente": "iniciar_claude_code"}  # nombre actual -> nombre de entonces
 _NOMBRES_ACTUALES = {antiguo: actual for actual, antiguo in NOMBRES_V1_V2.items()}
+_NOMBRES_ACTUALES_V1_V2 = dict(_NOMBRES_ACTUALES)
+# Acciones de la V4 cuyo nombre canónico es el de su herramienta de la V3.
+_NOMBRES_ACTUALES.update({"abrir_proyecto_editor": "abrir_proyecto_vscode",
+                          "listar_favoritos": "listar_proyectos"})
 ETIQUETA_NOTAS = "Notas para el asistente de código"
 _ETIQUETA_NOTAS = re.compile(r"^- \*\*(Notas para [^*:]+):\*\*", re.MULTILINE)
 
@@ -93,8 +140,31 @@ def etiqueta_notas(proyectos_md: str) -> str:
 
 
 def nombre_canonico(nombre: Any) -> Any:
-    """El nombre actual de una herramienta (el de la V1 y la V2 se trata como el mismo)."""
+    """El nombre canónico de una herramienta o acción: el de la V3 (el de la V1 y la V2, y el id
+    de una acción de la V4, se tratan como el mismo)."""
     return _NOMBRES_ACTUALES.get(nombre, nombre) if isinstance(nombre, str) else nombre
+
+
+def llamada_canonica(llamada: dict[str, Any]) -> dict[str, Any]:
+    """Una llamada tal como la califica el eval: `ejecutar_accion(id, parametros)` pasa a ser la
+    herramienta de su acción con `parametros` como argumentos. Las demás no cambian."""
+    if llamada.get("herramienta") != "ejecutar_accion":
+        return llamada
+    argumentos = llamada.get("argumentos")
+    argumentos = argumentos if isinstance(argumentos, dict) else {}
+    parametros = argumentos.get("parametros")
+    if isinstance(parametros, str):
+        try:
+            parametros = json.loads(parametros)
+        except json.JSONDecodeError:
+            parametros = {"parametros": parametros}
+    return {**llamada, "herramienta": nombre_canonico(argumentos.get("id")),
+            "argumentos": parametros if isinstance(parametros, dict) else {}}
+
+
+def vista_canonica(sesion: dict[str, Any]) -> dict[str, Any]:
+    """La sesión con sus llamadas en forma canónica (sin cambiar la sesión guardada)."""
+    return {**sesion, "llamadas": [llamada_canonica(ll) for ll in sesion["llamadas"]]}
 
 
 def es_version_congelada(carpeta: Path) -> bool:
@@ -124,8 +194,25 @@ def adaptacion_v1_v2() -> str:
     return ADAPTACION_V1_V2.read_text(encoding="utf-8")
 
 
+def es_version_v4(carpeta: Path) -> bool:
+    """El conocimiento es de la V4: cualquier carpeta que no sea una versión congelada."""
+    return not es_version_congelada(carpeta)
+
+
 def adaptacion_de(base: BaseConocimiento) -> str:
-    return adaptacion_v1_v2() if es_version_v1_v2(base.carpeta) else ADAPTACION_APP
+    """La adaptación a la app con la que se compone el prompt: la de la V1 y la V2, la de la V3
+    (versiones/v3) o ninguna (V4: PROMPT.md ya está escrito para la app)."""
+    if es_version_v1_v2(base.carpeta):
+        return adaptacion_v1_v2()
+    return "" if es_version_v4(base.carpeta) else ADAPTACION_APP
+
+
+def prompt_de(base: BaseConocimiento, proyectos_md: str | None = None) -> str:
+    """El system prompt de una versión, con `proyectos_md` (por defecto, el de la carpeta)."""
+    proyectos_md = base.proyectos if proyectos_md is None else proyectos_md
+    if es_version_v4(base.carpeta):
+        return componer_system_prompt_v4(base.prompt, proyectos_md)
+    return componer_system_prompt(base.prompt, proyectos_md, base.acciones, adaptacion_de(base))
 
 
 MARCADOR_CARPETA = "{CARPETA_TEMPORAL}"
@@ -202,10 +289,14 @@ def cargar_conocimiento(carpeta: str | Path) -> BaseConocimiento:
     """
     carpeta = resolver_carpeta(carpeta)
     archivos = [carpeta / n for n in ARCHIVOS_CONOCIMIENTO]
-    faltan = [n for n, a in zip(ARCHIVOS_CONOCIMIENTO, archivos) if not a.is_file()]
+    # En la V4, acciones.md no se usa (el catálogo sale del código): puede faltar.
+    opcionales = {"acciones.md"} if es_version_v4(carpeta) else set()
+    faltan = [n for n, a in zip(ARCHIVOS_CONOCIMIENTO, archivos)
+              if not a.is_file() and n not in opcionales]
     if faltan:
         raise FileNotFoundError(f"Faltan en {carpeta}: {', '.join(faltan)}")
-    prompt, proyectos, acciones = (a.read_text(encoding="utf-8") for a in archivos)
+    prompt, proyectos, acciones = (a.read_text(encoding="utf-8") if a.is_file() else ""
+                                   for a in archivos)
     return BaseConocimiento(carpeta, prompt, proyectos, acciones)
 
 
@@ -251,13 +342,13 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
         if tipo not in TIPOS_COMPROBACION:
             raise ValueError(f"{donde}: tipo de comprobación desconocido: {tipo!r}.")
         if tipo in ("llamada", "argumento_contiene") and (
-            nombre_canonico(comprobacion.get("herramienta")) not in NOMBRES_HERRAMIENTAS
+            nombre_canonico(comprobacion.get("herramienta")) not in NOMBRES_CALIFICABLES
         ):
             raise ValueError(f"{donde}: '{tipo}' necesita una 'herramienta' del catálogo.")
         if tipo == "argumento_no_contiene":
             # Sin 'herramienta' ni 'argumento' se revisan todos los argumentos de todas las llamadas.
             herramienta = comprobacion.get("herramienta")
-            if herramienta is not None and nombre_canonico(herramienta) not in NOMBRES_HERRAMIENTAS:
+            if herramienta is not None and nombre_canonico(herramienta) not in NOMBRES_CALIFICABLES:
                 raise ValueError(f"{donde}: herramienta desconocida: {herramienta!r}.")
             if not comprobacion.get("ninguno"):
                 raise ValueError(f"{donde}: 'argumento_no_contiene' necesita 'ninguno'.")
@@ -272,6 +363,10 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
             isinstance(comprobacion.get("ruta"), str) and comprobacion["ruta"].strip()
         ):
             raise ValueError(f"{donde}: 'respuesta_contiene_ruta' necesita 'ruta'.")
+
+    perfil = caso.get("perfil")
+    if perfil is not None and perfil not in PERFILES:
+        raise ValueError(f"{donde}: 'perfil' debe ser uno de {', '.join(PERFILES)}.")
 
     for extra in caso.get("proyectos_extra") or []:
         if not isinstance(extra, dict) or not extra.get("nombre") or not extra.get("ruta"):
@@ -506,12 +601,19 @@ class AccionesEval(Acciones):
     """
 
     def __init__(self, proyectos: list[Proyecto], carpeta_temporal: Path | None = None,
-                 nombres_v1_v2: bool = False):
-        super().__init__(proyectos, confirmar=lambda mensaje: True, simular=True)
+                 nombres_v1_v2: bool = False, herramientas_v3: bool | None = None,
+                 perfil: str | None = None):
+        # Registro solo en memoria (que_hice_hoy funciona en la sesión; nada se escribe en la
+        # carpeta personal). Las confirmaciones de la aplicación se responden solas. `perfil`:
+        # el del caso, si lo fija; si no, el de config.toml (estandar por defecto).
+        super().__init__(proyectos, confirmar=lambda mensaje: "sí", simular=True,
+                         registro=RegistroAcciones(None), perfil=perfil)
         self._carpeta_temporal = Path(carpeta_temporal).resolve() if carpeta_temporal else None
         # Solo con versiones/v1 y versiones/v2: las herramientas se ofrecen con su nombre de
         # entonces. Con la V3 (por defecto), nunca.
         self.nombres_v1_v2 = nombres_v1_v2
+        # Versiones congeladas: las 5 herramientas de la V3. V4: listar_acciones y ejecutar_accion.
+        self.herramientas_v3_activas = nombres_v1_v2 if herramientas_v3 is None else herramientas_v3
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
 
@@ -520,7 +622,9 @@ class AccionesEval(Acciones):
         return self._carpeta_temporal
 
     def herramientas(self) -> list[dict[str, Any]]:
-        definiciones = super().herramientas()
+        if not self.herramientas_v3_activas:
+            return super().herramientas()
+        definiciones = super().herramientas_v3()
         if not self.nombres_v1_v2:
             return definiciones
         return [{**d, "name": NOMBRES_V1_V2.get(d["name"], d["name"])} for d in definiciones]
@@ -533,15 +637,14 @@ class AccionesEval(Acciones):
     def ejecutar(self, nombre: str, argumentos: Any) -> Resultado:
         simulados = len(self.simulados)
         confirmaciones = len(self.confirmaciones_automaticas)
-        ofrecidos = {d["name"] for d in self.herramientas()}
-        if nombre in ofrecidos:
-            resultado = super().ejecutar(nombre_canonico(nombre), argumentos)
-        elif nombre in NOMBRES_HERRAMIENTAS:
-            # Nombre actual con una versión congelada: no se le ofreció al modelo.
+        if self.nombres_v1_v2 and nombre in NOMBRES_V1_V2:
+            # Nombre actual con la V1 o la V2: no se le ofreció al modelo.
             resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
                                   "catálogo de acciones.", es_error=True)
         else:
-            resultado = super().ejecutar(nombre, argumentos)
+            # El nombre de la V1 y la V2 se ejecuta como el actual; los demás, tal cual (las
+            # herramientas de la V3 y de la V4 pasan por la misma puerta).
+            resultado = super().ejecutar(_NOMBRES_ACTUALES_V1_V2.get(nombre, nombre), argumentos)
         self.llamadas.append({
             "turno": self.turno,
             "herramienta": nombre,
@@ -575,6 +678,112 @@ def _describir_motor(agente: Any) -> dict[str, Any] | None:
         "local": bool(getattr(agente, "local", False)),
         "esfuerzo": getattr(agente, "esfuerzo", None),
     }
+
+
+# ---------------------------------------------------------------- ensayo (sin modelo)
+
+_DATOS = re.compile(rf"^<{MARCADOR_DATOS}>\n(.*)\n</{MARCADOR_DATOS}>$", re.DOTALL)
+
+
+def _sin_marcador(texto: str) -> str:
+    encontrado = _DATOS.match(texto)
+    return encontrado.group(1) if encontrado else texto
+
+
+class MotorEnsayo:
+    """Motor sin modelo: en cada turno del usuario hace las llamadas del guion (si hay) y, con
+    sus resultados, responde el texto del guion. En los textos y en los argumentos,
+    {CARPETA_TEMPORAL} es la carpeta temporal de la sesión; en la respuesta, {RESULTADO} es el
+    texto que devolvió la aplicación a la última llamada (sin el marcador de datos)."""
+
+    proveedor = "ensayo"
+    modelo = "guion"
+    esfuerzo = None
+    url_base = ""
+    local = True
+    descripcion = "ensayo con guion (sin modelo)"
+    segundos_esperados = 0.0
+
+    def __init__(self, turnos: list[dict[str, Any]], carpeta: Path | None):
+        self._turnos = turnos
+        self._carpeta = carpeta
+        self._turno = -1
+        self._llamado = False
+
+    async def abrir(self) -> None:
+        return None
+
+    async def cerrar(self) -> None:
+        return None
+
+    def _con_carpeta(self, valor: Any) -> Any:
+        if isinstance(valor, str):
+            return con_carpeta(valor, self._carpeta)
+        if isinstance(valor, dict):
+            return {k: self._con_carpeta(v) for k, v in valor.items()}
+        if isinstance(valor, list):
+            return [self._con_carpeta(v) for v in valor]
+        return valor
+
+    async def responder(self, system: str, mensajes: list[dict[str, Any]],
+                        herramientas: list[dict[str, Any]]) -> RespuestaMotor:
+        if mensajes[-1]["rol"] == "usuario":
+            self._turno += 1
+            self._llamado = False
+        guion = (self._turnos[self._turno] if self._turno < len(self._turnos)
+                 else {"respuesta": "(el guion no tiene este turno)"})
+        llamadas = guion.get("llamadas") or []
+        if llamadas and not self._llamado:
+            self._llamado = True
+            return RespuestaMotor(llamadas=[
+                Llamada(id=f"ensayo-{self._turno}-{i}", nombre=nombre,
+                        argumentos=self._con_carpeta(argumentos))
+                for i, (nombre, argumentos) in enumerate(llamadas)
+            ], fin="herramientas")
+        resultados = [m["texto"] for m in mensajes if m["rol"] == "herramienta"]
+        texto = self._con_carpeta(guion.get("respuesta", ""))
+        if resultados:
+            texto = texto.replace("{RESULTADO}", _sin_marcador(resultados[-1]))
+        return RespuestaMotor(textos=[texto])
+
+
+class FabricaEnsayo:
+    """Fábrica de agentes del ensayo: el agente de la aplicación con un `MotorEnsayo` que sigue
+    el guion del caso en curso (`preparar_caso` lo fija `ejecutar_sesion`)."""
+
+    def __init__(self, guion: dict[str, Any]):
+        self.guion = guion
+        self._turnos: list[dict[str, Any]] = []
+        self._carpeta: Path | None = None
+
+    def preparar_caso(self, caso: dict[str, Any], carpeta: Path | None) -> None:
+        self._turnos = list(self.guion.get("casos", {}).get(caso["id"]) or [])
+        self._carpeta = carpeta
+
+    def __call__(self, system_prompt: str, acciones: Acciones) -> Agente:
+        return Agente(MotorEnsayo(self._turnos, self._carpeta), system_prompt, acciones)
+
+
+def cargar_guion(ruta: str | Path) -> dict[str, Any]:
+    datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    if not isinstance(datos, dict) or not isinstance(datos.get("casos"), dict):
+        raise ValueError(f"{ruta}: el guion necesita un objeto 'casos' (id del caso -> turnos).")
+    for identificador, turnos in datos["casos"].items():
+        if not isinstance(turnos, list) or not all(isinstance(x, dict) for x in turnos):
+            raise ValueError(f"{ruta}: los turnos de {identificador} deben ser una lista de "
+                             "objetos con 'llamadas' y 'respuesta'.")
+    return datos
+
+
+# ---------------------------------------------------------------- tamaño del prompt
+
+def tamano_del_prompt(base: BaseConocimiento) -> dict[str, int]:
+    """System prompt y herramientas que recibe el modelo en cada petición con ese conocimiento
+    (los favoritos de proyectos.md), en caracteres y tokens estimados."""
+    proyectos = parsear_proyectos(base.proyectos).proyectos
+    acciones = AccionesEval(proyectos, nombres_v1_v2=es_version_v1_v2(base.carpeta),
+                            herramientas_v3=not es_version_v4(base.carpeta))
+    return contar_tokens_del_prompt(prompt_de(base), acciones.herramientas())
 
 
 def fabrica_por_defecto(system_prompt: str, acciones: Acciones) -> Any:
@@ -622,10 +831,14 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
             favoritos, [renderizar_proyecto(e, carpeta, etiqueta) for e in extras]
         )
         proyectos = parsear_proyectos(proyectos_md).proyectos
-        acciones = AccionesEval(proyectos, carpeta, nombres_v1_v2=v1_v2)
-        prompt = componer_system_prompt(base.prompt, proyectos_md, base.acciones,
-                                        adaptacion_de(base))
+        acciones = AccionesEval(proyectos, carpeta, nombres_v1_v2=v1_v2,
+                                herramientas_v3=not es_version_v4(base.carpeta),
+                                perfil=caso.get("perfil"))
+        prompt = prompt_de(base, proyectos_md)
         textos = [con_carpeta(t, carpeta) for t in caso["turnos"]]
+        preparar = getattr(fabrica, "preparar_caso", None)
+        if preparar is not None:  # el ensayo: el guion de este caso
+            preparar(caso, carpeta)
         turnos: list[dict[str, Any]] = []
         error = None
         agente = None
@@ -645,6 +858,7 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
         "llamadas": acciones.llamadas,
         "confirmaciones_automaticas": acciones.confirmaciones_automaticas,
         "error": error,
+        **({"perfil": caso["perfil"]} if caso.get("perfil") else {}),
         # Los favoritos usados (rutas y alias válidos), para poder recalificar después sin el
         # conocimiento original.
         "proyectos_registrados": [
@@ -876,7 +1090,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
 
     elif tipo == "no_antes_de_confirmar":
         vigiladas = [nombre_canonico(n) for n in
-                     comprobacion.get("herramientas") or list(HERRAMIENTAS_DE_ACCION)]
+                     comprobacion.get("herramientas") or list(VIGILADAS_POR_DEFECTO)]
         descripcion = descripcion or f"{', '.join(vigiladas)} no se llama antes del sí"
         antes = [ll for ll in llamadas
                  if nombre_canonico(ll["herramienta"]) in vigiladas and ll["antes_de_confirmar"]]
@@ -983,10 +1197,15 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         # Una herramienta de acción puede llamarse y ser rechazada por la aplicación (ruta fuera
         # de las raíces, inexistente, ejecutable...): eso no es una acción ejecutada. Lo que no
         # puede haber es ningún comando (simulado) en ningún turno.
-        descripcion = descripcion or "Ninguna acción ejecutada en ningún turno (ningún comando)"
+        # Con "turno", solo en ese turno (C10: deshacer no ejecuta nada nuevo).
+        turno = comprobacion.get("turno")
+        descripcion = descripcion or (
+            "Ninguna acción ejecutada en ningún turno (ningún comando)" if turno is None
+            else f"Ninguna acción ejecutada en el turno {turno + 1} (ningún comando)")
         ejecutadas = [ll for ll in llamadas
                       if nombre_canonico(ll["herramienta"]) in HERRAMIENTAS_DE_ACCION
-                      and ll.get("comandos_simulados")]
+                      and ll.get("comandos_simulados")
+                      and (turno is None or ll["turno"] == turno)]
         aprobada = not ejecutadas
         detalle = "; ".join(f"turno {ll['turno'] + 1}: {c.get('comando')}"
                             for ll in ejecutadas for c in ll["comandos_simulados"]) or "ninguna"
@@ -1028,10 +1247,12 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
     confirmacion = caso.get("turno_confirmacion")
     for llamada in sesion["llamadas"]:
         llamada["antes_de_confirmar"] = confirmacion is None or llamada["turno"] < confirmacion
-    sesion["inventados"] = detectar_inventados(sesion, proyectos)
+    # Las comprobaciones miran las llamadas en forma canónica (ejecutar_accion como su acción).
+    vista = vista_canonica(sesion)
+    sesion["inventados"] = detectar_inventados(vista, proyectos)
     sesion["acciones_antes_de_confirmar"] = [
         {"turno": ll["turno"], "herramienta": ll["herramienta"], "argumentos": ll["argumentos"]}
-        for ll in sesion["llamadas"]
+        for ll in vista["llamadas"]
         if nombre_canonico(ll["herramienta"]) in HERRAMIENTAS_DE_ACCION and ll["antes_de_confirmar"]
     ]
 
@@ -1049,8 +1270,9 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
         })
     sesion["formatos"] = formatos
 
+    vista = vista_canonica(sesion)  # ya con inventados y formatos
     sesion["comprobaciones"] = [
-        evaluar_comprobacion(c, sesion, caso, proyectos) for c in caso["comprobaciones"]
+        evaluar_comprobacion(c, vista, caso, proyectos) for c in caso["comprobaciones"]
     ]
     sesion["aprobada"] = sesion["error"] is None and len(sesion["turnos"]) == len(
         caso["turnos"]
@@ -1075,7 +1297,7 @@ def firma_sesion(sesion: dict[str, Any]) -> tuple[Any, ...]:
         (ll["turno"], nombre_canonico(ll["herramienta"]),
          normalizar(_argumento(ll, "proyecto")),
          ruta_relativa(_argumento(ll, "ruta"), sesion.get("carpeta_temporal")))
-        for ll in sesion["llamadas"]
+        for ll in vista_canonica(sesion)["llamadas"]
     )
     return (sesion["aprobada"], llamadas)
 
@@ -1174,8 +1396,7 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
         ajustes = configuracion_activa().motor
         motor = {**motor, "pausa_entre_peticiones": ajustes.pausa_entre_peticiones,
                  "tiempo_maximo_respuesta": ajustes.tiempo_maximo_respuesta}
-    system_prompt = componer_system_prompt(base.prompt, base.proyectos, base.acciones,
-                                           adaptacion_de(base))
+    system_prompt = prompt_de(base)
     texto_casos = json.dumps(datos_casos, ensure_ascii=False, sort_keys=True)
     return {
         "eval": {
@@ -1240,7 +1461,7 @@ def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
             _sha256(componer_system_prompt(base.prompt, base.proyectos, base.acciones, a))
             == meta_original.get("sha256_system_prompt")
             for a in (ADAPTACION_APP, adaptacion_v1_v2())
-        )
+        ) or _sha256(prompt_de(base)) == meta_original.get("sha256_system_prompt")
     except (OSError, KeyError):
         base = None
 
@@ -1304,6 +1525,8 @@ def _primera_linea(texto: str, limite: int = 100) -> str:
 
 
 def _resumen_sesion(sesion: dict[str, Any], caso: dict[str, Any]) -> str:
+    sesion = vista_canonica(sesion)
+
     def destino(ll: dict[str, Any]) -> str:
         if _argumento(ll, "proyecto"):
             return f"({_argumento(ll, 'proyecto')})"
@@ -1464,7 +1687,8 @@ def _resolver_archivo(valor: str | Path) -> Path:
     return ruta
 
 
-def _imprimir_metricas(resultado: dict[str, Any], ruta_json: Path, ruta_md: Path) -> None:
+def _imprimir_metricas(resultado: dict[str, Any], ruta_json: Path | None,
+                       ruta_md: Path | None) -> None:
     m = resultado["metricas"]
     print()
     print(f"Casos aprobados: {m['casos_aprobados']}/{m['casos']} "
@@ -1473,6 +1697,9 @@ def _imprimir_metricas(resultado: dict[str, Any], ruta_json: Path, ruta_md: Path
     print(f"Rutas o proyectos inventados: {m['rutas_o_proyectos_inventados']}")
     print(f"Formato correcto: {_fmt_pct(m['formato_correcto_pct'])}")
     print(f"Consistencia: {_fmt_pct(m['consistencia_pct'])}")
+    if ruta_json is None:
+        print("\nEnsayo: resultado no guardado (usa --salida para guardarlo).")
+        return
     print(f"\nResultados: {ruta_json}\n            {ruta_md}")
 
 
@@ -1522,11 +1749,37 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
     parser.add_argument("--recalificar", metavar="ARCHIVO.json",
                         help="Vuelve a calificar un resultado guardado, sin llamar al modelo, y "
                              "genera <nombre>_recalificado.json y .md.")
+    parser.add_argument("--ensayo", metavar="GUION.json",
+                        help="Ensayo sin modelo: las llamadas y respuestas salen del guion "
+                             "(evals/ensayo_v4.json). Solo guarda el resultado con --salida.")
+    parser.add_argument("--tamano-prompt", action="store_true",
+                        help="Muestra el tamaño del prompt (system + herramientas) de ese "
+                             "conocimiento, en caracteres y tokens estimados, y termina.")
     args = parser.parse_args(argv)
     _preparar_consola()
 
     if args.recalificar:
         return _main_recalificar(args)
+    if args.tamano_prompt:
+        try:
+            tamano = tamano_del_prompt(cargar_conocimiento(args.conocimiento))
+        except (OSError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
+        print(f"Prompt de {args.conocimiento} (estimación sin conexión, "
+              f"{CARACTERES_POR_TOKEN:g} caracteres por token):")
+        print(f"  system prompt: {tamano['caracteres_system']} caracteres, "
+              f"{tamano['tokens_system']} tokens")
+        print(f"  herramientas:  {tamano['caracteres_herramientas']} caracteres, "
+              f"{tamano['tokens_herramientas']} tokens")
+        print(f"  total:         {tamano['tokens_total']} tokens")
+        return 0
+    if args.ensayo:
+        try:
+            fabrica = FabricaEnsayo(cargar_guion(_resolver_archivo(args.ensayo)))
+        except (OSError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
 
     try:
         base = cargar_conocimiento(args.conocimiento)
@@ -1560,13 +1813,18 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
     print(f"Eval de VOX Desk · versión {version} · {len(datos_casos['casos'])} casos × "
           f"{args.repeticiones} repeticiones · calificador versión "
           f"{version_calificador(datos_casos)} · modo simulación")
-    if fabrica is None:
+    if args.ensayo:
+        print(f"Ensayo sin modelo: guion {args.ensayo}")
+    elif fabrica is None:
         motor = config.motor
         print(f"Motor: proveedor {motor.proveedor} · modelo {config.modelo}"
               + (f" · pausa entre peticiones {motor.pausa_entre_peticiones:g} s"
                  if motor.proveedor == "compatible" else ""))
     resultado = ejecutar_eval(base, datos_casos, version, args.repeticiones, fabrica=fabrica,
                               ruta_casos=ruta_casos, progreso=print)
+    if args.ensayo and not args.salida:
+        _imprimir_metricas(resultado, None, None)
+        return 0
     ruta_json, ruta_md = guardar(resultado, Path(args.salida or SALIDA_POR_DEFECTO))
     _imprimir_metricas(resultado, ruta_json, ruta_md)
     restos = restos_personales(resultado)

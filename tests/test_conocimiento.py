@@ -67,13 +67,19 @@ def test_ruta_ignora_notas_fuera_de_los_backticks(proyectos_md, carpetas):
 @pytest.mark.parametrize("texto", [
     "mi-web",
     "Mi Web",
-    "la web",
     "MI-WEB",
     "abre el proyecto de mi web",
     "quiero trabajar en mi web",
 ])
 def test_alias_de_mi_web(reales, texto):
     assert [p.nombre for p in resolver(texto, reales.proyectos)] == ["Mi web"]
+
+
+def test_la_web_ya_no_es_alias_de_mi_web(reales):
+    """V4: «la web» se quitó del favorito de ejemplo (fallo C4: «la página web de la empresa» se
+    tomaba por «Mi web»)."""
+    assert resolver("la web", reales.proyectos) == []
+    assert resolver("abre el proyecto de la página web de la empresa", reales.proyectos) == []
 
 
 @pytest.mark.parametrize("texto, esperado", [
@@ -153,11 +159,12 @@ def test_app_y_prompt_usan_proyectos_local_y_el_eval_no(app_local, monkeypatch):
     dir_app, carpeta, tienda = app_local
     _crear_local(carpeta, tienda)
     prompt = construir_system_prompt(dir_app)
-    assert "### Tienda" in prompt and "### Mi web" not in prompt
+    assert "- Tienda" in prompt and "- Mi web" not in prompt
     monkeypatch.setattr(modulo_main, "DIR_APP", dir_app)
     acciones = modulo_main.crear_acciones(Configuracion())
-    herramienta = next(h for h in acciones.herramientas() if h["name"] == "abrir_carpeta")
-    assert herramienta["input_schema"]["properties"]["proyecto"]["enum"] == ["Tienda"]
+    herramienta = next(h for h in acciones.herramientas() if h["name"] == "ejecutar_accion")
+    parametros = herramienta["input_schema"]["properties"]["parametros"]["properties"]
+    assert parametros["proyecto"]["enum"] == ["Tienda"]
     # El eval, no: siempre los favoritos genéricos de proyectos.md (resultados reproducibles).
     proyectos = cargar_conocimiento(carpeta).proyectos
     assert proyectos == (carpeta / "proyectos.md").read_text(encoding="utf-8")
@@ -184,7 +191,9 @@ def test_eval_con_conocimiento_usa_proyectos_md_aunque_exista_el_local(monkeypat
 def test_las_pruebas_no_leen_el_proyectos_local_real():
     """La fixture automática de conftest.py: nunca se usa conocimiento/proyectos.local.md."""
     assert archivo_de_proyectos(DIR_APP / "conocimiento") == EJEMPLOS
-    assert EJEMPLOS.read_text(encoding="utf-8") in construir_system_prompt(DIR_APP)
+    from voxdesk.agente import favoritos_compactos
+    assert favoritos_compactos(EJEMPLOS.read_text(encoding="utf-8")) in \
+        construir_system_prompt(DIR_APP)
 
 
 def test_proyectos_local_esta_en_gitignore():

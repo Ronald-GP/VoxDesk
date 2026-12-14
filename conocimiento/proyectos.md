@@ -28,7 +28,7 @@
 ## Proyectos
 
 ### Mi web
-- **Alias:** mi-web, mi web, la web
+- **Alias:** mi-web, mi web
 - **Ruta:** `C:/Users/<usuario>/Proyectos/mi-web`
 - **Descripción:** Sitio web de ejemplo.
 - **Archivo principal:** `index.html`

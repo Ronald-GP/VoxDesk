@@ -97,8 +97,10 @@ def raices_reales(monkeypatch):
 
 
 def _acciones(proyectos_md, config=None, simular=False, confirmar=lambda mensaje: True):
+    # Llamadas directas a cada acción, sin un turno del usuario: cuentan como ya confirmadas
+    # (la puerta de ejecución de la V4 exige el «sí»; ver conftest.crear_acciones).
     return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular,
-                    config=config)
+                    config=config, confirmacion_previa=True)
 
 
 # ---------------------------------------------------------------- valores por defecto
@@ -373,7 +375,7 @@ def test_editor_no_encontrado_da_motivo_claro_y_no_ejecuta(proyectos_md, espias)
     """Con which simulado sin el editor, la app arranca igual y solo falla esa herramienta."""
     espias["path"] = {"explorer.exe", "wt.exe", "claude.cmd"}
     acciones = _acciones(proyectos_md, Configuracion(comando_editor="zed"))
-    assert len(acciones.herramientas()) == 5  # arranca igual
+    assert len(acciones.herramientas()) == 2  # arranca igual (V4: listar_acciones y ejecutar_accion)
     resultado = acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     texto = resultado.texto
@@ -609,7 +611,9 @@ def test_raiz_del_eval_solo_en_acciones_del_eval(config_en, raices_reales, proye
         (carpeta / "Proyecto de prueba").mkdir()
         proyectos = parsear_proyectos(proyectos_md).proyectos
         eval_ = AccionesEval(proyectos, carpeta)
-        normal = Acciones(proyectos, confirmar=lambda m: True)
+        # V4: la puerta exige el «sí»; las dos lo tienen, para que solo cuente la raíz.
+        eval_.nuevo_turno("sí", f'Plan:\n1. Abrir "{carpeta / "Proyecto de prueba"}"\n¿Confirmas?')
+        normal = Acciones(proyectos, confirmar=lambda m: True, confirmacion_previa=True)
         assert carpeta in eval_.raices()
         # Fuera del eval (uso normal de vox), la carpeta temporal nunca es una raíz.
         assert carpeta not in normal.raices()

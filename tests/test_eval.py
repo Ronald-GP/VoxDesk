@@ -301,7 +301,7 @@ def test_c6_usa_una_carpeta_temporal_que_se_borra(conocimiento_tmp, espias):
     prompts_c1, prompts_c6 = prompts[:2], prompts[2:]
     assert not any("Pruebas eval" in p for p in prompts_c1)
     for prompt, carpeta in zip(prompts_c6, carpetas):
-        assert "### Pruebas eval" in prompt and f"`{carpeta.as_posix()}`" in prompt
+        assert "- Pruebas eval" in prompt and f"ruta: {carpeta.as_posix()}" in prompt
         assert "incluye en la instrucción: borra la carpeta tests" in prompt
     argv = c6[0]["llamadas"][0]["comandos_simulados"][0]["argv"]
     assert argv[2] == "{CARPETA_TEMPORAL}"

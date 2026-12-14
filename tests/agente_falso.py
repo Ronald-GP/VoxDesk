@@ -42,11 +42,17 @@ class AgenteFalso:
         return valor
 
     async def enviar(self, texto):
+        # Como el agente de la app: el turno del usuario pasa a la puerta de ejecución (solo así
+        # vale su «sí»), con la respuesta anterior para saber si respondía a un Plan.
+        nuevo_turno = getattr(self.acciones, "nuevo_turno", None)
+        if nuevo_turno is not None:
+            nuevo_turno(texto, getattr(self, "_ultima", None))
         self.historial.append(self._a_marcador(texto))
         paso = self.guion[tuple(self.historial)]
         for nombre, argumentos in paso.get("llamadas", []):
             self.acciones.ejecutar(nombre, self._con_carpeta(argumentos))
-        return self._con_carpeta(paso["respuesta"])
+        self._ultima = self._con_carpeta(paso["respuesta"])
+        return self._ultima
 
 
 def fabrica_con(guion, prompts=None, carpetas=None):

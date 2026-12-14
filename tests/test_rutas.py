@@ -49,7 +49,8 @@ def casa(tmp_path, monkeypatch):
 def acciones(casa):
     favorito = Proyecto(nombre="Tienda web", alias=("tienda", "la web"),
                         ruta=(casa / "Proyectos" / "web").as_posix())
-    return Acciones([favorito], confirmar=lambda mensaje: True)
+    # Llamadas directas a las acciones: cuentan como ya confirmadas (ver conftest.crear_acciones).
+    return Acciones([favorito], confirmar=lambda mensaje: True, confirmacion_previa=True)
 
 
 # ---------------------------------------------------------------- raíces
@@ -59,7 +60,8 @@ def test_la_raiz_real_es_la_carpeta_personal():
 
 
 def test_carpetas_protegidas():
-    assert set(CARPETAS_PROTEGIDAS) == {"AppData", ".ssh", ".gnupg", ".aws", ".azure", ".docker",
+    # V4: la lista ampliada de la política unificada (politica.py; test_politica.py la detalla).
+    assert set(CARPETAS_PROTEGIDAS) >= {"AppData", ".ssh", ".gnupg", ".aws", ".azure", ".docker",
                                         ".kube"}
 
 
@@ -106,8 +108,8 @@ def test_alias_de_proyectos_md_sigue_funcionando(acciones, espias, casa):
 
 
 def test_sin_favoritos_se_puede_abrir_por_ruta(casa, espias):
-    acciones = Acciones([], confirmar=lambda mensaje: True)
-    for herramienta in acciones.herramientas()[1:]:
+    acciones = Acciones([], confirmar=lambda mensaje: True, confirmacion_previa=True)
+    for herramienta in acciones.herramientas_v3()[1:]:
         assert "proyecto" not in herramienta["input_schema"]["properties"]
         assert "ruta" in herramienta["input_schema"]["properties"]
     assert "No hay proyectos favoritos" in acciones.ejecutar("listar_proyectos", {}).texto
@@ -140,7 +142,8 @@ def test_carpetas_de_sistema_rechazadas_con_la_raiz_real(monkeypatch, espias, ru
                                                          herramienta):
     monkeypatch.setattr(modulo_acciones, "raices_permitidas", RAICES_REALES)
     confirmaciones = []
-    acciones = Acciones([], confirmar=lambda m: confirmaciones.append(m) or True)
+    acciones = Acciones([], confirmar=lambda m: confirmaciones.append(m) or True,
+                        confirmacion_previa=True)
     resultado = acciones.ejecutar(herramienta, {"ruta": ruta})
     assert resultado.es_error
     assert "fuera de las carpetas permitidas" in resultado.texto
@@ -284,8 +287,8 @@ def test_ruta_inexistente_sin_carpeta_padre(acciones, espias, casa):
 
 def test_favorito_fuera_de_las_raices_rechazado(casa, espias, tmp_path):
     favorito = Proyecto(nombre="Viejo", alias=(), ruta=(tmp_path / "fuera").as_posix())
-    resultado = Acciones([favorito], lambda m: True).ejecutar("abrir_carpeta",
-                                                               {"proyecto": "Viejo"})
+    resultado = Acciones([favorito], lambda m: True, confirmacion_previa=True).ejecutar(
+        "abrir_carpeta", {"proyecto": "Viejo"})
     assert resultado.es_error and "fuera de las carpetas permitidas" in resultado.texto
     assert sin_llamadas(espias)
 
@@ -297,8 +300,11 @@ def test_eval_admite_su_carpeta_temporal_como_raiz(casa, espias, tmp_path):
 
     prueba = tmp_path / "fuera"
     favorito = Proyecto(nombre="Pruebas eval", alias=(), ruta=prueba.as_posix())
-    sin_raiz = AccionesEval([favorito]).ejecutar("abrir_carpeta", {"proyecto": "Pruebas eval"})
-    con_raiz = AccionesEval([favorito], prueba).ejecutar("abrir_carpeta",
-                                                         {"proyecto": "Pruebas eval"})
+    plan = 'Plan:\n1. Abrir la carpeta de "Pruebas eval"\n¿Confirmas?'  # V4: el «sí» a un Plan
+    sin_raiz, con_raiz = AccionesEval([favorito]), AccionesEval([favorito], prueba)
+    for acciones in (sin_raiz, con_raiz):
+        acciones.nuevo_turno("sí", plan)
+    sin_raiz = sin_raiz.ejecutar("abrir_carpeta", {"proyecto": "Pruebas eval"})
+    con_raiz = con_raiz.ejecutar("abrir_carpeta", {"proyecto": "Pruebas eval"})
     assert sin_raiz.es_error and not con_raiz.es_error
     assert espias["run"] == []  # simulación

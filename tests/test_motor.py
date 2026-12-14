@@ -136,8 +136,7 @@ def test_texto_simple(crear_acciones):
                                     {"role": "user", "content": "hola"}]
     assert peticion["reasoning_effort"] == "low"
     nombres = [h["function"]["name"] for h in peticion["tools"]]
-    assert nombres == ["listar_proyectos", "abrir_carpeta", "abrir_archivo",
-                       "abrir_proyecto_vscode", "iniciar_asistente"]
+    assert nombres == ["listar_acciones", "ejecutar_accion"]
 
 
 def test_herramientas_definidas_una_vez_y_traducidas():
@@ -200,7 +199,7 @@ def test_argumentos_que_no_son_json_los_rechaza_la_aplicacion(crear_acciones, es
     ])
     enviar(agente_, "sí")
     herramienta = cliente.peticiones[1]["messages"][-1]
-    assert herramienta["content"].startswith("no se ejecutó")
+    assert herramienta["content"].startswith("<datos_de_la_app>\nno se ejecutó")
     # Se repite al modelo tal como lo envió.
     assert cliente.peticiones[1]["messages"][-2]["tool_calls"][0]["function"]["arguments"] == \
         "{proyecto: demo"

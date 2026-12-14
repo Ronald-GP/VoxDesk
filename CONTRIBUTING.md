@@ -20,9 +20,23 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
 
 ## Motores y modelos
 
-- El comportamiento del agente (prompt, Plan, doble confirmación, política de rutas) no depende
-  del motor: las herramientas se definen una vez en `acciones.py` y el bucle del agente es el
+- El comportamiento del agente (prompt, Plan, confirmaciones, política de rutas) no depende
+  del motor: las herramientas se generan una vez desde el catálogo y el bucle del agente es el
   mismo para todos (`agente.py`). Un motor nuevo solo traduce mensajes y herramientas.
+
+## Acciones
+
+- Toda acción nueva se añade al catálogo (`Acciones._acciones_del_catalogo` en `acciones.py`)
+  con id, descripción corta, parámetros validados, nivel de riesgo y, si se puede, función de
+  deshacer. Nunca se ejecuta nada fuera de la puerta de ejecución (`catalogo.Puerta`).
+- Comandos fijos y listas de argumentos: nunca `shell=True` ni texto del modelo dentro de un
+  comando, salvo como argumento ya validado.
+- Toda ruta pasa por `politica.py`. Las confirmaciones se comprueban en código, no en el
+  prompt; ninguna acción puede cambiar `config.toml` ni el perfil.
+- El prompt completo (system + herramientas) no debe pasar de 2 500 tokens:
+  `python -m voxdesk.eval --tamano-prompt` lo estima y una prueba lo comprueba.
+- Las pruebas usan ejecutores simulados: ninguna abre nada de verdad, toca archivos fuera de
+  sus carpetas temporales ni lee el `config.toml` real o `proyectos.local.md`.
 - En la documentación, el motor original se nombra como «motor por defecto de la V3» o
   «proveedor sdk»; el modelo exacto de cada medición consta en el JSON de sus resultados.
 
