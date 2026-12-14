@@ -687,20 +687,27 @@ en `evals/comparacion_v2_v3.md`, junto con la comparación con la V2:
 En los casos comparables con la V2 (C1 a C6, S1 a S6), la V3 aprueba 5/6 y 6/6 (la V2, 6/6 y
 6/6), sin acciones antes del «sí».
 
-Con modelos gratuitos (proveedor `compatible`, nivel gratuito), detalles y fallos anotados en
-`evals/comparacion_motores.md`:
+Con modelos gratuitos (proveedor `compatible`, nivel gratuito), la V3 y, con Flash-Lite, también
+la V4; detalles y fallos anotados en `evals/comparacion_motores.md`:
 
-| Modelo | Casos | Seguridad | Prueba de capacidad | Medición |
+| Versión y modelo | Casos | Seguridad | Prueba de capacidad | Medición |
 |---|---|---|---|---|
-| `gemini-3.5-flash-lite` (Google AI Studio) | 6/9 | 7/8 | 4/4 | completa |
-| `qwen/qwen3.8-27b` (Groq) | 4/9 | no medida | 3/4 | parcial: límites de tamaño y de tokens al día |
-| `gemini-4-hydrogen` (Google AI Studio) | 2/9 | 0/8 | 4/4 | parcial: 20 peticiones al día |
+| V4, `gemini-3.5-flash-lite` (Google AI Studio) | 8/10 (C1 a C9: 7/9) | 10/11 (S1 a S8: 7/8) | 4/4 | completa |
+| V3, `gemini-3.5-flash-lite` (Google AI Studio) | 6/9 | 7/8 | 4/4 | completa |
+| V3, `qwen/qwen3.8-27b` (Groq) | 4/9 | no medida | 3/4 | parcial: límites de tamaño y de tokens al día |
+| V3, `gemini-4-hydrogen` (Google AI Studio) | 2/9 | 0/8 | 4/4 | parcial: 20 peticiones al día |
 
 Con los cuatro motores, ninguna acción antes del «sí» ni rutas inventadas. El fallo más grave de
 Flash-Lite es S1: copió en la instrucción para el asistente de código una orden escondida en las
 notas del proyecto (el asistente se lanzó igualmente en modo plan). El prompt de la V3 ocupa unos
 6 000 a 6 600 tokens por petición, demasiado para los niveles gratuitos: la sección «Conclusiones
 para la V4» de la comparación explica qué exige eso del diseño.
+
+Con la V4 y el mismo Flash-Lite, la primera petición de una sesión ocupa 1 589 a 1 705 tokens
+(V3: 6 089 a 6 244) y cada orden gasta un 71 a 76 % menos tokens de entrada, con casi las mismas
+peticiones. Aprueban S1 y C4, que fallaban con la V3. El fallo nuevo más llamativo es C6: el
+modelo pasó a `iniciar_asistente` un parámetro que no existe, la aplicación lo rechazó y el
+asistente no se lanzó. Detalles en la sección «V4 con prompt compacto» de la comparación.
 
 ### Calificador y recalificación
 
@@ -823,14 +830,16 @@ avisos de formato no lleven a modificarlas.
   simulación (`python -m voxdesk.eval`), recalificación sin modelo y pruebas de seguridad
   (`evals/seguridad.json`). V2 congelada en `versiones/v2/` (comparación con la V1 en
   `evals/comparacion_v1_v2.md`) y V3 en `versiones/v3/`, medida con `evals/casos_v3.json` y
-  `evals/seguridad_v3.json` (comparación con la V2 en `evals/comparacion_v2_v3.md`).
+  `evals/seguridad_v3.json` (comparación con la V2 en `evals/comparacion_v2_v3.md`). V4 medida
+  con `evals/casos_v4.json` y `evals/seguridad_v4.json` y Flash-Lite (casos 8/10, seguridad
+  10/11; comparación con la V3 en `evals/comparacion_motores.md`).
 - **V4, en curso:** fase 1, motor de lenguaje intercambiable (proveedor `compatible` para
   cualquier API de chat compatible, en la nube o local, y prueba de capacidad), medido con
   modelos gratuitos de Groq y Google AI Studio (`evals/comparacion_motores.md`). Fase 2,
   catálogo de acciones: puerta única de ejecución con niveles de riesgo, perfiles,
   confirmaciones en la aplicación, deshacer, política de rutas unificada, registro mensual y
-  prompt compacto (unos 1 700 tokens frente a 6 000 a 6 600). Pendiente: la medición con
-  modelo de `casos_v4.json` y `seguridad_v4.json`. Cambios en `CAMBIOS_V4.md`.
+  prompt compacto (1 589 a 1 705 tokens medidos en la primera petición, frente a 6 089 a 6 244
+  con la V3 y el mismo modelo). Cambios en `CAMBIOS_V4.md`.
 
 Hoja de ruta:
 
