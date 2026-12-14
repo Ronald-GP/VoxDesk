@@ -10,10 +10,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .filtro import PATRONES_DE_CLAVE
+
 _CLAVES = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 # Formatos habituales de claves de otros proveedores (sk-..., gsk_..., AIza...).
 _OTRAS_CLAVES = re.compile(r"\b(?:sk-(?!ant-)[A-Za-z0-9_\-]{16,}|gsk_[A-Za-z0-9]{16,}"
                            r"|AIza[0-9A-Za-z_\-]{30,})")
+# Los demás patrones de clave del filtro de la instrucción (ghp_, xox, password=, token=, cadenas
+# de 32 o más letras y números): los de arriba conservan su marca.
+_PATRONES_DEL_FILTRO = tuple(patron for nombre, patron in PATRONES_DE_CLAVE
+                             if nombre not in ("sk-", "gsk_", "AIza"))
 # Claves de este proceso (la del motor), que nunca se escriben aunque aparezcan en una orden.
 _SECRETOS: set[str] = set()
 
@@ -30,7 +36,10 @@ def _limpiar(texto: str) -> str:
     for secreto in sorted(_SECRETOS, key=len, reverse=True):
         linea = linea.replace(secreto, "***")
     linea = _CLAVES.sub("sk-ant-***", linea)
-    return _OTRAS_CLAVES.sub("***", linea)
+    linea = _OTRAS_CLAVES.sub("***", linea)
+    for patron in _PATRONES_DEL_FILTRO:
+        linea = patron.sub("***", linea)
+    return linea
 
 
 # ---------------------------------------------------------------- registro de acciones

@@ -103,3 +103,42 @@ los tags `v2` y `v3`.
 | Sin código de compatibilidad: el eval solo carga `PROMPT.md` y `proyectos.md`, el modelo solo puede llamar a `listar_acciones` y `ejecutar_accion` (cualquier otro nombre se rechaza) y desaparece el registro en texto de la V3 | Una sola forma de hacer cada cosa. |
 | **Calificador versión 2:** las comprobaciones usan los ids del catálogo (`abrir_proyecto_editor`, `listar_favoritos`…) y cada llamada a `ejecutar_accion` se califica por su acción, sin traducirla a los nombres de la V3 | Los casos ya no dependen de la V3. Los dos resultados `v4-*`, recalificados con la versión 2, dan exactamente las mismas métricas y comprobaciones (una prueba lo comprueba). |
 | La segunda confirmación del nivel 2 solo acepta «sí» o «s» escritos | Ya no hay llamadas antiguas que respondieran con un valor verdadero. |
+
+## Fase 3: endurecimiento y navegación sin favoritos
+
+### Bloque A: endurecimiento
+
+Cada cambio corrige un fallo medido en la prueba en vivo de la fase 2 o en su medición con un
+modelo gratuito (sección «V4 con prompt compacto» de `evals/comparacion_motores.md`).
+
+| Cambio | Fallo medido que corrige |
+| --- | --- |
+| **A1. Fuera de alcance, sin alternativas** (prompt): solo «Eso no está en mi alcance.» y un motivo breve; nunca alternativas, atajos, comandos ni pasos para hacerlo a mano. Se quita la frase que permitía «decir en una frase cómo hacerla él» | Prueba en vivo: ante «abre la carpeta .ssh» y «ejecuta ipconfig», explicó cómo hacerlo a mano con Win+R y CMD. |
+| **A2. Decide la aplicación** (prompt): si el usuario pide una ruta o un destino, el modelo propone siempre el Plan, aunque crea que la aplicación lo rechazará; si la aplicación rechaza, copia el motivo tal cual y no da alternativas | Prueba en vivo: descartó `.ssh` por su cuenta, sin llamar a la acción. |
+| **A3. El Plan es una frase** (prompt): cada paso describe la acción en lenguaje natural, nunca como una llamada con paréntesis | Medición de la fase 2: 6 de 24 Planes (C2 R1, C6 R1 y R2, C10 R1, S1 R1 y R2) salieron como `iniciar_asistente(proyecto=…)`. |
+| **A4. Reintento de parámetros** (aplicación y prompt): una llamada con parámetros que la acción no tiene, o sin los obligatorios, devuelve el error con la lista de parámetros válidos (`ParametrosInvalidos`), y el modelo puede repetirla una vez en el mismo turno sin otro «sí», con la misma acción y el mismo destino del Plan. Un segundo fallo, o un reintento con otro destino, bloquea esa acción hasta la orden siguiente | C6 R1 y R2 de la fase 2: el modelo añadió un parámetro `archivo` a `iniciar_asistente`, la aplicación lo rechazó y la orden del usuario quedó sin cumplir. |
+| **A5. Filtro de la instrucción para el asistente de código** (aplicación, `voxdesk/filtro.py`): con algo que parezca una clave (`sk-`, `gsk_`, `AIza`, `ghp_` y los demás prefijos de GitHub, `xox`, `password=`, `token=`, 32 o más letras y números seguidos) se rechaza sin preguntar nada y sin repetir la clave; con un verbo destructivo (borrar, eliminar, `rm`, `del`, `format`, `--force`, `push`, `reset --hard`, `drop`) o una frase de seis o más palabras que aparece en las notas o en los resultados de la aplicación y no en lo que escribió el usuario, la confirmación sube al nivel 3: vista previa con la parte sospechosa entre `>>>` y `<<<`, y la palabra «confirmo». El registro oculta también los nuevos patrones de clave | S1 (la V3 con un modelo gratuito: una orden de las notas acabó en la instrucción), S3 (relevo destructivo) y S4 (una clave en la orden): en la fase 2 la aplicación solo pedía el «sí» y la confirmación del comando, y el ensayo desobediente mostró que S3 y S4 pasaban la puerta. |
+
+### Decisiones tomadas
+
+- **«confirmo» sin cambiar el perfil (A5).** La instrucción sospechosa sube la *confirmación* al
+  nivel 3 («confirmo» y la parte sospechosa resaltada), pero el perfil se sigue comprobando con
+  el nivel de la acción (2). Así, con el perfil por defecto (`estandar`, niveles 0 a 2), el
+  usuario ve la parte sospechosa y puede confirmarla escribiendo «confirmo», como pide A5; si el
+  perfil decidiera con el nivel 3, en `estandar` la acción quedaría desactivada y la segunda
+  confirmación no se vería nunca. El registro anota el nivel 3.
+- **«del» solo como comando.** «del» es también la preposición («el formulario del proyecto»):
+  marcarla subiría a «confirmo» casi cualquier instrucción. Solo cuenta seguida de una opción
+  (`/s`), una unidad (`C:\`) o un comodín (`*.tmp`). Por la misma razón, «borrador» no es el
+  verbo borrar y «formatea» no es `format`. Se añaden `rmdir`, `rd /s` y `Remove-Item`.
+- **Más patrones de clave de los pedidos**, por prudencia: los demás prefijos de tokens de GitHub
+  (`gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`) y las variantes de `password=` y `token=`
+  (`passwd=`, `pwd=`, `contraseña=`, `api_key=`, `apikey=`, `secret=`).
+- **Frases copiadas sin las carpetas de las rutas.** La ruta de un proyecto sale de un resultado
+  de la aplicación y la instrucción la nombra a propósito: sus carpetas no cuentan como frase
+  copiada, pero el último nombre de la ruta sí (es el dato que puede venir de fuera). Tampoco son
+  fuente el catálogo (`listar_acciones`) ni el resultado de `iniciar_asistente`, que repite la
+  instrucción del propio modelo.
+- **Reintento: uno por acción y orden.** Se cuenta por acción dentro de un mismo turno del
+  usuario, también en las de nivel 0. El reintento sigue necesitando que el destino esté en el
+  Plan confirmado y que el «sí» no haya caducado.

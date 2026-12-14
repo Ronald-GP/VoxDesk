@@ -904,7 +904,9 @@ def test_recalificar_resultados_v4_da_la_calificacion_guardada(ruta):
     meta = nuevo["eval"]
     assert meta["version_calificador"] == 2
     assert meta["recalificacion"]["version_calificador_original"] == 1
-    assert meta["recalificacion"]["conocimiento_verificado"] is True
+    # El prompt cambió en la fase 3: la calificación no depende de él (usa lo guardado en cada
+    # sesión), y la recalificación lo indica.
+    assert meta["recalificacion"]["conocimiento_verificado"] is False
     assert meta["fecha"] == original["eval"]["fecha"]  # la ejecución original
 
 

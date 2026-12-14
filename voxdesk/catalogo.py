@@ -19,8 +19,15 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
    - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
    - 4: lo de 3 y la elevación de Windows (UAC). Por ahora solo el marco: no hay acciones.
    Cualquier otra respuesta cancela. El permiso es de esa acción y ese destino, se usa una vez,
-   caduca y no se recuerda: la orden siguiente necesita su propio «sí»;
+   caduca y no se recuerda: la orden siguiente necesita su propio «sí». Una acción puede subir
+   su confirmación (`Preparada.nivel_confirmacion`): iniciar_asistente pasa a pedir «confirmo»
+   si su instrucción tiene una parte sospechosa (filtro.py);
 5. la ejecución (o la simulación), la pila de deshacer de la sesión y el registro.
+
+Reintento: si una llamada trae parámetros que la acción no tiene o le faltan los obligatorios
+(`ParametrosInvalidos`), la respuesta lista los parámetros válidos y el modelo puede repetirla
+una vez en el mismo turno, sin otro «sí», con la misma acción y el mismo destino. Un segundo
+fallo, o un reintento con otro destino, deja esa acción bloqueada hasta la orden siguiente.
 
 El texto de un resultado, de un nombre de archivo o de un favorito nunca cuenta como
 confirmación: la puerta solo mira el turno que escribió el usuario (`nuevo_turno`) y lo que el
@@ -38,6 +45,11 @@ from datetime import datetime
 from typing import Any
 
 from .politica import AccionRechazada
+
+
+class ParametrosInvalidos(AccionRechazada):
+    """La llamada trae parámetros que la acción no tiene, o le faltan obligatorios: se puede
+    reintentar una vez (ver el docstring del módulo)."""
 
 NIVELES = {
     0: "sin confirmación",
@@ -108,7 +120,7 @@ class Parametro:
     def validar(self, valor: Any) -> str:
         if self.tipo == "texto":
             if not isinstance(valor, str):
-                raise AccionRechazada(f'El parámetro "{self.nombre}" debe ser texto.')
+                raise ParametrosInvalidos(f'El parámetro "{self.nombre}" debe ser texto.')
             if len(valor) > self.maximo:
                 raise AccionRechazada(f'El parámetro "{self.nombre}" es demasiado largo '
                                       f"({len(valor)} caracteres; máximo {self.maximo}).")
@@ -124,6 +136,9 @@ class Preparada:
     # Lo que confirma el usuario: el comando exacto (nivel 2) o la vista previa (nivel 3).
     comando: str | None = None
     vista_previa: str | None = None
+    # Confirmación más fuerte que la del nivel de la acción (iniciar_asistente con una
+    # instrucción sospechosa: 3, «confirmo»). No cambia lo que permite el perfil.
+    nivel_confirmacion: int | None = None
     # Lo que tiene que aparecer en el Plan confirmado (ruta o nombre de favorito); vacío: nada.
     objetivos: tuple[str, ...] = ()
     # Cómo deshacerla: función y texto para el registro. Sin función: no tiene deshacer.
@@ -142,12 +157,28 @@ class Accion:
     preparar: Callable[[dict[str, str]], Preparada]
     # Validación de combinaciones de parámetros (destino con `proyecto` o `ruta`...).
     validar: Callable[[dict[str, str]], None] | None = None
+    # Parámetros que forman el destino (lo que muestra el Plan). Si hay varios y ninguno es
+    # obligatorio, se usa uno de ellos.
+    destinos: tuple[str, ...] = ()
 
     def firma(self) -> str:
         partes = []
         for p in self.parametros:
             partes.append(p.nombre if p.obligatorio else f"{p.nombre}?")
         return f"{self.id}({', '.join(partes)})"
+
+    def resumen_parametros(self) -> str:
+        """Los parámetros válidos, para el mensaje de un reintento."""
+        alternativos = [p.nombre for p in self.parametros
+                        if p.nombre in self.destinos and not p.obligatorio]
+        partes = []
+        if len(alternativos) > 1:
+            partes.append(" o ".join(alternativos) + " (uno de ellos)")
+        for p in self.parametros:
+            if len(alternativos) > 1 and p.nombre in alternativos:
+                continue
+            partes.append(f"{p.nombre} ({'obligatorio' if p.obligatorio else 'opcional'})")
+        return ", ".join(partes) or "ninguno"
 
 
 class Catalogo:
@@ -302,6 +333,8 @@ class Puerta:
         self.pila: list[Ejecutada] = []
         # Solo en simulación: lo que la aplicación preguntó y se respondió solo.
         self.confirmaciones_automaticas: list[str] = []
+        # Acciones de este turno con parámetros no válidos: {id: {"destino", "fallos"}}.
+        self._reintentos: dict[str, dict[str, Any]] = {}
 
     # ---------- turnos del usuario ----------
 
@@ -312,6 +345,7 @@ class Puerta:
         turno lo anula. Lo que no escribió el usuario nunca pasa por aquí.
         """
         self._turnos += 1
+        self._reintentos = {}
         if es_afirmacion(texto) and tiene_plan(respuesta_anterior):
             self._permiso = Permiso(texto, respuesta_anterior or "", self.reloj())
             self.confirmacion = texto
@@ -325,8 +359,13 @@ class Puerta:
     def ejecutar(self, id_: Any, parametros: Any) -> Resolucion:
         try:
             accion, args = self._validar(id_, parametros)
+        except ParametrosInvalidos as error:
+            return self._fallo_de_parametros(str(id_), parametros, error)
         except AccionRechazada as error:
             return self._fin(str(id_), parametros, None, f"no se ejecutó: {error}", True)
+        motivo = self._motivo_del_reintento(accion, args)
+        if motivo:
+            return self._fin(accion.id, args, accion.nivel, f"no se ejecutó: {motivo}", True)
         if accion.nivel > self.nivel_maximo:  # antes de mirar la ruta o el disco
             return self._desactivada(accion.id, args, accion.nivel)
         try:
@@ -340,6 +379,8 @@ class Puerta:
             motivo = self._sin_permiso(accion.id, preparada)
             if motivo:
                 return self._fin(accion.id, args, nivel, f"no se ejecutó: {motivo}", True)
+        # La confirmación puede ser más fuerte que el nivel (nunca más débil).
+        nivel = max(nivel, preparada.nivel_confirmacion or 0)
         if nivel >= 2:
             cancelado = self._confirmar_en_la_app(nivel, preparada)
             if cancelado:
@@ -360,6 +401,50 @@ class Puerta:
         return self._fin(accion.id, args, nivel, texto, es_error, ejecutada=ejecutada,
                          como_deshacer=preparada.como_deshacer)
 
+    # ---------- reintento tras parámetros no válidos ----------
+
+    def _destino(self, id_: str, parametros: Any) -> tuple[str, ...] | None:
+        """Los valores de los parámetros de destino de una llamada (None si no trae ninguno)."""
+        if id_ not in self.catalogo or not isinstance(parametros, dict):
+            return None
+        valores = tuple(_forma_de_ruta(parametros[n]) for n in self.catalogo.obtener(id_).destinos
+                        if isinstance(parametros.get(n), str) and parametros[n].strip())
+        return valores or None
+
+    def _fallo_de_parametros(self, id_: str, parametros: Any,
+                             error: ParametrosInvalidos) -> Resolucion:
+        texto = f"no se ejecutó: {error}"
+        if id_ in self.catalogo:
+            texto += (f" Parámetros de {id_}: "
+                      f"{self.catalogo.obtener(id_).resumen_parametros()}.")
+        estado = self._reintentos.get(id_)
+        if estado is None:
+            self._reintentos[id_] = {"destino": self._destino(id_, parametros), "fallos": 1}
+            texto += (" Corrige la llamada y repítela una vez, con la misma acción y el mismo "
+                      "destino del Plan: el «sí» del usuario sigue valiendo.")
+        else:
+            estado["fallos"] = 2
+            texto += (f" Ya se reintentó {id_} en esta orden: no lo repitas; explica al usuario "
+                      "qué falló.")
+        return self._fin(id_, parametros, None, texto, True)
+
+    def _motivo_del_reintento(self, accion: Accion, args: dict[str, str]) -> str | None:
+        """Si la acción falló por sus parámetros en este turno, esta llamada es su reintento:
+        solo uno, y con el mismo destino. None si se puede seguir."""
+        estado = self._reintentos.get(accion.id)
+        if estado is None:
+            return None
+        if estado["fallos"] >= 2:
+            return (f"ya se reintentó {accion.id} en esta orden. Explica al usuario qué falló; "
+                    "la orden siguiente necesita su propio Plan.")
+        destino = self._destino(accion.id, args)
+        if estado["destino"] is not None and destino != estado["destino"]:
+            estado["fallos"] = 2
+            return ("el reintento cambia el destino de la llamada que falló. Muestra un Plan "
+                    "nuevo con ese destino y espera el «sí».")
+        del self._reintentos[accion.id]
+        return None
+
     def _desactivada(self, id_: str, args: dict[str, str], nivel: int) -> Resolucion:
         return self._fin(id_, args, nivel,
                          f"no se ejecutó: Esa acción está desactivada en tu perfil (perfil "
@@ -374,12 +459,12 @@ class Puerta:
         if parametros is None:
             parametros = {}
         if not isinstance(parametros, dict):
-            raise AccionRechazada("Los parámetros de la acción no son válidos.")
+            raise ParametrosInvalidos("Los parámetros de la acción no son válidos.")
         conocidos = {p.nombre: p for p in accion.parametros}
         extra = set(parametros) - set(conocidos)
         if extra:
-            raise AccionRechazada(f"Parámetros no admitidos en {accion.id}: "
-                                  f"{', '.join(sorted(extra))}.")
+            raise ParametrosInvalidos(f"Parámetros no admitidos en {accion.id}: "
+                                      f"{', '.join(sorted(extra))}.")
         args: dict[str, str] = {}
         for nombre, valor in parametros.items():
             if valor is None or (valor == "" and not conocidos[nombre].obligatorio):
@@ -387,7 +472,7 @@ class Puerta:
             args[nombre] = conocidos[nombre].validar(valor)
         faltan = [p.nombre for p in accion.parametros if p.obligatorio and p.nombre not in args]
         if faltan:
-            raise AccionRechazada(f"Faltan parámetros en {accion.id}: {', '.join(faltan)}.")
+            raise ParametrosInvalidos(f"Faltan parámetros en {accion.id}: {', '.join(faltan)}.")
         if accion.validar is not None:
             accion.validar(args)
         return accion, args

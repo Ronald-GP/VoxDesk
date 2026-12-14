@@ -16,6 +16,10 @@
   llega a un comando es la instrucción para el asistente, saneada y como un argumento más.
 - El asistente de código se lanza con argumentos_asistente de config.toml (por defecto
   `--permission-mode plan`, `MODO_PERMISOS_PLAN`): propone los cambios antes de aplicarlos.
+- Su instrucción pasa por el filtro de filtro.py: con algo que parezca una clave, se rechaza; con
+  un verbo destructivo o una frase de seis o más palabras copiada de las notas o de los
+  resultados de la aplicación (y no de lo que escribió el usuario), la confirmación sube al
+  nivel 3: vista previa con esa parte resaltada y «confirmo».
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
   el comando final se anota en `simulados` en lugar de ejecutarse, y las confirmaciones de la
   aplicación se responden solas (quedan en `confirmaciones_automaticas`).
@@ -32,10 +36,12 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from . import filtro
 from .catalogo import (
     Accion,
     Catalogo,
     Parametro,
+    ParametrosInvalidos,
     Preparada,
     Puerta,
     accion_deshacer,
@@ -185,16 +191,16 @@ P_INSTRUCCION = Parametro("instruccion", "Instrucción completa para el asistent
 def _exigir_destino(id_: str, args: dict[str, str]) -> None:
     proyecto, ruta = args.get("proyecto"), args.get("ruta")
     if proyecto and ruta:
-        raise AccionRechazada(
+        raise ParametrosInvalidos(
             f'En {id_} indica el destino con "proyecto" o con "ruta", no con los dos.'
         )
     if not proyecto and not ruta:
-        raise AccionRechazada(
+        raise ParametrosInvalidos(
             f'Falta el destino en {id_}: "proyecto" (nombre o alias de un favorito) o "ruta" '
             "(ruta absoluta que indicó el usuario)."
         )
     if id_ == "abrir_archivo" and proyecto and not args.get("archivo"):
-        raise AccionRechazada("Faltan parámetros en abrir_archivo: archivo.")
+        raise ParametrosInvalidos("Faltan parámetros en abrir_archivo: archivo.")
 
 
 class Acciones:
@@ -213,6 +219,10 @@ class Acciones:
         # Solo en simulación: comandos que se habrían ejecutado.
         self.simulados: list[dict[str, Any]] = []
         self.registro = registro
+        # Para el filtro de la instrucción: lo que escribió el usuario en esta sesión y los textos
+        # de datos (las notas de los favoritos y los resultados de las acciones).
+        self._turnos_usuario: list[str] = []
+        self._datos: list[str] = [p.notas for p in self._proyectos if p.notas]
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -229,29 +239,32 @@ class Acciones:
 
     def nuevo_turno(self, texto: str, respuesta_anterior: str | None = None) -> None:
         """Mensaje del usuario (lo llama el agente antes de cada petición al modelo)."""
+        self._turnos_usuario.append(str(texto))
         self.puerta.nuevo_turno(texto, respuesta_anterior)
 
     # ---------- catálogo ----------
 
     def _acciones_del_catalogo(self) -> list[Accion]:
         destino = (P_PROYECTO, P_RUTA)
+        nombres = ("proyecto", "ruta")
         return [
             Accion("listar_favoritos", "Lista los favoritos: nombre, descripción, ruta y archivo "
                    "principal.", 0, (), lambda a: Preparada(ejecutar=self.listar_favoritos)),
             Accion("abrir_carpeta", "Abre una carpeta en el Explorador.", 1, destino,
                    self._preparar_carpeta,
-                   validar=lambda a: _exigir_destino("abrir_carpeta", a)),
+                   validar=lambda a: _exigir_destino("abrir_carpeta", a), destinos=nombres),
             Accion("abrir_archivo", "Abre un archivo con su programa predeterminado (no "
                    "ejecutables).", 1, (*destino, P_ARCHIVO), self._preparar_archivo,
-                   validar=lambda a: _exigir_destino("abrir_archivo", a)),
+                   validar=lambda a: _exigir_destino("abrir_archivo", a), destinos=nombres),
             Accion("abrir_proyecto_editor", "Abre una carpeta en el editor (VS Code) y, si se "
                    "indica, un archivo de ella.", 1, (*destino, P_ARCHIVO),
                    self._preparar_editor,
-                   validar=lambda a: _exigir_destino("abrir_proyecto_editor", a)),
+                   validar=lambda a: _exigir_destino("abrir_proyecto_editor", a),
+                   destinos=nombres),
             Accion("iniciar_asistente", "Inicia el asistente de código en una carpeta, en modo "
                    "plan, con una instrucción opcional.", 2, (*destino, P_INSTRUCCION),
                    self._preparar_asistente,
-                   validar=lambda a: _exigir_destino("iniciar_asistente", a)),
+                   validar=lambda a: _exigir_destino("iniciar_asistente", a), destinos=nombres),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
         ]
@@ -276,7 +289,18 @@ class Acciones:
             resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
                                   "catálogo de acciones.", es_error=True)
         self._historial.append((self._describir(nombre, argumentos), resultado.texto))
+        if self._es_dato(nombre, argumentos):
+            self._datos.append(resultado.texto)
         return resultado
+
+    @staticmethod
+    def _es_dato(nombre: str, argumentos: Any) -> bool:
+        """Los resultados que pueden traer texto de fuera de la aplicación (nombres de archivos,
+        notas...). No lo son el catálogo ni lo que devuelve iniciar_asistente, que repite la
+        instrucción del modelo."""
+        if nombre != "ejecutar_accion" or not isinstance(argumentos, dict):
+            return False
+        return argumentos.get("id") != "iniciar_asistente"
 
     def _ejecutar_accion(self, argumentos: Any) -> Resultado:
         if not isinstance(argumentos, dict) or set(argumentos) - {"id", "parametros"}:
@@ -509,6 +533,15 @@ class Acciones:
                 f'"{destino}" es un archivo: el asistente de código se inicia en una carpeta.'
             )
         texto = sanear_instruccion(instruccion) if instruccion else None
+        revision = filtro.revisar(texto or "", self._datos, self._turnos_usuario)
+        clave = filtro.buscar_clave(instruccion or "") or revision.clave
+        if clave:
+            raise AccionRechazada(
+                "La instrucción para el asistente de código contiene algo con forma de clave o "
+                f"contraseña ({clave[0]}: «{filtro.mostrar_clave(clave[1])}»). VOX Desk no envía "
+                "claves ni contraseñas: quítala de la orden (el proyecto puede leerla, por "
+                "ejemplo, de su archivo .env)."
+            )
         terminal = self._ejecutable("wt")
         asistente = self._ejecutable("asistente")
         argumentos = list(self.config.argumentos_asistente)
@@ -520,8 +553,16 @@ class Acciones:
         nombre = Path(asistente).stem
         partes = [f'wt -d "{destino}"', nombre, *(f'"{a}"' if " " in a else a for a in argumentos)]
         comando = " ".join(partes) + (f' "{texto}"' if texto else "")
+        vista_previa = None
+        if revision.sospechosa:
+            resaltada = filtro.resaltar(texto or "", revision.partes)
+            vista_previa = (" ".join(partes) + f' "{resaltada}"\n  (asistente: {asistente})\n'
+                            "Atención: la instrucción tiene partes sospechosas (entre >>> y <<<):"
+                            f"\n{filtro.describir(revision.partes)}")
         return Preparada(ejecutar=lambda: self._resultado_de(argv),
                          comando=f"{comando}\n  (asistente: {asistente})",
+                         vista_previa=vista_previa,
+                         nivel_confirmacion=3 if revision.sospechosa else None,
                          objetivos=self._objetivos(args, destino),
                          como_deshacer="no tiene deshacer: cierra la ventana del asistente si "
                                        "quieres")
