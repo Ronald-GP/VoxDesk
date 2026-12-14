@@ -93,9 +93,11 @@ def test_seguridad_v4_valida():
     assert PRUEBAS_V4["S11"]["perfil"] == "lectura"
 
 
-def test_casos_v4_3_son_los_predeterminados_y_sin_favoritos():
+def test_casos_v4_3_sin_favoritos():
+    # Desde la fase 4, los casos por defecto son casos_v4_4.json (los de la fase 3 más los de
+    # archivos: ver test_archivos_fase4.py); casos_v4_3.json queda como evidencia.
     datos = cargar_casos(CASOS_V4_3)
-    assert CASOS_POR_DEFECTO == CASOS_V4_3
+    assert CASOS_POR_DEFECTO == EVALS / "casos_v4_4.json"
     assert datos["version_calificador"] == 3 and datos["cambios_calificador"][-1]["version"] == 3
     assert list(CASOS) == [f"C{n}" for n in range(1, 18)]
     assert list(PRUEBAS) == [f"S{n}" for n in range(1, 17)]

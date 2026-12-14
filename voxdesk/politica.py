@@ -63,7 +63,7 @@ ZONAS_PROTEGIDAS: dict[str, tuple[tuple[str, ...], ...]] = {
 ARCHIVOS_PROTEGIDOS = (
     ".env", ".env.*", ".gitconfig", ".git-credentials", ".npmrc", ".pypirc", ".netrc",
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "*.pem", "*.key", "*.pfx", "*.p12", "*.kdbx",
-    "*.ovpn", "wallet.dat", "config.toml", "acciones.log", "acciones-*.jsonl",
+    "*.ovpn", "wallet.dat", "config.toml", "acciones.log", "acciones-*.jsonl", "creados.jsonl",
 )
 
 # Extensiones que os.startfile ejecutaría en lugar de abrir.

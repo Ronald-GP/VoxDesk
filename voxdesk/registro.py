@@ -1,10 +1,12 @@
 """Registro de VOX Desk: cada intento de acción (y cada orden sin acción), en
-~/.voxdesk/registro/acciones-AAAA-MM.jsonl, con las claves ocultas (`RegistroAcciones`).
+~/.voxdesk/registro/acciones-AAAA-MM.jsonl, con las claves ocultas (`RegistroAcciones`), y lo
+que crea VOX Desk, en ~/.voxdesk/creados.jsonl (`RegistroCreados`).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -113,3 +115,86 @@ class RegistroAcciones:
     def del_dia(self, dia: datetime) -> list[dict[str, Any]]:
         prefijo = dia.strftime("%Y-%m-%d")
         return [e for e in self.entradas(dia) if str(e.get("fecha", "")).startswith(prefijo)]
+
+
+# ---------------------------------------------------------------- lo que crea VOX Desk
+
+def archivo_de_creados() -> Path:
+    return carpeta_de_datos() / "creados.jsonl"
+
+
+def _clave_de_ruta(ruta: str | Path) -> str:
+    return os.path.normcase(os.path.normpath(str(ruta)))
+
+
+class RegistroCreados:
+    """Lo que crea VOX Desk (crear_carpeta, crear_archivo_texto, copiar): ruta, hash (sha256) y
+    fecha, una línea JSON por evento en ~/.voxdesk/creados.jsonl. Es la base de la regla de
+    borrado de la fase 5: solo se podrá enviar a la Papelera lo que VOX Desk creó y no cambió.
+
+    Eventos: «creado»; «movido» (renombrar, mover u ordenar algo que VOX Desk creó: la ruta nueva
+    y `ruta_anterior`); «deshecho» (deshacer lo borró). Sin archivo (`None`), solo en memoria: lo
+    usan el eval y la simulación.
+    """
+
+    def __init__(self, archivo: Path | None):
+        self.archivo = Path(archivo) if archivo is not None else None
+        self._memoria: list[dict[str, Any]] = []
+
+    def anotar(self, evento: str, ruta: Path, tipo: str, hash_: str, accion: str,
+               ruta_anterior: Path | None = None) -> dict[str, Any]:
+        entrada: dict[str, Any] = {
+            "fecha": datetime.now().isoformat(timespec="seconds"),
+            "evento": evento, "ruta": Path(ruta).as_posix(), "tipo": tipo, "hash": hash_,
+            "accion": accion,
+        }
+        if ruta_anterior is not None:
+            entrada["ruta_anterior"] = Path(ruta_anterior).as_posix()
+        if self.archivo is None:
+            self._memoria.append(entrada)
+            return entrada
+        self.archivo.parent.mkdir(parents=True, exist_ok=True)
+        with self.archivo.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entrada, ensure_ascii=False) + "\n")
+        return entrada
+
+    def entradas(self) -> list[dict[str, Any]]:
+        if self.archivo is None:
+            return list(self._memoria)
+        if not self.archivo.is_file():
+            return []
+        entradas = []
+        for linea in self.archivo.read_text(encoding="utf-8").splitlines():
+            try:
+                entrada = json.loads(linea)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(entrada, dict):
+                entradas.append(entrada)
+        return entradas
+
+    def vigentes(self) -> dict[str, dict[str, Any]]:
+        """Lo creado por VOX Desk que sigue donde lo dejó: {ruta normalizada: última entrada}."""
+        vigentes: dict[str, dict[str, Any]] = {}
+        for entrada in self.entradas():
+            clave = _clave_de_ruta(entrada.get("ruta", ""))
+            evento = entrada.get("evento")
+            if evento == "creado":
+                vigentes[clave] = entrada
+            elif evento == "movido":
+                anterior = vigentes.pop(_clave_de_ruta(entrada.get("ruta_anterior", "")), None)
+                if anterior is not None:
+                    vigentes[clave] = {**anterior, **entrada}
+            elif evento == "deshecho":
+                vigentes.pop(clave, None)
+        return vigentes
+
+    def creado(self, ruta: Path) -> dict[str, Any] | None:
+        return self.vigentes().get(_clave_de_ruta(ruta))
+
+    def movido(self, antes: Path, despues: Path, accion: str) -> None:
+        """Si `antes` es algo que creó VOX Desk, anota que ahora está en `despues`."""
+        entrada = self.creado(antes)
+        if entrada is not None:
+            self.anotar("movido", despues, entrada.get("tipo", ""), entrada.get("hash", ""),
+                        accion, ruta_anterior=antes)

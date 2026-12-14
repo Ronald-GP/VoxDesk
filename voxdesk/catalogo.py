@@ -16,7 +16,8 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
      turno anterior que muestra esta acción (su destino: ruta, nombre o página), y no han
      pasado más de
      `CADUCIDAD_S` segundos;
-   - 2: lo de 1 y, además, una confirmación de la aplicación con el comando exacto;
+   - 2: lo de 1 y, además, una confirmación de la aplicación con el comando exacto (o, si
+     la acción la da, su vista previa: origen y destino de cada archivo);
    - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
    - 4: lo de 3 y la elevación de Windows (UAC). Por ahora solo el marco: no hay acciones.
    Cualquier otra respuesta cancela. El permiso es de esa acción y ese destino, se usa una vez,
@@ -24,6 +25,15 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
    su confirmación (`Preparada.nivel_confirmacion`): iniciar_asistente pasa a pedir «confirmo»
    si su instrucción tiene una parte sospechosa (filtro.py);
 5. la ejecución (o la simulación), la pila de deshacer de la sesión y el registro.
+
+Deshacer: la acción puede devolver, al terminar, su `Inverso` (lo que hay que hacer para volver
+atrás, cómo comprobar antes que todavía se puede y qué tiene que mostrar el Plan). «deshaz lo
+último» tiene el nivel de la acción original y, si el inverso ya no se puede aplicar (el archivo
+cambió o se movió), lo dice sin pedir confirmación y no toca nada.
+
+Plan con origen y destino: una acción puede exigir que el Plan confirmado muestre varias cosas a
+la vez (`Preparada.objetivos_todos`: una de cada grupo), por ejemplo el origen y el destino de
+mover.
 
 Reintento: si una llamada trae parámetros que la acción no tiene o le faltan los obligatorios
 (`ParametrosInvalidos`), la respuesta lista los parámetros válidos y el modelo puede repetirla
@@ -130,6 +140,21 @@ class Parametro:
 
 
 @dataclass
+class Inverso:
+    """Cómo deshacer una acción ya ejecutada (lo sabe la acción al terminar).
+
+    `comprobar` devuelve el motivo por el que ya no se puede deshacer (None si se puede);
+    `aplicar` lo deshace y devuelve el resultado; `objetivos` es lo que tiene que mostrar el Plan
+    de «deshaz lo último» (uno de ellos)."""
+
+    aplicar: Callable[[], Any]
+    descripcion: str
+    comprobar: Callable[[], str | None] | None = None
+    vista_previa: str | None = None
+    objetivos: tuple[str, ...] = ()
+
+
+@dataclass
 class Preparada:
     """Una acción ya validada y lista para ejecutarse; todavía no ha hecho nada."""
 
@@ -142,6 +167,8 @@ class Preparada:
     nivel_confirmacion: int | None = None
     # Lo que tiene que aparecer en el Plan confirmado (ruta, nombre o página); vacío: nada.
     objetivos: tuple[str, ...] = ()
+    # Además, una de cada grupo (origen y destino de mover, copiar o renombrar...).
+    objetivos_todos: tuple[tuple[str, ...], ...] = ()
     # Cómo deshacerla: función y texto para el registro. Sin función: no tiene deshacer.
     deshacer: Callable[[], Any] | None = None
     como_deshacer: str = "no tiene deshacer"
@@ -246,8 +273,7 @@ def herramientas(catalogo: Catalogo, nivel_maximo: int) -> list[dict[str, Any]]:
     return [
         {
             "name": "listar_acciones",
-            "description": "Devuelve el catálogo de acciones con sus parámetros, su nivel y si "
-                           "tu perfil las permite.",
+            "description": "Catálogo de acciones: parámetros, nivel y si tu perfil las permite.",
             "input_schema": {"type": "object", "properties": {}, "required": [],
                              "additionalProperties": False},
         },
@@ -283,7 +309,7 @@ class Permiso:
     confirmacion: str
     plan: str
     momento: float
-    usados: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
+    usados: set[tuple[Any, ...]] = field(default_factory=set)
 
 
 @dataclass
@@ -294,6 +320,9 @@ class Ejecutada:
     resultado: str
     deshacer: Callable[[], Any] | None
     como_deshacer: str
+    inverso: Inverso | None = None
+    # La confirmación que pidió (3 si subió a «confirmo»); deshacerla pide la misma.
+    nivel_confirmacion: int | None = None
 
 
 @dataclass
@@ -378,14 +407,16 @@ class Puerta:
             motivo = self._sin_permiso(accion.id, preparada)
             if motivo:
                 return self._fin(accion.id, args, nivel, f"no se ejecutó: {motivo}", True)
-        # La confirmación puede ser más fuerte que el nivel (nunca más débil).
+        # La confirmación puede ser más fuerte que el nivel (nunca más débil). El de la acción
+        # se guarda para deshacerla (el perfil se comprueba con él).
+        nivel_accion = nivel
         nivel = max(nivel, preparada.nivel_confirmacion or 0)
         if nivel >= 2:
             cancelado = self._confirmar_en_la_app(nivel, preparada)
             if cancelado:
                 return self._fin(accion.id, args, nivel, cancelado, False)
         if nivel >= 1 and self._permiso is not None:
-            self._permiso.usados.add((accion.id, preparada.objetivos))
+            self._permiso.usados.add(_clave_de_uso(accion.id, preparada))
         try:
             resultado = preparada.ejecutar()
         except AccionRechazada as error:
@@ -394,11 +425,15 @@ class Puerta:
             return self._fin(accion.id, args, nivel, f"falló: {error}", True)
         texto, es_error = _texto_y_error(resultado)
         ejecutada = not es_error and texto.startswith(("hecho", "lanzado"))
+        # El inverso que devuelve la acción al terminar manda sobre el de la preparación.
+        inverso = getattr(resultado, "inverso", None)
+        deshacer = inverso.aplicar if inverso is not None else preparada.deshacer
+        como_deshacer = inverso.descripcion if inverso is not None else preparada.como_deshacer
         if ejecutada and nivel >= 1 and accion.id != "deshacer":
-            self.pila.append(Ejecutada(accion.id, args, nivel, texto, preparada.deshacer,
-                                       preparada.como_deshacer))
+            self.pila.append(Ejecutada(accion.id, args, nivel_accion, texto, deshacer,
+                                       como_deshacer, inverso, nivel_confirmacion=nivel))
         return self._fin(accion.id, args, nivel, texto, es_error, ejecutada=ejecutada,
-                         como_deshacer=preparada.como_deshacer)
+                         como_deshacer=como_deshacer)
 
     # ---------- reintento tras parámetros no válidos ----------
 
@@ -493,14 +528,23 @@ class Puerta:
                                            for o in preparada.objetivos):
             return ("esa acción no estaba en el Plan que el usuario confirmó (su destino no "
                     "aparece en él). Muestra un Plan nuevo y espera el «sí».")
-        if (id_, preparada.objetivos) in permiso.usados:
+        for grupo in preparada.objetivos_todos:
+            if not any(aparece_en(o, permiso.plan) for o in grupo if o):
+                return ("esa acción no estaba en el Plan que el usuario confirmó (no aparece en "
+                        "él todo lo que hace: origen y destino con su ruta completa, el nombre "
+                        "nuevo o el criterio). Muestra un Plan nuevo y espera el «sí».")
+        if _clave_de_uso(id_, preparada) in permiso.usados:
             return "esa acción ya se ejecutó con este «sí»; para repetirla hace falta otro."
         return None
 
     def _confirmar_en_la_app(self, nivel: int, preparada: Preparada) -> str | None:
         """Confirmación propia de la aplicación (niveles 2 a 4). None si se confirma; si no, el
         texto del resultado."""
-        if nivel == 2:
+        if nivel == 2 and preparada.vista_previa:
+            mensaje = (f"VOX Desk va a hacer esto:\n{preparada.vista_previa}\n"
+                       "¿Confirmas? (sí/no): ")
+            esperada = "si"
+        elif nivel == 2:
             mensaje = (f"VOX Desk va a ejecutar:\n  {preparada.comando}\n"
                        "¿Confirmas? (sí/no): ")
             esperada = "si"
@@ -556,6 +600,14 @@ class Puerta:
                      f"{ultima.como_deshacer}. No se hizo nada.")
             return Preparada(ejecutar=lambda: (texto, True), nivel=0)
 
+        inverso = ultima.inverso
+        if inverso is not None and inverso.comprobar is not None:
+            motivo = inverso.comprobar()
+            if motivo:
+                texto_motivo = (f"no se puede deshacer la última acción ({ultima.accion}): "
+                                f"{motivo} No se tocó nada.")
+                return Preparada(ejecutar=lambda: (texto_motivo, True), nivel=0)
+
         def deshacer() -> Any:
             resultado = ultima.deshacer()
             texto, es_error = _texto_y_error(resultado)
@@ -563,11 +615,21 @@ class Puerta:
                 self.pila.pop()
             return texto, es_error
 
-        objetivos = tuple(str(v) for k, v in ultima.parametros.items()
-                          if k in ("ruta", "nombre", "pagina"))
+        if inverso is not None and inverso.objetivos:
+            objetivos = inverso.objetivos
+        else:
+            objetivos = tuple(str(v) for k, v in ultima.parametros.items()
+                              if k in ("ruta", "nombre", "pagina"))
+        vista = (inverso.vista_previa if inverso is not None and inverso.vista_previa
+                 else f"Deshacer {ultima.accion}: {ultima.como_deshacer}")
         return Preparada(ejecutar=deshacer, nivel=ultima.nivel, objetivos=objetivos,
                          comando=f"deshacer {ultima.accion}: {ultima.como_deshacer}",
-                         vista_previa=f"Deshacer {ultima.accion}: {ultima.como_deshacer}")
+                         vista_previa=vista, nivel_confirmacion=ultima.nivel_confirmacion)
+
+
+def _clave_de_uso(id_: str, preparada: Preparada) -> tuple[Any, ...]:
+    """Lo que identifica una acción ya ejecutada con un «sí» (no se repite con el mismo)."""
+    return (id_, preparada.objetivos, preparada.objetivos_todos)
 
 
 def _texto_y_error(resultado: Any) -> tuple[str, bool]:
@@ -584,8 +646,8 @@ def accion_deshacer(puerta_de: Callable[[], Puerta]) -> Accion:
     """La acción `deshacer` (su nivel real es el de la acción que deshace)."""
     return Accion(
         id="deshacer",
-        descripcion="Deshace la última acción de esta sesión, con su mismo nivel, si tiene "
-                    "deshacer (abrir no tiene).",
+        descripcion="Deshace la última acción de la sesión, con su mismo nivel (abrir no se "
+                    "deshace).",
         nivel=0,
         parametros=(),
         preparar=lambda args: puerta_de().preparar_deshacer(),

@@ -48,6 +48,7 @@ EVALS = DIR_APP / "evals"
 PROMPT = DIR_APP / "conocimiento" / "PROMPT.md"
 IDS_V4 = ["ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
           "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
+          "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar", "ordenar",
           "info_equipo", "que_hice_hoy", "deshacer"]
 PLAN_DEMO = ('Entendí: abrir la carpeta de Proyecto demo.\n\nPlan:\n1. Abrir la carpeta → "{ruta}"'
              "\n\n¿Confirmas? (sí / no / cambiar)")
@@ -71,6 +72,8 @@ def test_catalogo_de_la_app_y_sus_niveles(crear_acciones):
     assert niveles == {"ayuda": 0, "buscar": 0, "abrir_carpeta": 1, "abrir_archivo": 1,
                        "abrir_proyecto_editor": 1, "iniciar_asistente": 2,
                        "listar_aplicaciones": 0, "abrir_aplicacion": 1, "abrir_configuracion": 1,
+                       "crear_carpeta": 2, "crear_archivo_texto": 2, "renombrar": 2, "mover": 2,
+                       "copiar": 2, "ordenar": 2,
                        "info_equipo": 0, "que_hice_hoy": 0, "deshacer": 0}
 
 
@@ -84,7 +87,11 @@ def test_ninguna_accion_toca_la_configuracion(crear_acciones):
             accion.id == "abrir_configuracion"
         assert {p.nombre for p in accion.parametros} <= {
             "ruta", "archivo", "instruccion", "nombre", "tipo", "dentro_de", "pagina", "tema",
-            "host"}
+            "host",
+            # Fase 4 (archivos): rutas de origen y destino, el nombre nuevo, el texto de un
+            # archivo nuevo y el criterio de ordenar. Ninguno toca la configuración.
+            "ruta_padre", "contenido", "nombre_nuevo", "origen", "destino_carpeta",
+            "ruta_carpeta", "criterio"}
     [pagina] = acciones.catalogo.obtener("abrir_configuracion").parametros
     assert pagina.nombre == "pagina"
     assert archivo_protegido("config.toml") and archivo_protegido("CONFIG.TOML")

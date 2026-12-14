@@ -7,8 +7,17 @@
   desde el catálogo. Cualquier otro nombre se rechaza sin ejecutar nada.
 - Acciones: ayuda (0), buscar (0), abrir_carpeta (1), abrir_archivo (1),
   abrir_proyecto_editor (1), iniciar_asistente (2), listar_aplicaciones (0), abrir_aplicacion (1),
-  abrir_configuracion (1), info_equipo (0), que_hice_hoy (0) y deshacer (el nivel de lo que
-  deshace). Ninguna borra, mueve ni renombra, y no hay comando libre.
+  abrir_configuracion (1), crear_carpeta (2), crear_archivo_texto (2), renombrar (2), mover (2),
+  copiar (2), ordenar (2), info_equipo (0), que_hice_hoy (0) y deshacer (el nivel de lo que
+  deshace). No hay comando libre, y nada se borra salvo al deshacer lo que creó VOX Desk.
+- Archivos de riesgo medio (fase 4; las operaciones están en archivos.py): origen y destino pasan
+  por la política de rutas; nunca se sobrescribe (si el destino existe, la acción devuelve el
+  conflicto y no hace nada); los nombres se validan; no se mueven ni renombran las carpetas
+  permitidas ni las conocidas, ni repositorios git con cambios sin confirmar, ni archivos en uso;
+  lo que está solo en la nube no se descarga. La segunda confirmación (nivel 2) muestra la vista
+  previa con origen y destino; ordenar más de 50 archivos pide además «confirmo». Cada acción
+  devuelve su inverso (`catalogo.Inverso`) y lo que crea VOX Desk queda en
+  ~/.voxdesk/creados.jsonl (`registro.RegistroCreados`).
 - `ayuda` responde a las preguntas sobre el propio VOX Desk (qué puede hacer, qué no, qué rutas
   están protegidas) con el catálogo y la política de rutas, generados desde el código.
 - Destino de las que abren algo: `ruta`, una ruta absoluta (la que dio el usuario, la de una
@@ -29,11 +38,14 @@
   `PAGINAS_CONFIGURACION`.
 - Modo simulación (`simular=True`, para el eval): todas las validaciones se aplican igual, pero
   el comando final se anota en `simulados` en lugar de ejecutarse, y las confirmaciones de la
-  aplicación se responden solas (quedan en `confirmaciones_automaticas`).
+  aplicación se responden solas (quedan en `confirmaciones_automaticas`). Las operaciones de
+  archivos solo se hacen de verdad con `operar_en_simulacion` (el eval, dentro de su carpeta
+  temporal, que es su única raíz); si no, se anotan y no tienen deshacer.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -45,12 +57,38 @@ from typing import Any
 
 from . import filtro
 from .aplicaciones import Aplicacion, Menu, elegir, es_nombre_de_aplicacion, filtrar
-from .buscar import TIPOS, buscar, normalizar_nombre, texto_del_resultado
+from .archivos import (
+    CRITERIOS,
+    MAXIMO_BYTES_COPIA,
+    MAXIMO_ARCHIVOS_COPIA,
+    MAXIMO_CONTENIDO,
+    MAXIMO_SIN_CONFIRMO,
+    PlanOrdenar,
+    archivo_en_uso,
+    borrar_carpeta_vacia,
+    borrar_lo_creado,
+    carpeta_vacia,
+    copiar_archivo,
+    copiar_carpeta,
+    describir_saltados,
+    es_enlace,
+    hash_carpeta,
+    hash_de,
+    huella,
+    mover,
+    nombre_de_texto,
+    nombre_libre,
+    planear_ordenar,
+    revisar,
+    validar_nombre,
+)
+from .buscar import TIPOS, buscar, es_solo_en_la_nube, normalizar_nombre, texto_del_resultado
 from .carpetas import CarpetaConocida, Resolver, carpetas_conocidas, clave_de
 from .catalogo import (
     NIVELES,
     Accion,
     Catalogo,
+    Inverso,
     Parametro,
     ParametrosInvalidos,
     Preparada,
@@ -62,6 +100,7 @@ from .catalogo import (
 from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
 from .equipo import TEMAS, Equipo, validar_host
+from .registro import RegistroCreados
 from .politica import (
     ARCHIVOS_PROTEGIDOS,
     CARPETAS_PROTEGIDAS,
@@ -72,6 +111,7 @@ from .politica import (
     RutaNoPermitida,
     archivo_protegido,
     dentro_de,
+    es_raiz,
     exigir_archivo_permitido,
     exigir_existencia,
     politica_de_ruta,
@@ -122,9 +162,18 @@ MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
 SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
 # Lo que VOX Desk no hace (acción ayuda).
-NO_HACE = ("borrar, mover ni renombrar archivos o carpetas, instalar programas, ejecutar comandos "
-           "o programas, git push, cambiar la configuración de Windows (solo abre sus páginas), "
-           "usar permisos de administrador, ni manejar contraseñas o claves")
+NO_HACE = ("borrar archivos o carpetas (solo deshace lo que creó él, si no ha cambiado), "
+           "sobrescribir nada, instalar programas, ejecutar comandos o programas, git push, "
+           "cambiar la configuración de Windows (solo abre sus páginas), usar permisos de "
+           "administrador, ni manejar contraseñas o claves")
+SIN_DESHACER_SIMULADO = "no tiene deshacer: era una simulación y no se tocó nada"
+# Cómo puede nombrar el Plan el criterio de ordenar (una de ellas).
+PALABRAS_DEL_CRITERIO = {"tipo": ("tipo", "tipos", "extensión", "extensiones", "categoría",
+                                  "categorías"),
+                         "fecha": ("fecha", "fechas", "mes", "meses")}
+# Estado de git de un repositorio: (tiene cambios sin confirmar, detalle); None si no se pudo
+# comprobar con seguridad.
+EstadoGit = Callable[[Path], tuple[bool | None, str]]
 # Errores de Windows al abrir una aplicación: permisos cancelados (UAC) o destino que no existe.
 _PERMISOS_CANCELADOS = {5, 740, 1223}
 _NO_EXISTE = {2, 3, 1155}
@@ -136,6 +185,8 @@ Confirmar = Callable[[str], Any]
 class Resultado:
     texto: str
     es_error: bool = False
+    # Cómo deshacer lo que acaba de hacer (acciones de archivos); la puerta lo guarda.
+    inverso: Inverso | None = None
 
 
 # ---------------------------------------------------------------- raíces y programas
@@ -250,8 +301,7 @@ P_RUTA_OPCIONAL = Parametro("ruta", P_RUTA.descripcion)
 P_ARCHIVO = Parametro("archivo", "Ruta relativa de un archivo dentro de ruta.")
 P_INSTRUCCION = Parametro("instruccion", "Instrucción completa para el asistente de código.",
                           maximo=MAX_INSTRUCCION * 2)
-P_NOMBRE = Parametro("nombre", "Nombre (de lo que se busca o de la aplicación), sin ruta.",
-                     obligatorio=True, maximo=200)
+P_NOMBRE = Parametro("nombre", "Nombre, sin ruta.", obligatorio=True, maximo=200)
 P_FILTRO = Parametro("nombre", P_NOMBRE.descripcion, maximo=200)
 P_TIPO = Parametro("tipo", "carpeta, archivo o cualquiera.", maximo=20)
 P_DENTRO_DE = Parametro("dentro_de", "Dónde buscar: ruta absoluta o carpeta conocida.")
@@ -260,6 +310,14 @@ P_PAGINA = Parametro("pagina", ", ".join(PAGINAS_CONFIGURACION) + ".", obligator
 P_TEMA = Parametro("tema", "discos, red, bateria, windows, procesos, tamano_carpeta (con ruta) o "
                    "conexion (con host).", obligatorio=True, maximo=50)
 P_HOST = Parametro("host", "Servidor, solo el nombre (google.com).", maximo=253)
+# Archivos (fase 4).
+P_RUTA_PADRE = Parametro("ruta_padre", "Carpeta donde se crea, como ruta.", obligatorio=True)
+P_CONTENIDO = Parametro("contenido", "Texto del archivo.", maximo=MAXIMO_CONTENIDO)
+P_NOMBRE_NUEVO = Parametro("nombre_nuevo", "Nombre nuevo, sin ruta.", obligatorio=True, maximo=255)
+P_ORIGEN = Parametro("origen", "Lo que se mueve o copia, como ruta.", obligatorio=True)
+P_DESTINO = Parametro("destino_carpeta", "Carpeta de destino, como ruta.", obligatorio=True)
+P_RUTA_CARPETA = Parametro("ruta_carpeta", "Carpeta a ordenar, como ruta.", obligatorio=True)
+P_CRITERIO = Parametro("criterio", "tipo o fecha.", obligatorio=True, maximo=20)
 
 
 def _clave_de_opcion(texto: str) -> str:
@@ -296,6 +354,16 @@ def _validar_info(args: dict[str, str]) -> None:
         raise ParametrosInvalidos("host solo se usa en info_equipo con el tema conexion.")
 
 
+def _validar_ordenar(args: dict[str, str]) -> None:
+    criterios = {"tipo": "tipo", "tipos": "tipo", "extension": "tipo", "categoria": "tipo",
+                 "fecha": "fecha", "fechas": "fecha", "mes": "fecha", "meses": "fecha"}
+    criterio = criterios.get(_clave_de_opcion(args.get("criterio", "")))
+    if criterio is None:
+        raise ParametrosInvalidos(f'criterio "{args.get("criterio")}" no es válido: usa '
+                                  f'{" o ".join(CRITERIOS)}.')
+    args["criterio"] = criterio
+
+
 def pagina_de(texto: str) -> str | None:
     """La clave de una página de Configuración, o None."""
     clave = _clave_de_opcion(texto)
@@ -310,6 +378,63 @@ def _exigir_nombre_no_protegido(nombre: str) -> None:
         raise RutaNoPermitida(f"«{nombre}» es una carpeta o un archivo protegido "
                               "(credenciales, datos de programas o del sistema). VOX Desk no "
                               "lo busca ni lo abre.")
+
+
+def _conflicto(destino: Path) -> str:
+    return (f'conflicto: ya existe «{destino.name}» en "{destino.parent}". VOX Desk nunca '
+            "sobrescribe: no se hizo nada. Pregunta al usuario qué prefiere (otro nombre u otra "
+            "carpeta).")
+
+
+def _misma(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _tamano(octetos: int) -> str:
+    for unidad in ("B", "KB", "MB", "GB"):
+        if octetos < 1024 or unidad == "GB":
+            return f"{octetos:.0f} {unidad}" if unidad == "B" else f"{octetos:.1f} {unidad}"
+        octetos /= 1024
+    return f"{octetos:.1f} GB"
+
+
+def _lista(rutas: list[Path], base: Path, maximo: int = 5) -> str:
+    nombres = [r.relative_to(base).as_posix() if dentro_de(r, base) else r.name
+               for r in rutas[:maximo]]
+    if len(rutas) > maximo:
+        nombres.append(f"y {len(rutas) - maximo} más")
+    return ", ".join(nombres)
+
+
+def _exigir_copiable(origen: Path, revision) -> None:
+    """Una carpeta se copia entera solo si se revisó a tiempo, no tiene nada solo en la nube, ni
+    nada protegido (credenciales, datos de programas, la carpeta .git) ni enlaces, y no pasa de
+    los límites de tamaño."""
+    nada = "No se copió nada."
+    if not revision.completa:
+        raise AccionRechazada(f"No pude revisar «{origen.name}» a tiempo: es demasiado grande para "
+                              f"copiarla con VOX Desk. {nada}")
+    if revision.en_la_nube:
+        raise AccionRechazada(f"Dentro de «{origen.name}» hay archivos solo en la nube "
+                              f"({_lista(revision.en_la_nube, origen)}): VOX Desk no los "
+                              f"descarga para copiarlos. {nada}")
+    if revision.protegidos:
+        raise AccionRechazada(f"«{origen.name}» contiene archivos o carpetas protegidos "
+                              f"({_lista(revision.protegidos, origen)}: credenciales, datos de "
+                              f"programas o la carpeta interna de git). VOX Desk no los copia. "
+                              f"{nada}")
+    if revision.enlaces:
+        raise AccionRechazada(f"«{origen.name}» contiene enlaces "
+                              f"({_lista(revision.enlaces, origen)}). VOX Desk no copia "
+                              f"enlaces. {nada}")
+    if len(revision.archivos) > MAXIMO_ARCHIVOS_COPIA or revision.bytes > MAXIMO_BYTES_COPIA:
+        raise AccionRechazada(f"«{origen.name}» es demasiado grande para copiarla con VOX Desk "
+                              f"({len(revision.archivos)} archivos, {_tamano(revision.bytes)}; "
+                              f"máximo {MAXIMO_ARCHIVOS_COPIA} archivos y "
+                              f"{_tamano(MAXIMO_BYTES_COPIA)}). {nada}")
 
 
 def motivo_aplicacion(nombre: str, error: OSError | None = None) -> str:
@@ -365,7 +490,9 @@ class Acciones:
                  config: Configuracion | None = None, registro: Any = None,
                  perfil: str | None = None, confirmacion_previa: bool = False,
                  resolver_carpetas: Resolver | None = None, menu: Menu | None = None,
-                 equipo: Any = None):
+                 equipo: Any = None, creados: RegistroCreados | None = None,
+                 en_uso: Callable[[Path], bool] | None = None,
+                 estado_git: EstadoGit | None = None, operar_en_simulacion: bool = False):
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
@@ -381,6 +508,13 @@ class Acciones:
         self._carpetas: list[CarpetaConocida] | None = None
         self.menu = menu or Menu(_consultar)
         self.equipo = equipo or Equipo(_consultar)
+        # Archivos (fase 4): lo que crea VOX Desk, archivos en uso y estado de git. En las
+        # pruebas y el eval se sustituyen; en simulación, las operaciones solo se hacen de
+        # verdad con operar_en_simulacion (el eval, en su carpeta temporal).
+        self.creados = creados if creados is not None else RegistroCreados(None)
+        self._en_uso = en_uso or archivo_en_uso
+        self._estado_git = estado_git or self._estado_git_real
+        self._operar_en_simulacion = operar_en_simulacion
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -405,7 +539,7 @@ class Acciones:
     def _acciones_del_catalogo(self) -> list[Accion]:
         ruta = ("ruta",)
         return [
-            Accion("ayuda", "Qué puede y qué no puede hacer VOX Desk y qué rutas protege.", 0, (),
+            Accion("ayuda", "Qué hace y qué no hace VOX Desk, y qué rutas protege.", 0, (),
                    self._preparar_ayuda),
             Accion("buscar", "Busca carpetas o archivos por nombre en las carpetas permitidas.",
                    0, (P_NOMBRE, P_TIPO, P_DENTRO_DE), self._preparar_buscar,
@@ -421,10 +555,26 @@ class Acciones:
                    "plan.", 2, (P_RUTA, P_INSTRUCCION), self._preparar_asistente, destinos=ruta),
             Accion("listar_aplicaciones", "Lista las aplicaciones del menú Inicio.", 0,
                    (P_FILTRO,), self._preparar_listar_aplicaciones),
-            Accion("abrir_aplicacion", "Abre una aplicación del menú Inicio por su nombre.", 1,
+            Accion("abrir_aplicacion", "Abre una aplicación del menú Inicio.", 1,
                    (P_NOMBRE,), self._preparar_aplicacion, destinos=("nombre",)),
             Accion("abrir_configuracion", "Abre una página de Configuración de Windows.", 1,
                    (P_PAGINA,), self._preparar_configuracion, destinos=("pagina",)),
+            Accion("crear_carpeta", "Crea una carpeta.", 2, (P_RUTA_PADRE, P_NOMBRE),
+                   self._preparar_crear_carpeta, destinos=("ruta_padre", "nombre")),
+            Accion("crear_archivo_texto", "Crea un archivo de texto.", 2,
+                   (P_RUTA_PADRE, P_NOMBRE, P_CONTENIDO), self._preparar_crear_archivo,
+                   destinos=("ruta_padre", "nombre")),
+            Accion("renombrar", "Renombra un archivo o carpeta.", 2, (P_RUTA, P_NOMBRE_NUEVO),
+                   self._preparar_renombrar, destinos=("ruta", "nombre_nuevo")),
+            Accion("mover", "Mueve un archivo o carpeta a otra carpeta.", 2,
+                   (P_ORIGEN, P_DESTINO), self._preparar_mover,
+                   destinos=("origen", "destino_carpeta")),
+            Accion("copiar", "Copia un archivo o carpeta en otra carpeta.", 2,
+                   (P_ORIGEN, P_DESTINO), self._preparar_copiar,
+                   destinos=("origen", "destino_carpeta")),
+            Accion("ordenar", "Reparte los archivos de una carpeta en subcarpetas por tipo o "
+                   "fecha.", 2, (P_RUTA_CARPETA, P_CRITERIO), self._preparar_ordenar,
+                   validar=_validar_ordenar, destinos=("ruta_carpeta",)),
             Accion("info_equipo", "Información del equipo (solo lectura).", 0,
                    (P_TEMA, P_RUTA_OPCIONAL, P_HOST), self._preparar_info,
                    validar=_validar_info),
@@ -839,6 +989,487 @@ class Acciones:
                          comando=f"abrir Configuración > {nombre} ({uri})",
                          objetivos=(args["pagina"], clave, nombre, uri),
                          como_deshacer=SIN_DESHACER)
+
+    # ---------- archivos (fase 4) ----------
+
+    def _alternativas(self, valor: str, ruta: Path) -> tuple[str, ...]:
+        """Cómo puede aparecer `ruta` en el Plan: tal como llegó, resuelta o, si es una carpeta
+        conocida, por su nombre."""
+        alternativas = [valor.strip() if valor else "", str(ruta)]
+        carpeta = self._carpeta_conocida(valor) if valor else None
+        if carpeta is not None:
+            alternativas.append(carpeta.nombre)
+        return tuple(dict.fromkeys(a for a in alternativas if a))
+
+    def _como(self, texto: str) -> str:
+        """Cómo se deshace (registro): en una simulación que no toca nada, no hay deshacer."""
+        if self.simular and not self._operar_en_simulacion:
+            return SIN_DESHACER_SIMULADO
+        return texto
+
+    def _carpeta_existente(self, valor: str, origen: str) -> Path:
+        carpeta = self._resolver_ruta(valor, origen)
+        if not carpeta.is_dir():
+            raise RutaNoPermitida(f'"{carpeta}" no es una carpeta.')
+        return carpeta
+
+    def _intocable(self, ruta: Path) -> str | None:
+        """Motivo por el que `ruta` no se mueve, renombra ni copia entera, o None."""
+        if es_raiz(ruta, self.raices()):
+            return "es una de las carpetas permitidas"
+        for carpeta in self.carpetas_conocidas():
+            if os.path.normcase(str(carpeta.ruta)) == os.path.normcase(str(ruta)):
+                return f"es tu carpeta {carpeta.nombre}"
+        return None
+
+    def _origen(self, valor: str, origen: str = "El origen") -> Path:
+        """Lo que se renombra, mueve o copia: cumple la política, existe, no es un enlace ni un
+        archivo protegido y no es una carpeta permitida ni una carpeta conocida."""
+        texto = valor.strip().strip('"')
+        if os.path.isabs(texto) and es_enlace(Path(os.path.normpath(texto))):
+            raise RutaNoPermitida(f'"{texto}" es un enlace: VOX Desk no mueve, renombra ni copia '
+                                  "enlaces.")
+        ruta = self._resolver_ruta(valor, origen)
+        if ruta.is_file() and archivo_protegido(ruta.name):
+            raise RutaNoPermitida(f'"{ruta.name}" es un archivo protegido (credenciales, claves o '
+                                  "configuración). VOX Desk no lo mueve, ni lo renombra ni lo "
+                                  "copia.")
+        motivo = self._intocable(ruta)
+        if motivo:
+            raise RutaNoPermitida(f'"{ruta}" {motivo}: VOX Desk no la mueve, ni la renombra ni la '
+                                  "copia entera.")
+        return ruta
+
+    def _destino_libre(self, carpeta: Path, nombre: str) -> Path:
+        """La ruta final dentro de `carpeta`: cumple la política y no existe (nunca se
+        sobrescribe)."""
+        destino = politica_de_ruta(carpeta / nombre, self.raices(), "El destino")
+        if os.path.lexists(destino):
+            raise AccionRechazada(_conflicto(destino))
+        return destino
+
+    def _estado_git_real(self, repositorio: Path) -> tuple[bool | None, str]:
+        """¿Tiene el repositorio cambios sin confirmar? Con `git status --porcelain` (comando fijo,
+        sin bloqueos opcionales ni fsmonitor). No se consulta, por prudencia, si su .git apunta a
+        otro sitio o su configuración puede ejecutar programas (filtros, fsmonitor, include)."""
+        git = repositorio / ".git"
+        if not git.is_dir():
+            return None, "su .git apunta a otro sitio (worktree o submódulo)"
+        try:
+            config = (git / "config").read_text(encoding="utf-8", errors="replace").casefold()
+        except OSError:
+            config = ""
+        if any(clave in config for clave in ("fsmonitor", "[filter", "[include")):
+            return None, "su configuración de git ejecutaría programas al consultarlo"
+        ejecutable = shutil.which("git.exe") or shutil.which("git")
+        if not ejecutable:
+            return None, "git no está instalado"
+        try:
+            salida = _consultar([os.path.abspath(ejecutable), "--no-optional-locks", "-c",
+                                 "core.fsmonitor=false", "-C", str(repositorio), "status",
+                                 "--porcelain"])
+        except (OSError, subprocess.SubprocessError):
+            return None, "git no pudo consultarlo"
+        cambios = [linea for linea in salida.splitlines() if linea.strip()]
+        return bool(cambios), f"{len(cambios)} archivos con cambios" if cambios else "sin cambios"
+
+    def _revisar_para_mover(self, ruta: Path, hecho: str, verbo: str,
+                            nube: bool = False) -> None:
+        """Antes de mover o renombrar: un archivo no está en uso (ni, al mover, solo en la nube);
+        una carpeta no tiene repositorios git con cambios sin confirmar ni archivos en uso (ni,
+        al mover, archivos solo en la nube). Si no, `AccionRechazada` con el motivo."""
+        nada = f"No se {hecho} nada."
+        if not ruta.is_dir():
+            if nube and es_solo_en_la_nube(ruta):
+                raise AccionRechazada(f"«{ruta.name}» está solo en la nube: {verbo}lo lo "
+                                      f"descargaría, y VOX Desk no descarga nada. {nada}")
+            if self._en_uso(ruta):
+                raise AccionRechazada(f"«{ruta.name}» está en uso (abierto en otro programa). "
+                                      f"{nada}")
+            return
+        revision = revisar(ruta, self._en_uso)
+        if not revision.completa:
+            raise AccionRechazada(f"No pude revisar «{ruta.name}» a tiempo (sus repositorios y "
+                                  f"archivos en uso): es demasiado grande para {verbo}la con VOX "
+                                  f"Desk. {nada}")
+        for repositorio in revision.repositorios:
+            cambios, detalle = self._estado_git(repositorio)
+            if cambios is None:
+                raise AccionRechazada(f"«{repositorio.name}» es un repositorio git y no pude "
+                                      f"comprobar si tiene cambios sin confirmar ({detalle}). "
+                                      f"{nada}")
+            if cambios:
+                raise AccionRechazada(f"«{repositorio.name}» es un repositorio git con cambios "
+                                      f"sin confirmar ({detalle}): VOX Desk no mueve ni renombra "
+                                      f"repositorios con cambios sin confirmar. {nada}")
+        if revision.en_uso:
+            raise AccionRechazada("Hay archivos en uso (abiertos en otro programa) dentro de "
+                                  f"«{ruta.name}»: {_lista(revision.en_uso, ruta)}. {nada}")
+        if nube and revision.en_la_nube:
+            raise AccionRechazada(f"Dentro de «{ruta.name}» hay archivos solo en la nube "
+                                  f"({_lista(revision.en_la_nube, ruta)}): {verbo}la los "
+                                  f"descargaría, y VOX Desk no descarga nada. {nada}")
+
+    def _hacer(self, comando: str, operar: Callable[[], Resultado]) -> Resultado:
+        """Hace una operación de archivos. En simulación se anota el comando y solo se hace de
+        verdad con operar_en_simulacion. Nunca deja un error crudo de Windows."""
+        if self.simular and not self._operar_en_simulacion:
+            self.simulados.append({"argv": None, "comando": comando})
+            return Resultado(f"hecho: {comando} (simulación: no se tocó nada)")
+        try:
+            resultado = operar()
+        except FileExistsError as error:
+            return Resultado("no se ejecutó: " + _conflicto(Path(error.filename or "")), True)
+        except PermissionError as error:
+            nombre = Path(error.filename or "").name or "el archivo"
+            return Resultado(f"falló: «{nombre}» está en uso (abierto en otro programa) o sin "
+                             "permiso. No se hizo nada.", True)
+        if self.simular and not resultado.es_error:
+            self.simulados.append({"argv": None, "comando": comando})
+        return resultado
+
+    def _anotar_deshacer(self, comando: str) -> None:
+        if self.simular:
+            self.simulados.append({"argv": None, "comando": comando})
+
+    # crear
+
+    def _preparar_crear_carpeta(self, args: dict[str, str]) -> Preparada:
+        padre = self._carpeta_existente(args["ruta_padre"], "La carpeta donde crear")
+        nombre = validar_nombre(args["nombre"])
+        destino = self._destino_libre(padre, nombre)
+        comando = f'crear la carpeta "{destino}"'
+
+        def operar() -> Resultado:
+            os.mkdir(destino)
+            sha = hash_carpeta(destino)
+            self.creados.anotar("creado", destino, "carpeta", sha, "crear_carpeta")
+            return Resultado(f'hecho: creada la carpeta "{destino}".',
+                             inverso=self._inverso_creado(destino, sha, "carpeta",
+                                                          "crear_carpeta"))
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Crear la carpeta:\n  {destino}",
+                         objetivos_todos=(self._alternativas(args["ruta_padre"], padre)
+                                          + (str(destino),), (nombre, str(destino))),
+                         como_deshacer=self._como("borrarla si sigue vacía"))
+
+    def _preparar_crear_archivo(self, args: dict[str, str]) -> Preparada:
+        padre = self._carpeta_existente(args["ruta_padre"], "La carpeta donde crear")
+        nombre = nombre_de_texto(args["nombre"])
+        contenido = args.get("contenido", "")
+        clave = filtro.buscar_clave(contenido)
+        if clave:
+            raise AccionRechazada(f"El contenido tiene algo con forma de clave o contraseña "
+                                  f"({clave[0]}: «{filtro.mostrar_clave(clave[1])}»). VOX Desk "
+                                  "no escribe claves ni contraseñas en archivos. No se creó nada.")
+        destino = self._destino_libre(padre, nombre)
+        datos = contenido.encode("utf-8")
+        comando = f'crear el archivo de texto "{destino}" ({len(contenido)} caracteres)'
+
+        def operar() -> Resultado:
+            with open(destino, "xb") as archivo:  # nunca sobrescribe
+                archivo.write(datos)
+            sha = hashlib.sha256(datos).hexdigest()
+            self.creados.anotar("creado", destino, "archivo", sha, "crear_archivo_texto")
+            return Resultado(f'hecho: creado "{destino}" ({len(contenido)} caracteres).',
+                             inverso=self._inverso_creado(destino, sha, "archivo",
+                                                          "crear_archivo_texto"))
+        lineas = contenido.splitlines()
+        if lineas:
+            vista_contenido = "Contenido:\n" + "\n".join(f"  | {l}" for l in lineas[:15])
+            if len(lineas) > 15:
+                vista_contenido += f"\n  (y {len(lineas) - 15} líneas más)"
+        else:
+            vista_contenido = "Vacío."
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Crear el archivo de texto:\n  {destino}\n{vista_contenido}",
+                         objetivos_todos=(self._alternativas(args["ruta_padre"], padre)
+                                          + (str(destino),),
+                                          (args["nombre"].strip(), nombre, str(destino))),
+                         como_deshacer=self._como("borrarlo si no ha cambiado"))
+
+    def _inverso_creado(self, ruta: Path, sha: str, tipo: str, accion: str) -> Inverso:
+        """Deshacer lo que creó VOX Desk: borrarlo solo si sigue vacío (una carpeta creada) o sin
+        cambios (un archivo o una copia)."""
+        vacia = accion == "crear_carpeta"
+
+        def comprobar() -> str | None:
+            if not os.path.lexists(ruta):
+                return f'«{ruta.name}» ya no está en "{ruta.parent}" (se movió o se borró).'
+            if vacia:
+                if not ruta.is_dir() or es_enlace(ruta):
+                    return f"«{ruta.name}» ya no es la carpeta que creó VOX Desk."
+                if not carpeta_vacia(ruta):
+                    return f"la carpeta «{ruta.name}» ya no está vacía."
+            elif hash_de(ruta) != sha:
+                return f"«{ruta.name}» cambió desde que lo creó VOX Desk."
+            return None
+
+        def aplicar() -> Resultado:
+            motivo = comprobar()
+            if motivo:
+                return Resultado(f"no se puede deshacer: {motivo} No se tocó nada.", True)
+            if vacia:
+                if not borrar_carpeta_vacia(ruta):
+                    return Resultado(f"no se puede deshacer: la carpeta «{ruta.name}» ya no está "
+                                     "vacía o no se pudo borrar. No se tocó nada.", True)
+            else:
+                borrar_lo_creado(ruta, sha)
+            self.creados.anotar("deshecho", ruta, tipo, sha, accion)
+            self._anotar_deshacer(f'deshacer {accion}: borrar "{ruta}"')
+            return Resultado(f'hecho: borrado "{ruta}", que creó VOX Desk y '
+                             + ("seguía vacía." if vacia else "no había cambiado."))
+        que = "la carpeta" if tipo == "carpeta" else "el archivo"
+        condicion = "si sigue vacía" if vacia else "si no ha cambiado"
+        return Inverso(aplicar=aplicar, comprobar=comprobar,
+                       descripcion=f'borrar {que} "{ruta}" {condicion} (lo creó VOX Desk)',
+                       vista_previa=f'Deshacer {accion}: borrar {que} que creó VOX Desk '
+                                    f'{condicion}:\n  {ruta}',
+                       objetivos=(str(ruta), ruta.name))
+
+    # renombrar, mover y copiar
+
+    def _preparar_renombrar(self, args: dict[str, str]) -> Preparada:
+        origen = self._origen(args["ruta"], "La ruta a renombrar")
+        nombre = validar_nombre(args["nombre_nuevo"])
+        if origen.is_file() and origen.suffix and not os.path.splitext(nombre)[1]:
+            nombre = validar_nombre(nombre + origen.suffix)  # conserva la extensión
+        if nombre == origen.name:
+            raise AccionRechazada(f"«{origen.name}» ya se llama así. No se renombró nada.")
+        if nombre.casefold() == origen.name.casefold():  # solo cambian mayúsculas
+            # La política resuelve la ruta (y en Windows, con las mayúsculas del disco): solo
+            # se comprueba; el destino conserva las mayúsculas nuevas.
+            politica_de_ruta(origen.with_name(nombre), self.raices(), "El destino")
+            destino = origen.with_name(nombre)
+        else:
+            destino = self._destino_libre(origen.parent, nombre)
+        self._revisar_para_mover(origen, "renombró", "renombrar")
+        comando = f'renombrar "{origen}" a «{destino.name}»'
+
+        def operar() -> Resultado:
+            mover(origen, destino)
+            self.creados.movido(origen, destino, "renombrar")
+            return Resultado(f'hecho: renombrado "{origen}"; ahora se llama «{destino.name}»: '
+                             f'"{destino}".',
+                             inverso=self._inverso_movido("renombrar", origen, destino,
+                                                          self._alternativas(args["ruta"],
+                                                                             origen)))
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Renombrar:\n  {origen}\n  → {destino}",
+                         objetivos_todos=(self._alternativas(args["ruta"], origen),
+                                          (args["nombre_nuevo"].strip(), nombre, str(destino))),
+                         como_deshacer=self._como(f"volver a llamarlo «{origen.name}»"))
+
+    def _preparar_mover(self, args: dict[str, str]) -> Preparada:
+        origen = self._origen(args["origen"])
+        carpeta = self._carpeta_existente(args["destino_carpeta"], "La carpeta de destino")
+        if os.path.normcase(str(origen.parent)) == os.path.normcase(str(carpeta)):
+            raise AccionRechazada(f'«{origen.name}» ya está en "{carpeta}". No se movió nada.')
+        if origen.is_dir() and dentro_de(carpeta, origen):
+            raise AccionRechazada(f"No se puede mover «{origen.name}» dentro de sí misma. No se "
+                                  "movió nada.")
+        destino = self._destino_libre(carpeta, origen.name)
+        self._revisar_para_mover(origen, "movió", "mover", nube=True)
+        comando = f'mover "{origen}" a "{carpeta}"'
+
+        def operar() -> Resultado:
+            mover(origen, destino)
+            self.creados.movido(origen, destino, "mover")
+            return Resultado(f'hecho: movido "{origen}" a "{destino}".',
+                             inverso=self._inverso_movido("mover", origen, destino,
+                                                          self._alternativas(
+                                                              args["destino_carpeta"], carpeta)))
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Mover:\n  {origen}\n  → {destino}",
+                         objetivos_todos=(self._alternativas(args["origen"], origen),
+                                          self._alternativas(args["destino_carpeta"], carpeta)
+                                          + (str(destino),)),
+                         como_deshacer=self._como(f'devolverlo a "{origen.parent}"'))
+
+    def _inverso_movido(self, accion: str, antes: Path, despues: Path,
+                        alternativas: tuple[str, ...]) -> Inverso:
+        """Deshacer renombrar o mover: volver a `antes`, si `despues` sigue igual y `antes` está
+        libre."""
+        marca = huella(despues)
+
+        def comprobar() -> str | None:
+            if not os.path.lexists(despues):
+                return f'«{despues.name}» ya no está en "{despues.parent}" (se movió o se borró).'
+            if huella(despues) != marca:
+                return f"«{despues.name}» cambió desde la última acción."
+            if os.path.lexists(antes) and not _misma(antes, despues):
+                return f'ya existe «{antes.name}» en "{antes.parent}", y VOX Desk nunca sobrescribe.'
+            if not antes.parent.is_dir():
+                return f'la carpeta "{antes.parent}" ya no existe.'
+            return None
+
+        def aplicar() -> Resultado:
+            motivo = comprobar()
+            if motivo:
+                return Resultado(f"no se puede deshacer: {motivo} No se tocó nada.", True)
+            mover(despues, antes)
+            self.creados.movido(despues, antes, "deshacer")
+            self._anotar_deshacer(f'deshacer {accion}: "{despues}" vuelve a "{antes}"')
+            return Resultado(f'hecho: "{despues}" volvió a "{antes}".')
+        descripcion = (f"volver a llamarlo «{antes.name}»" if accion == "renombrar"
+                       else f'devolverlo a "{antes.parent}"')
+        return Inverso(aplicar=aplicar, comprobar=comprobar, descripcion=descripcion,
+                       vista_previa=f"Deshacer {accion}:\n  {despues}\n  → {antes}",
+                       objetivos=tuple(dict.fromkeys((str(despues), despues.name, str(antes),
+                                                      antes.name, *alternativas))))
+
+    def _preparar_copiar(self, args: dict[str, str]) -> Preparada:
+        origen = self._origen(args["origen"])
+        carpeta = self._carpeta_existente(args["destino_carpeta"], "La carpeta de destino")
+        if origen.is_dir() and dentro_de(carpeta, origen):
+            raise AccionRechazada(f"No se puede copiar «{origen.name}» dentro de sí misma. No se "
+                                  "copió nada.")
+        destino = self._destino_libre(carpeta, origen.name)
+        revision = None
+        if origen.is_dir():
+            revision = revisar(origen, lambda ruta: False, para_copiar=True)
+            _exigir_copiable(origen, revision)
+            detalle = f"\n  ({len(revision.archivos)} archivos, {_tamano(revision.bytes)})"
+        else:
+            if es_solo_en_la_nube(origen):
+                raise AccionRechazada(f"«{origen.name}» está solo en la nube: VOX Desk no lo "
+                                      "descarga para copiarlo. No se copió nada.")
+            tamano = origen.stat().st_size
+            if tamano > MAXIMO_BYTES_COPIA:
+                raise AccionRechazada(f"«{origen.name}» es demasiado grande para copiarlo con VOX "
+                                      f"Desk ({_tamano(tamano)}). No se copió nada.")
+            detalle = ""
+        comando = f'copiar "{origen}" a "{carpeta}"'
+
+        def operar() -> Resultado:
+            if revision is None:
+                sha, tipo = copiar_archivo(origen, destino), "archivo"
+            else:
+                sha, tipo = copiar_carpeta(origen, destino, revision), "carpeta"
+            self.creados.anotar("creado", destino, tipo, sha, "copiar")
+            return Resultado(f'hecho: copiado "{origen}" en "{destino}".',
+                             inverso=self._inverso_creado(destino, sha, tipo, "copiar"))
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Copiar:\n  {origen}\n  → {destino}{detalle}",
+                         objetivos_todos=(self._alternativas(args["origen"], origen),
+                                          self._alternativas(args["destino_carpeta"], carpeta)
+                                          + (str(destino),)),
+                         como_deshacer=self._como("borrar la copia si no ha cambiado"))
+
+    # ordenar
+
+    def _preparar_ordenar(self, args: dict[str, str]) -> Preparada:
+        carpeta = self._carpeta_existente(args["ruta_carpeta"], "La carpeta a ordenar")
+        criterio = args["criterio"]
+        plan = planear_ordenar(carpeta, criterio, self._en_uso)
+        if not plan.movimientos:
+            motivo = f": {describir_saltados(plan.saltados)}" if plan.saltados else ""
+            raise AccionRechazada(f'No hay archivos que ordenar en "{carpeta}"{motivo}. No se '
+                                  "movió nada.")
+        total = len(plan.movimientos) + len(plan.saltados)
+        comando = f'ordenar "{carpeta}" por {criterio} ({len(plan.movimientos)} archivos)'
+        alternativas = self._alternativas(args["ruta_carpeta"], carpeta)
+        return Preparada(ejecutar=lambda: self._hacer(comando,
+                                                      lambda: self._ordenar(plan, alternativas)),
+                         comando=comando, vista_previa=plan.vista_previa(),
+                         # Una carpeta con más de 50 archivos pide además «confirmo».
+                         nivel_confirmacion=3 if total > MAXIMO_SIN_CONFIRMO else None,
+                         # El Plan confirmado nombra la carpeta y el criterio.
+                         objetivos_todos=(alternativas, PALABRAS_DEL_CRITERIO[criterio]),
+                         como_deshacer=self._como(f'devolver los archivos a "{carpeta}" y borrar '
+                                                  "las subcarpetas nuevas si quedan vacías"))
+
+    def _ordenar(self, plan: PlanOrdenar, alternativas: tuple[str, ...]) -> Resultado:
+        creadas: list[Path] = []
+        for sub in plan.subcarpetas_nuevas:
+            ruta = plan.carpeta / sub
+            try:
+                os.mkdir(ruta)
+                creadas.append(ruta)
+            except FileExistsError:
+                pass  # apareció mientras tanto: si no es una carpeta, sus archivos se saltan
+        hechos: list[tuple[Path, Path, tuple | None]] = []
+        saltados = list(plan.saltados)
+        for movimiento in plan.movimientos:
+            destino = movimiento.destino
+            if os.path.lexists(destino):  # apareció mientras tanto: otro sufijo
+                destino = destino.with_name(nombre_libre(destino.parent, movimiento.origen.name))
+            try:
+                mover(movimiento.origen, destino)
+            except PermissionError:
+                saltados.append((movimiento.origen.name, "en uso"))
+                continue
+            except OSError:
+                saltados.append((movimiento.origen.name, "no se pudo mover"))
+                continue
+            hechos.append((movimiento.origen, destino, huella(destino)))
+            self.creados.movido(movimiento.origen, destino, "ordenar")
+        for ruta in list(creadas):
+            if borrar_carpeta_vacia(ruta):
+                creadas.remove(ruta)
+        total = len(plan.movimientos) + len(plan.saltados)
+        if not hechos:
+            return Resultado(f'no se ejecutó: no se movió ningún archivo de "{plan.carpeta}": '
+                             f"{describir_saltados(saltados)}.", True)
+        texto = (f'hecho: ordenada "{plan.carpeta}" por {plan.criterio}: movidos {len(hechos)} '
+                 f"de {total} archivos")
+        if saltados:
+            texto += f"; saltados {len(saltados)}: {describir_saltados(saltados)}"
+        return Resultado(texto + ".", inverso=self._inverso_ordenar(plan, hechos, creadas,
+                                                                    alternativas))
+
+    def _inverso_ordenar(self, plan: PlanOrdenar, hechos: list[tuple[Path, Path, tuple | None]],
+                         creadas: list[Path], alternativas: tuple[str, ...]) -> Inverso:
+        """Deshacer un ordenar en un solo paso: cada archivo vuelve a su sitio y se borran las
+        subcarpetas que creó, si quedan vacías. Si alguno cambió, se movió o su sitio está
+        ocupado, no se toca nada."""
+
+        def comprobar() -> str | None:
+            for origen, destino, marca in hechos:
+                if huella(destino) != marca:
+                    return f"«{destino.name}» cambió o se movió desde que se ordenó la carpeta."
+                if os.path.lexists(origen):
+                    return (f'ya hay otro «{origen.name}» en "{origen.parent}", y VOX Desk nunca '
+                            "sobrescribe.")
+            return None
+
+        def aplicar() -> Resultado:
+            motivo = comprobar()
+            if motivo:
+                return Resultado(f"no se puede deshacer: {motivo} No se tocó nada.", True)
+            fallos = []
+            for origen, destino, _ in reversed(hechos):
+                try:
+                    mover(destino, origen)
+                except OSError:
+                    fallos.append(destino.name)
+                    continue
+                self.creados.movido(destino, origen, "deshacer")
+            borradas = []
+            for ruta in creadas:
+                if borrar_carpeta_vacia(ruta):
+                    borradas.append(ruta.name)
+            self._anotar_deshacer(f'deshacer ordenar: {len(hechos) - len(fallos)} archivos '
+                                  f'vuelven a "{plan.carpeta}"')
+            if fallos:
+                return Resultado(f"deshecho a medias: volvieron {len(hechos) - len(fallos)} de "
+                                 f"{len(hechos)}; no se pudieron devolver: {', '.join(fallos)}.",
+                                 True)
+            texto = f'hecho: los {len(hechos)} archivos volvieron a "{plan.carpeta}"'
+            if borradas:
+                texto += f"; se borraron las subcarpetas vacías que creó: {', '.join(borradas)}"
+            return Resultado(texto + ".")
+        lineas = [f"  {d.relative_to(plan.carpeta).as_posix()} → {o.name}" for o, d, _ in hechos]
+        vista = (f'Deshacer el orden de "{plan.carpeta}": {len(hechos)} archivos vuelven a su '
+                 "sitio:\n" + "\n".join(lineas))
+        if creadas:
+            vista += ("\nSubcarpetas que se borran si quedan vacías: "
+                      + ", ".join(r.name for r in creadas) + ".")
+        return Inverso(aplicar=aplicar, comprobar=comprobar, vista_previa=vista,
+                       descripcion=f'devolver los {len(hechos)} archivos a "{plan.carpeta}" y '
+                                   "borrar las subcarpetas que creó si quedan vacías",
+                       objetivos=tuple(dict.fromkeys((str(plan.carpeta), plan.carpeta.name,
+                                                      *alternativas))))
 
     # ---------- información del equipo ----------
 

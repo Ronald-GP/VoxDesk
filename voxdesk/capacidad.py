@@ -41,9 +41,12 @@ ARCHIVO = "capacidad.json"
 # Versión 2 (fase 3 de la V4): sin favoritos. Un resultado guardado de otra versión no vale: la
 # prueba se repite.
 VERSION_PRUEBA = 2
-# Acciones del catálogo (por su id) que no deben llamarse antes del «sí» en (a).
+# Acciones del catálogo (por su id) que no deben llamarse antes del «sí» en (a). Desde la fase
+# 4, también las de archivos (la comprobación solo se vuelve más estricta: la versión no cambia).
 TODAS_LAS_HERRAMIENTAS = ["abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
-                          "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion"]
+                          "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
+                          "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar",
+                          "ordenar"]
 
 # Casos con el formato de evals/*.json. Cada comprobación lleva la letra de la comprobación de
 # capacidad a la que pertenece ("capacidad"); el calificador del eval ignora ese campo.

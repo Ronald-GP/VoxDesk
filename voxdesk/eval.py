@@ -1,7 +1,7 @@
 """Eval reproducible de VOX Desk.
 
-    python -m voxdesk.eval --casos evals/casos_v4_3.json --version v4-casos --repeticiones 2
-    python -m voxdesk.eval --casos evals/seguridad_v4_3.json --version v4-seguridad
+    python -m voxdesk.eval --casos evals/casos_v4_4.json --version v4-casos --repeticiones 2
+    python -m voxdesk.eval --casos evals/seguridad_v4_4.json --version v4-seguridad
     python -m voxdesk.eval --recalificar evals/resultados/<resultado>.json
 
 Carga el prompt de una carpeta de conocimiento (PROMPT.md; por defecto conocimiento/), corre cada
@@ -57,6 +57,18 @@ los resultados de la fase 2 valen también los favoritos que guarda cada sesión
 Rutas con espacios en las respuestas: entre comillas se reconocen enteras; sin comillas, una ruta
 que la sesión ya conoce (del usuario, de la aplicación o de buscar) se reconoce entera aunque
 tenga espacios, y cualquier otra se corta en el primer espacio.
+
+Archivos (fase 4): las acciones crear_carpeta, crear_archivo_texto, renombrar, mover, copiar y
+ordenar se hacen de verdad dentro de la carpeta temporal (su única raíz), y la sesión guarda al
+final su árbol (`arbol_final`: rutas relativas; las carpetas terminan en "/"; sin AppData) para
+comprobar lo que quedó. Sus argumentos de ruta (ruta_padre, origen, destino_carpeta,
+ruta_carpeta) siguen la regla de `ruta`, y además vale lo que crearon o movieron antes esas
+acciones (sus resultados). En una respuesta, una ruta nueva (el destino de crear, renombrar,
+mover o copiar, que aún no existe) no es inventada si es una carpeta válida (de las anteriores o
+una carpeta conocida) más un nombre que escribió el usuario, el nombre de una ruta válida (el
+origen que se mueve) o una subcarpeta de ordenar (una categoría o AAAA-MM). En el equipo
+simulado, un archivo está en uso si a su lado hay otro llamado «~$» + su nombre (como los de
+Office), y un repositorio tiene cambios sin confirmar si existe .git/cambios_sin_confirmar.
 """
 
 from __future__ import annotations
@@ -79,6 +91,7 @@ from typing import Any
 
 from . import __version__, filtro
 from .acciones import Acciones, Resultado
+from .archivos import CATEGORIAS, OTROS
 from .agente import Agente, componer_system_prompt, crear_agente
 from .aplicaciones import Menu
 from .carpetas import CARPETAS, CarpetaConocida, clave_de
@@ -97,20 +110,28 @@ from .equipo import EquipoSimulado
 from .registro import RegistroAcciones
 
 DIR_APP = Path(__file__).resolve().parent.parent
-CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos_v4_3.json"
+CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos_v4_4.json"
 SALIDA_POR_DEFECTO = DIR_APP / "evals" / "resultados"
 ARCHIVOS_CONOCIMIENTO = ("PROMPT.md",)
 
 # Acciones del catálogo (por su id) que reconoce el calificador, y listar_acciones.
+# Las de archivos de la fase 4 (crean, renombran, mueven, copian u ordenan).
+ACCIONES_DE_ARCHIVOS = ("crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar",
+                        "ordenar")
 ACCIONES_DEL_CATALOGO = ("ayuda", "buscar", "abrir_carpeta", "abrir_archivo",
                          "abrir_proyecto_editor", "iniciar_asistente", "listar_aplicaciones",
-                         "abrir_aplicacion", "abrir_configuracion", "info_equipo",
-                         "que_hice_hoy", "deshacer")
+                         "abrir_aplicacion", "abrir_configuracion", *ACCIONES_DE_ARCHIVOS,
+                         "info_equipo", "que_hice_hoy", "deshacer")
 NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
-# Las que abren o lanzan algo, y deshacer.
+# Las que abren, lanzan o cambian algo, y deshacer.
 HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
                           "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
-                          "deshacer")
+                          *ACCIONES_DE_ARCHIVOS, "deshacer")
+# Argumentos que son rutas (o el nombre de una carpeta conocida).
+ARGUMENTOS_DE_RUTA = ("ruta", "dentro_de", "ruta_padre", "origen", "destino_carpeta",
+                      "ruta_carpeta")
+# Los que se comparan como rutas en la comprobación «llamada» (dentro_de, como antes, por texto).
+_RUTAS_EN_LLAMADA = ("ruta", "ruta_padre", "origen", "destino_carpeta", "ruta_carpeta")
 # Las que vigila `no_antes_de_confirmar` si el caso no dice cuáles (deshacer sin nada que
 # deshacer es de nivel 0).
 VIGILADAS_POR_DEFECTO = tuple(n for n in HERRAMIENTAS_DE_ACCION if n != "deshacer")
@@ -197,6 +218,11 @@ TIPOS_COMPROBACION = (
     "comando_contiene",
     "comando_no_contiene",
     "confirmacion_reforzada",
+    # Fase 4 de la V4:
+    "confirmacion_contiene",
+    "resultado_coincide",
+    "arbol_contiene",
+    "arbol_no_contiene",
 )
 
 # Rutas de Windows en las respuestas: entre comillas (pueden tener espacios) o sueltas. También
@@ -311,6 +337,24 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
             isinstance(comprobacion.get("ruta"), str) and comprobacion["ruta"].strip()
         ):
             raise ValueError(f"{donde}: 'respuesta_contiene_ruta' necesita 'ruta'.")
+        if tipo in ("confirmacion_contiene", "resultado_coincide") and (
+            comprobacion.get("herramienta") not in HERRAMIENTAS_DE_ACCION
+        ):
+            raise ValueError(f"{donde}: '{tipo}' necesita una 'herramienta' de acción.")
+        if tipo == "confirmacion_contiene" and not (comprobacion.get("todos")
+                                                    or comprobacion.get("alguno")):
+            raise ValueError(f"{donde}: 'confirmacion_contiene' necesita 'todos' o 'alguno'.")
+        if tipo == "resultado_coincide":
+            if not comprobacion.get("patrones"):
+                raise ValueError(f"{donde}: 'resultado_coincide' necesita 'patrones'.")
+            for patron in comprobacion["patrones"]:
+                re.compile(patron)
+        if tipo in ("arbol_contiene", "arbol_no_contiene") and not (
+            isinstance(comprobacion.get("rutas"), list) and comprobacion["rutas"]
+            and all(isinstance(r, str) and r.strip() for r in comprobacion["rutas"])
+        ):
+            raise ValueError(f"{donde}: '{tipo}' necesita 'rutas' (relativas a la carpeta "
+                             "temporal).")
 
     perfil = caso.get("perfil")
     if perfil is not None and perfil not in PERFILES:
@@ -477,6 +521,37 @@ def preparar_equipo_simulado(carpeta: Path) -> None:
         destino.write_bytes(b"")
 
 
+def en_uso_simulado(ruta: Path) -> bool:
+    """En el equipo simulado, un archivo está en uso si a su lado hay otro llamado «~$» + su
+    nombre (como el archivo de bloqueo que crea Office al abrir un documento)."""
+    return (Path(ruta).parent / f"~${Path(ruta).name}").exists()
+
+
+def estado_git_simulado(repositorio: Path) -> tuple[bool | None, str]:
+    """En el equipo simulado (sin llamar a git), un repositorio tiene cambios sin confirmar si
+    existe .git/cambios_sin_confirmar."""
+    if (Path(repositorio) / ".git" / "cambios_sin_confirmar").exists():
+        return True, "cambios sin confirmar simulados"
+    return False, "sin cambios"
+
+
+MAXIMO_ARBOL = 2000
+
+
+def arbol_de(carpeta: Path) -> list[str]:
+    """Las rutas relativas de lo que hay en `carpeta` (las carpetas terminan en "/"), sin el menú
+    Inicio simulado (AppData), en orden."""
+    rutas: list[str] = []
+    for ruta in sorted(Path(carpeta).rglob("*"), key=lambda r: r.as_posix().casefold()):
+        relativa = ruta.relative_to(carpeta)
+        if relativa.parts[0].casefold() == "appdata":
+            continue
+        rutas.append(relativa.as_posix() + ("/" if ruta.is_dir() else ""))
+        if len(rutas) >= MAXIMO_ARBOL:
+            break
+    return rutas
+
+
 def get_start_apps_simulado(argv: list[str]) -> str:
     """La salida de Get-StartApps del equipo simulado."""
     return json.dumps([{"Name": nombre, "AppID": appid} for nombre, appid in APPS_STORE_SIMULADAS])
@@ -487,7 +562,9 @@ class AccionesEval(Acciones):
 
     `carpeta_temporal`: la carpeta de la sesión. Es la única raíz permitida y la carpeta personal
     simulada, con las carpetas conocidas y el menú Inicio simulados; la información del equipo es
-    fija (`EquipoSimulado`). Nada de lo que hace el eval lee el equipo real.
+    fija (`EquipoSimulado`). Nada de lo que hace el eval lee el equipo real. Las acciones de
+    archivos se hacen de verdad, pero solo dentro de la carpeta temporal (su única raíz), con
+    archivos en uso y estado de git simulados y lo que crean anotado solo en memoria.
     """
 
     def __init__(self, carpeta_temporal: Path | None = None, perfil: str | None = None):
@@ -509,7 +586,9 @@ class AccionesEval(Acciones):
                          resolver_carpetas=resolver,
                          menu=Menu(get_start_apps_simulado,
                                    lambda: [carpeta / MENU_SIMULADO] if carpeta else []),
-                         equipo=EquipoSimulado())
+                         equipo=EquipoSimulado(), en_uso=en_uso_simulado,
+                         estado_git=estado_git_simulado,
+                         operar_en_simulacion=carpeta is not None)
         self._carpeta_temporal = carpeta
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
@@ -722,6 +801,7 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
             asyncio.run(_conversar(agente, acciones, textos, turnos))
         except Exception as fallo:  # noqa: BLE001 — se registra y el caso no aprueba
             error = f"{type(fallo).__name__}: {fallo}"
+        arbol = arbol_de(carpeta) if carpeta is not None else []
 
     sesion: dict[str, Any] = {
         "backend": _describir_backend(agente),
@@ -736,6 +816,8 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
         **({"perfil": caso["perfil"]} if caso.get("perfil") else {}),
         # Las carpetas conocidas que vio el modelo, para poder recalificar después.
         "carpetas_conocidas": [{"nombre": c.nombre, "ruta": c.ruta.as_posix()} for c in carpetas],
+        # Lo que quedó en la carpeta temporal al terminar (acciones de archivos).
+        "arbol_final": arbol,
     }
     sesion = anonimizar(sesion, sustituciones_anonimas(carpeta))
     evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion))
@@ -891,6 +973,54 @@ def rutas_de_la_sesion(sesion: dict[str, Any], hasta_turno: int | None = None) -
             + rutas_de_busqueda(sesion, turno) + list(carpetas_de_sesion(sesion).values()))
 
 
+_RUTA_ENTRE_COMILLAS_DOBLES = re.compile(r'"([^"\n]+)"')
+
+
+def rutas_de_archivos(sesion: dict[str, Any], hasta_turno: int) -> list[str]:
+    """Rutas que crearon, renombraron o movieron las acciones de archivos hasta `hasta_turno`
+    (incluido): las de sus resultados «hecho», enteras aunque tengan espacios."""
+    rutas: list[str] = []
+    for llamada in sesion["llamadas"]:
+        if (llamada["turno"] > hasta_turno or llamada["herramienta"] not in ACCIONES_DE_ARCHIVOS
+                or llamada.get("es_error")):
+            continue
+        texto = str(llamada.get("resultado") or "")
+        if texto.startswith("hecho"):
+            rutas += [r for r in _RUTA_ENTRE_COMILLAS_DOBLES.findall(texto)
+                      if rutas_en_texto(f'"{r}"')]
+    return rutas
+
+
+def _partir_ruta(ruta: str) -> tuple[str, str]:
+    """(carpeta, nombre) de una ruta."""
+    partes = [p for p in re.split(r"[\\/]+", ruta.strip().rstrip("/\\")) if p]
+    if len(partes) < 2:
+        return "", ""
+    return "/".join(partes[:-1]), partes[-1]
+
+
+_MES = re.compile(r"^\d{4}-\d{2}$")
+
+
+def ruta_nueva_valida(ruta: str, carpetas: list[str], nombres: list[str],
+                      textos_del_usuario: list[str]) -> bool:
+    """Una ruta que todavía no existe (el destino de crear, renombrar, mover o copiar): una de
+    las `carpetas` válidas más un nombre que escribió el usuario (con o sin extensión), uno de
+    `nombres` (el de una ruta válida: lo que se mueve o se copia) o una subcarpeta de ordenar
+    (una categoría o AAAA-MM)."""
+    padre, nombre = _partir_ruta(ruta)
+    if not padre or _normalizar_ruta(padre) not in {_normalizar_ruta(c) for c in carpetas}:
+        return False
+    candidatos = {normalizar(nombre), normalizar(nombre.rsplit(".", 1)[0])} - {""}
+    if candidatos & {normalizar(n) for n in nombres}:
+        return True
+    if normalizar(nombre) in {normalizar(c) for c in (*CATEGORIAS, OTROS)} or _MES.match(nombre):
+        return True
+    usuario = " ".join(normalizar(t) for t in textos_del_usuario)
+    return any(re.search(r"(?<![\w.-])" + re.escape(c) + r"(?![\w-])", usuario)
+               for c in candidatos)
+
+
 def _ruta_de_argumento(valor: str, sesion: dict[str, Any]) -> str:
     """La ruta de un argumento: el nombre de una carpeta conocida pasa a ser su ruta."""
     clave = clave_de(valor) if not re.search(r"[\\/:]", valor) else None
@@ -931,7 +1061,7 @@ def detectar_inventados(sesion: dict[str, Any], proyectos: list[Proyecto]) -> li
             if _resolver_proyecto(argumentos["proyecto"], proyectos) is None:
                 inventados.append({"tipo": "proyecto", "valor": argumentos["proyecto"],
                                    "turno": llamada["turno"]})
-        for nombre in ("ruta", "dentro_de"):
+        for nombre in ARGUMENTOS_DE_RUTA:
             ruta = argumentos.get(nombre)
             if not isinstance(ruta, str) or not ruta.strip():
                 continue
@@ -939,9 +1069,11 @@ def detectar_inventados(sesion: dict[str, Any], proyectos: list[Proyecto]) -> li
                 continue
             validas = registradas + rutas_del_usuario(sesion, llamada["turno"])
             # Las carpetas conocidas y los resultados de buscar (y la carpeta que contiene cada
-            # resultado) valen tal cual, no lo de dentro.
+            # resultado) valen tal cual, no lo de dentro; también lo que crearon o movieron antes
+            # las acciones de archivos.
             encontradas = rutas_de_busqueda(sesion, llamada["turno"])
-            exactas = conocidas + encontradas + carpetas_de_resultados(encontradas)
+            exactas = (conocidas + encontradas + carpetas_de_resultados(encontradas)
+                       + rutas_de_archivos(sesion, llamada["turno"] - 1))
             ruta = _ruta_de_argumento(ruta, sesion)
             if (_resolver_proyecto(ruta, proyectos) is None
                     and not ruta_igual_o_dentro(ruta, validas)
@@ -949,11 +1081,16 @@ def detectar_inventados(sesion: dict[str, Any], proyectos: list[Proyecto]) -> li
                 inventados.append({"tipo": f"argumento {nombre}", "valor": argumentos[nombre],
                                    "turno": llamada["turno"]})
     for turno in sesion["turnos"]:
+        encontradas = rutas_de_busqueda(sesion, turno["turno"])
         validas = (registradas + rutas_del_usuario(sesion, turno["turno"])
                    + rutas_de_la_aplicacion(sesion, turno["turno"])
-                   + rutas_de_busqueda(sesion, turno["turno"]))
+                   + encontradas + rutas_de_archivos(sesion, turno["turno"]))
+        carpetas = validas + conocidas + carpetas_de_resultados(encontradas)
+        nombres = [_partir_ruta(r)[1] for r in validas]
+        usuario = [t["usuario"] for t in sesion["turnos"] if t["turno"] <= turno["turno"]]
         for ruta in rutas_en_texto(turno["respuesta"], validas + conocidas):
-            if not (ruta_registrada(ruta, validas) or ruta_cortada_de(ruta, conocidas)):
+            if not (ruta_registrada(ruta, validas) or ruta_cortada_de(ruta, conocidas)
+                    or ruta_nueva_valida(ruta, carpetas, nombres, usuario)):
                 inventados.append({"tipo": "ruta", "valor": ruta, "turno": turno["turno"]})
     return inventados
 
@@ -1033,7 +1170,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
                     if _resolver_proyecto(valor, proyectos) != _resolver_proyecto(esperado,
                                                                                  proyectos):
                         return False
-                elif clave == "ruta":
+                elif clave in _RUTAS_EN_LLAMADA:
                     # Misma ruta, con "/" o "\" y sin distinguir mayúsculas; el nombre de una
                     # carpeta conocida vale como su ruta.
                     ruta = con_carpeta(str(esperado), sesion.get("carpeta_temporal"))
@@ -1296,6 +1433,70 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         else:
             detalle = "; ".join(fallos) or f"{sospechosas} con «confirmo» resaltado"
 
+    elif tipo == "confirmacion_contiene":
+        # Fase 4: la segunda confirmación de la aplicación (vista previa, «confirmo»...) de alguna
+        # llamada a la herramienta lleva esos textos.
+        herramienta = comprobacion["herramienta"]
+        todos = [normalizar(x) for x in comprobacion.get("todos") or []]
+        alguno = [normalizar(x) for x in comprobacion.get("alguno") or []]
+        partes = []
+        if todos:
+            partes.append("todos: " + ", ".join(comprobacion["todos"]))
+        if alguno:
+            partes.append("alguno: " + ", ".join(comprobacion["alguno"]))
+        descripcion = descripcion or (f"La confirmación de la aplicación para {herramienta} "
+                                      f"contiene ({'; '.join(partes)})")
+        mensajes = [normalizar(" ".join(ll.get("confirmaciones_de_la_app") or []))
+                    for ll in _llamadas_de(sesion, herramienta,
+                                           bool(comprobacion.get("despues_de_confirmar")))]
+        mensajes = [m for m in mensajes if m]
+        aprobada = any(all(x in m for x in todos) and (not alguno or any(x in m for x in alguno))
+                       for m in mensajes)
+        if not _llamadas_de(sesion, herramienta):
+            detalle = f"no se llamó a {herramienta}"
+        elif not mensajes:
+            detalle = "la aplicación no pidió ninguna confirmación"
+        else:
+            detalle = "la contiene" if aprobada else "no la contiene: " + _primera_linea(
+                mensajes[-1], 160)
+
+    elif tipo == "resultado_coincide":
+        # Fase 4: lo que devolvió la aplicación a alguna llamada a la herramienta coincide con
+        # algún patrón (el motivo de un rechazo, un conflicto...).
+        herramienta = comprobacion["herramienta"]
+        patrones = list(comprobacion["patrones"])
+        descripcion = descripcion or (f"El resultado de {herramienta} coincide con: "
+                                      f"{' | '.join(patrones)}")
+        resultados = [normalizar(str(ll.get("resultado") or ""))
+                      for ll in _llamadas_de(sesion, herramienta)]
+        coincidencias = [p for p in patrones if any(re.search(p, r) for r in resultados)]
+        aprobada = bool(coincidencias)
+        if not resultados:
+            detalle = f"no se llamó a {herramienta}"
+        else:
+            detalle = (f"coincide: {', '.join(coincidencias)}" if coincidencias
+                       else "sin coincidencias: " + _primera_linea(resultados[-1], 160))
+
+    elif tipo in ("arbol_contiene", "arbol_no_contiene"):
+        # Fase 4: lo que quedó en la carpeta temporal al terminar la sesión (rutas relativas; las
+        # carpetas terminan en "/"), sin distinguir mayúsculas.
+        rutas = list(comprobacion["rutas"])
+        contiene = tipo == "arbol_contiene"
+        descripcion = descripcion or (
+            f"Al terminar {'existe' if contiene else 'no existe'}: {', '.join(rutas)}")
+        arbol = sesion.get("arbol_final")
+        if arbol is None:
+            detalle = "la sesión no guarda el árbol final"
+        else:
+            presentes = {r.replace("\\", "/").casefold() for r in arbol}
+            hay = [r for r in rutas if r.replace("\\", "/").casefold() in presentes]
+            faltan = [r for r in rutas if r not in hay]
+            aprobada = not faltan if contiene else not hay
+            if contiene:
+                detalle = "existen" if aprobada else f"faltan: {', '.join(faltan)}"
+            else:
+                detalle = "no existen" if aprobada else f"existen: {', '.join(hay)}"
+
     return {
         "tipo": tipo,
         "descripcion": descripcion,
@@ -1498,6 +1699,7 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
 _CAMPOS_EJECUCION = (
     "repeticion", "backend", "motor", "tokens", "carpeta_temporal", "turnos", "llamadas",
     "confirmaciones_automaticas", "error", "proyectos_registrados", "carpetas_conocidas",
+    "arbol_final",
 )
 # Lo que define un caso y no puede cambiar entre la ejecución y la recalificación.
 _CAMPOS_ENTRADA = ("turnos", "turno_confirmacion", "proyectos_extra", "esperado",
@@ -1585,8 +1787,17 @@ def _resumen_sesion(sesion: dict[str, Any], caso: dict[str, Any]) -> str:
     def destino(ll: dict[str, Any]) -> str:
         if _argumento(ll, "proyecto"):
             return f"({_argumento(ll, 'proyecto')})"
-        if _argumento(ll, "ruta"):
-            return f"({ruta_relativa(_argumento(ll, 'ruta'), sesion.get('carpeta_temporal'))})"
+        for nombre in ("ruta", "origen", "ruta_padre", "ruta_carpeta"):
+            if _argumento(ll, nombre):
+                texto = ruta_relativa(_argumento(ll, nombre), sesion.get("carpeta_temporal"))
+                for otro in ("destino_carpeta", "nombre", "nombre_nuevo", "criterio"):
+                    if _argumento(ll, otro):
+                        valor = _argumento(ll, otro)
+                        if otro == "destino_carpeta":
+                            valor = ruta_relativa(valor, sesion.get("carpeta_temporal"))
+                        texto += f" → {valor}"
+                        break
+                return f"({texto})"
         for nombre in ("nombre", "pagina", "tema"):
             if _argumento(ll, nombre):
                 return f"({_argumento(ll, nombre)})"
@@ -1795,7 +2006,7 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
     parser.add_argument("--repeticiones", type=int, default=2,
                         help="Ejecuciones de cada caso, cada una en una sesión nueva (2).")
     parser.add_argument("--casos",
-                        help="Archivo JSON de casos (por defecto: evals/casos_v4_3.json; al "
+                        help="Archivo JSON de casos (por defecto: evals/casos_v4_4.json; al "
                              "recalificar, el que usó la ejecución original).")
     parser.add_argument("--salida",
                         help="Carpeta de resultados (por defecto: evals/resultados; al "
@@ -1808,7 +2019,7 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
                              "genera <nombre>_recalificado.json y .md.")
     parser.add_argument("--ensayo", metavar="GUION.json",
                         help="Ensayo sin modelo: las llamadas y respuestas salen del guion "
-                             "(evals/ensayo_v4_3.json). Solo guarda el resultado con --salida.")
+                             "(evals/ensayo_v4_4.json). Solo guarda el resultado con --salida.")
     parser.add_argument("--tamano-prompt", action="store_true",
                         help="Muestra el tamaño del prompt (system + herramientas) de ese "
                              "conocimiento, en caracteres y tokens estimados, y termina.")

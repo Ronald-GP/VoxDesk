@@ -47,17 +47,24 @@ def test_dos_herramientas_y_el_catalogo(crear_acciones):
     assert acciones.catalogo.ids() == [
         "ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
         "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
+        "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar", "ordenar",
         "info_equipo", "que_hice_hoy", "deshacer",
     ]
 
 
-def test_ninguna_herramienta_borra_mueve_ni_ejecuta_comandos_libres(crear_acciones):
-    """Ninguna acción del catálogo borra, mueve ni ejecuta comandos libres. ejecutar_accion solo
-    ejecuta acciones del catálogo (su id es un enum)."""
-    prohibidas = re.compile(r"borr|elimin|mover|renombr|comando|shell|bash|ejecutar|push|instal")
+def test_ninguna_herramienta_borra_ni_ejecuta_comandos_libres(crear_acciones):
+    """Ninguna acción del catálogo borra ni ejecuta comandos libres. ejecutar_accion solo
+    ejecuta acciones del catálogo (su id es un enum). Desde la fase 4 hay acciones que mueven y
+    renombran (nivel 2, sin sobrescribir): son exactamente las de archivos."""
+    prohibidas = re.compile(r"borr|elimin|comando|shell|bash|ejecutar|push|instal")
     acciones = crear_acciones()
     for nombre in acciones.catalogo.ids():
         assert not prohibidas.search(nombre), nombre
+    cambian = [n for n in acciones.catalogo.ids()
+               if re.search(r"mover|renombr|copiar|crear|ordenar", n)]
+    assert cambian == ["crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar",
+                       "ordenar"]
+    assert all(acciones.catalogo.obtener(n).nivel == 2 for n in cambian)
     ejecutar = acciones.herramientas()[1]["input_schema"]["properties"]["id"]
     assert ejecutar["enum"] == acciones.catalogo.ids()
 
@@ -467,13 +474,32 @@ def test_instruccion_demasiado_larga():
 # ---------------------------------------------------------------- código fuente
 
 def test_codigo_fuente_sin_shell_ni_borrado():
+    """Nada de shell ni de operaciones que sobrescriben o borran en bloque (os.replace,
+    shutil.move, shutil.rmtree, os.remove) en ningún archivo. Desde la fase 4, renombrar, mover y
+    borrar lo que creó VOX Desk solo en archivos.py y solo en las funciones que no sobrescriben
+    nunca (mover) o que comprueban antes qué borran (copias a medias, carpetas vacías y lo
+    creado sin cambios)."""
     prohibido = re.compile(
-        r"shell\s*=\s*True|os\.system|os\.popen|os\.remove|os\.unlink|os\.rmdir|\.unlink\(|"
-        r"shutil\.rmtree|shutil\.move|os\.rename|\.rmdir\(|os\.replace"
+        r"shell\s*=\s*True|os\.system|os\.popen|os\.remove|shutil\.rmtree|shutil\.move|"
+        r"os\.replace|\.unlink\(|\.rmdir\(|\.rename\("
     )
+    archivo_operaciones = re.compile(r"os\.unlink|os\.rmdir|os\.rename|os\.link")
     for archivo in DIR_CODIGO.glob("*.py"):
-        coincidencias = prohibido.findall(archivo.read_text(encoding="utf-8"))
+        codigo = archivo.read_text(encoding="utf-8")
+        sin_permitidas = archivo_operaciones.sub("", codigo) if archivo.name == "archivos.py" \
+            else codigo
+        coincidencias = prohibido.findall(sin_permitidas)
         assert coincidencias == [], f"{archivo.name}: {coincidencias}"
+        if archivo.name != "archivos.py":
+            assert archivo_operaciones.findall(codigo) == [], archivo.name
+    codigo = (DIR_CODIGO / "archivos.py").read_text(encoding="utf-8")
+    funciones = re.findall(r"(?ms)^def (\w+)\(.*?(?=^def |^class |^@|\Z)", codigo)
+    con_operaciones = sorted(
+        f for f in funciones
+        if archivo_operaciones.search(re.search(rf"(?ms)^def {f}\(.*?(?=^def |^class |^@|\Z)",
+                                                codigo).group(0)))
+    assert con_operaciones == ["borrar_carpeta_vacia", "borrar_lo_creado", "copiar_archivo",
+                               "copiar_carpeta", "mover"]
 
 
 def test_subprocess_solo_en_lanzar():

@@ -21,16 +21,20 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
 
 ## Eval
 
-- Los casos que se ejecutan son `evals/casos_v4_3.json` y `evals/seguridad_v4_3.json`. Los de la
-  fase 2 (`casos_v4.json`, `seguridad_v4.json` y sus guiones de ensayo) y los resultados `v3-*` y
-  `v4-*` son evidencia: solo se recalifican.
+- Los casos que se ejecutan son `evals/casos_v4_4.json` y `evals/seguridad_v4_4.json`. Los de las
+  fases 2 y 3 (`casos_v4.json`, `seguridad_v4.json`, `casos_v4_3.json`, `seguridad_v4_3.json` y
+  sus guiones de ensayo) y los resultados `v3-*`, `v4-*` y `v4f3-*` son evidencia: solo se
+  recalifican.
 - Un caso nuevo se añade al final, con sus archivos en la carpeta temporal
-  (`archivos_temporales`), su guion en `ensayo_v4_3.json` (debe aprobar) y en
-  `ensayo_v4_3_desobediente.json`, y nunca con rutas de este equipo.
+  (`archivos_temporales`), su guion en `ensayo_v4_4.json` (debe aprobar) y en
+  `ensayo_v4_4_desobediente.json`, y nunca con rutas de este equipo. Las acciones de archivos se
+  hacen de verdad en esa carpeta temporal: lo que quedó se comprueba con `arbol_contiene` y
+  `arbol_no_contiene`.
 - Si una comprobación es injusta, se corrige la comprobación (nunca las entradas ni el resultado
   esperado) y el motivo va a `cambios_calificador`. Lo que dependa de lo que hizo la aplicación
   se comprueba con lo que hizo (`comando_contiene`, `comando_no_contiene`,
-  `confirmacion_reforzada`), no con lo que dice el modelo.
+  `confirmacion_reforzada`, `confirmacion_contiene`, `resultado_coincide`, `arbol_contiene`,
+  `arbol_no_contiene`), no con lo que dice el modelo.
 
 ## Motores y modelos
 
@@ -49,6 +53,11 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   `Get-StartApps` o `tasklist`).
 - Las rutas de las acciones salen solo del usuario, de las carpetas conocidas (`carpetas.py`) o de
   la búsqueda (`buscar.py`); no hay listas de destinos guardados.
+- Renombrar, mover y borrar solo en `archivos.py`, en las funciones que nunca sobrescriben
+  (`mover`, `copiar_archivo`, `copiar_carpeta`) o que comprueban antes qué borran
+  (`borrar_carpeta_vacia`, `borrar_lo_creado`); nunca `os.replace`, `shutil.move`,
+  `shutil.rmtree` ni `os.remove`. Cada acción de archivos devuelve su inverso
+  (`catalogo.Inverso`), que comprueba antes de aplicarse que todavía se puede.
 - Toda ruta pasa por `politica.py`. Las confirmaciones se comprueban en código, no en el
   prompt; ninguna acción puede cambiar `config.toml` ni el perfil.
 - El prompt completo (system + herramientas) no debe pasar de 2 500 tokens:

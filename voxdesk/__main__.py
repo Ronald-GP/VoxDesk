@@ -19,7 +19,7 @@ from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
 from .config import Configuracion, ErrorConfiguracion, activar
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
-from .registro import RegistroAcciones, carpeta_de_registro
+from .registro import RegistroAcciones, RegistroCreados, archivo_de_creados, carpeta_de_registro
 
 DIR_APP = Path(__file__).resolve().parent.parent
 SALIR = {"salir", "exit", "quit", "adios", "adiós"}
@@ -50,9 +50,11 @@ def primera_linea(texto: str) -> str:
 
 def crear_acciones(config: Configuracion) -> Acciones:
     """Las acciones de la app: raíces, comandos y perfil de config.toml, nada más (sin raíces
-    del eval), con el registro en ~/.voxdesk/registro."""
+    del eval), con el registro en ~/.voxdesk/registro y lo que crea VOX Desk en
+    ~/.voxdesk/creados.jsonl."""
     return Acciones(confirmar=confirmar_en_consola, config=config,
-                    registro=RegistroAcciones(carpeta_de_registro()))
+                    registro=RegistroAcciones(carpeta_de_registro()),
+                    creados=RegistroCreados(archivo_de_creados()))
 
 
 def lineas_del_banner(agente: Any, config: Configuracion,

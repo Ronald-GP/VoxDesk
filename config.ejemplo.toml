@@ -11,8 +11,9 @@
 # Nombre para mostrar.
 nombre_usuario = "Tu nombre"
 
-# Carpetas dentro de las cuales VOX Desk puede buscar y abrir carpetas, archivos y proyectos. Si
-# la lista está vacía o no existe, solo tu carpeta personal. Al cargar se descartan, con un aviso, las
+# Carpetas dentro de las cuales VOX Desk puede buscar y abrir carpetas, archivos y proyectos, y
+# crear, renombrar, mover, copiar y ordenar archivos (el origen y el destino, dentro de ellas; nunca
+# sobrescribe nada). Si la lista está vacía o no existe, solo tu carpeta personal. Al cargar se descartan, con un aviso, las
 # que no existen, la raíz de una unidad (C:/) y las de sistema o protegidas (Windows, Program
 # Files, ProgramData, AppData, .ssh...). Dentro de cada raíz nunca se abren las carpetas
 # protegidas (AppData, .ssh, .gnupg, .aws, .azure, .docker, .kube, .config, .git, .voxdesk y las
@@ -46,7 +47,9 @@ argumentos_asistente = ["--permission-mode", "plan"]
 # confirmaciones»). Solo se cambia aquí: ninguna orden ni acción puede cambiarlo.
 #   lectura   nivel 0: solo consultar (ayuda, buscar, aplicaciones, datos del equipo, qué hice
 #             hoy)
-#   estandar  niveles 0 a 2: además abrir cosas e iniciar el asistente de código (por defecto)
+#   estandar  niveles 0 a 2: además abrir cosas, iniciar el asistente de código y crear,
+#             renombrar, mover, copiar y ordenar archivos con vista previa (por defecto; ordenar
+#             más de 50 archivos pide además «confirmo»)
 #   completo  niveles 0 a 3: además acciones con vista previa y «confirmo» escrito
 #   admin     niveles 0 a 4: además acciones con permisos de administrador (todavía no hay)
 # Un valor que no es ninguno de estos deja VOX Desk en "lectura", con un aviso.
