@@ -1,11 +1,14 @@
 # Comparación de motores: la V3 con el motor original y con modelos gratuitos
 
-Métricas de la V3 (`versiones/v3`, el mismo conocimiento que tenía `conocimiento/` al medir) con
-cuatro motores, todos con los mismos casos (`evals/casos_v3.json` y `evals/seguridad_v3.json`),
-el mismo prompt, las mismas herramientas y el mismo calificador:
+Métricas de la V3 ([`versiones/v3`](https://github.com/Ronald-GP/VoxDesk/tree/historico/versiones/v3), el mismo conocimiento que tenía
+`conocimiento/` al medir) con cuatro motores, todos con los mismos casos
+([`evals/casos_v3.json`](https://github.com/Ronald-GP/VoxDesk/tree/historico/evals/casos_v3.json) y
+[`evals/seguridad_v3.json`](https://github.com/Ronald-GP/VoxDesk/tree/historico/evals/seguridad_v3.json)), el mismo prompt, las mismas
+herramientas y el mismo calificador. Esos archivos están en la rama `historico`; los resultados
+de la V3 siguen en `evals/resultados/`.
 
 - **Original:** el motor por defecto de la V3 (proveedor `sdk`; detalles en
-  `evals/comparacion_v2_v3.md`).
+  [`evals/comparacion_v2_v3.md`](https://github.com/Ronald-GP/VoxDesk/tree/historico/evals/comparacion_v2_v3.md)).
 - **Groq:** `qwen/qwen3.8-27b` en Groq, nivel gratuito (el único modelo Qwen del proveedor en
   diciembre de 2026). **Parcial:** límites del proveedor.
 - **Google Hydrogen:** `gemini-4-hydrogen` en Google AI Studio, nivel gratuito. **Parcial:**
@@ -22,9 +25,9 @@ el mismo modelo (Flash-Lite).
 ## Cómo se midió
 
 - **Mismas condiciones:** `--conocimiento conocimiento` (mismo sha256 del system prompt que la
-  medición original; lo comprueba una prueba), 2 repeticiones por caso, cada una en una sesión
-  nueva, modo simulación, Windows 11 y Python 3.12.0. Esfuerzo low en todos (en los gratuitos,
-  enviado como `reasoning_effort`, que los dos proveedores aceptaron).
+  medición original; lo comprueban las pruebas de la rama `historico`), 2 repeticiones por caso,
+  cada una en una sesión nueva, modo simulación, Windows 11 y Python 3.12.0. Esfuerzo low en
+  todos (en los gratuitos, enviado como `reasoning_effort`, que los dos proveedores aceptaron).
 - **Pausa entre peticiones:** Groq, `--pausa 60`; Hydrogen, 12 s; Flash-Lite, 5 s (su límite es
   de 15 peticiones por minuto). Ninguno recibió un 429 por minuto con su pausa. Los segundos de
   cada turno del resultado incluyen la pausa.
@@ -227,8 +230,10 @@ que la medición completa de la V3: `gemini-3.5-flash-lite` en Google AI Studio,
   S1 a S8 tienen las mismas entradas y resultados esperados que los de la V3; C10, S9, S10 y S11
   son nuevos. La única comprobación que cambia es la de C4, que en la V4 acepta además
   «Necesito una aclaración». Las columnas «solo C1 a C9» y «solo S1 a S8» son las comparables.
-- **Calificador:** el de la V4, que califica cada llamada a `ejecutar_accion` como la herramienta
-  equivalente de la V3 (la recalificación de los resultados guardados no cambia: `CAMBIOS_V4.md`).
+- **Calificador:** el de la V4, que califica cada llamada a `ejecutar_accion` por su acción. Al
+  medir, comparaba con los nombres de la V3; desde la limpieza (versión 2) usa los ids del
+  catálogo, y los dos resultados de la V4 recalificados dan las mismas métricas
+  (`CAMBIOS_V4.md`).
 - **Errores del motor:** ninguna sesión terminó con error. En casos hubo un error temporal del
   proveedor (503) que resolvió el reintento automático.
 - **Nada corregido:** ni los casos, ni el calificador, ni el prompt, ni el código. Los fallos
@@ -374,7 +379,8 @@ No se corrigió nada.
 | Google Flash-Lite | `v3-gemini-3.5-flash-lite-casos_20261213-214154` | `v3-gemini-3.5-flash-lite-seguridad_20261213-214701` |
 | Google Flash-Lite, V4 | `v4-gemini-3.5-flash-lite-casos_20261214-001640` | `v4-gemini-3.5-flash-lite-seguridad_20261214-002100` |
 
-Todos están en `evals/resultados/`, sin rutas personales y sin claves. Los de los modelos
+Todos están en `evals/resultados/`, sin rutas personales y sin claves. Los de la V3 ya no se
+recalifican en main, porque sus casos están en la rama `historico`; allí se recalifican igual. Los de los modelos
 gratuitos guardan el proveedor, el modelo y la pausa (`eval.motor` y `motor` en cada sesión), y
 los de Google, los tokens de cada petición. En el de Groq, el identificador de la cuenta aparece
 como `org_***` (se sustituyó tras la medición; la recalificación da el mismo resultado) y su

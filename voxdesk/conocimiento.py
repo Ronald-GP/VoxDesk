@@ -1,4 +1,4 @@
-"""Carga la base de conocimiento: proyectos.md, acciones.md y PROMPT.md."""
+"""Carga la base de conocimiento: los favoritos de proyectos.md (o proyectos.local.md)."""
 
 from __future__ import annotations
 
@@ -62,8 +62,8 @@ def _es_plantilla(nombre: str, ruta: str) -> bool:
 
 
 def _notas(campos: dict[str, str]) -> str:
-    """El campo "Notas para ...": "Notas para el asistente de código" o la etiqueta con el nombre
-    del programa que usan las versiones congeladas y los proyectos.local.md anteriores."""
+    """El campo "Notas para ...": "Notas para el asistente de código" o cualquier otra etiqueta
+    que empiece igual (así un proyectos.local.md escrito con otra etiqueta no pierde sus notas)."""
     return next((valor for clave, valor in campos.items() if clave.startswith("notas para")), "")
 
 

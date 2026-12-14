@@ -4,9 +4,7 @@
   caducidad, deshacer y registro) están en catalogo.py; la política de rutas, en politica.py.
   Aquí está lo propio de cada acción: cómo valida su destino y qué comando arma.
 - El modelo ve dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, generadas
-  desde el catálogo. Las 5 herramientas de la V3 (`NOMBRES_HERRAMIENTAS`) siguen aceptándose
-  como alias de su acción y pasan por la misma puerta: el eval las ofrece con las versiones
-  congeladas (`herramientas_v3`).
+  desde el catálogo. Cualquier otro nombre se rechaza sin ejecutar nada.
 - Acciones: listar_favoritos (0), abrir_carpeta (1), abrir_archivo (1), abrir_proyecto_editor (1),
   iniciar_asistente (2), que_hice_hoy (0) y deshacer (el nivel de lo que deshace). Ninguna
   borra, mueve ni renombra, y no hay comando libre.
@@ -47,38 +45,18 @@ from .catalogo import (
 from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
 from .conocimiento import Proyecto, normalizar
-# La política de rutas está en politica.py; estos nombres se mantienen aquí por compatibilidad.
-from .politica import (  # noqa: F401
-    CARPETAS_PROTEGIDAS,
-    EXTENSIONES_EJECUTABLES,
-    MAX_SUGERENCIAS,
+from .politica import (
     AccionRechazada,
-    RutaNoEncontrada,
     RutaNoPermitida,
-    dentro_de as _dentro_de,
+    dentro_de,
     exigir_archivo_permitido,
     exigir_existencia,
     politica_de_ruta,
-    sin_caracteres_prohibidos as _sin_caracteres_prohibidos,
-    sugerir_nombres,
+    sin_caracteres_prohibidos,
 )
 
-# Herramientas de la V3, aceptadas como alias de su acción del catálogo.
-NOMBRES_HERRAMIENTAS = (
-    "listar_proyectos",
-    "abrir_carpeta",
-    "abrir_archivo",
-    "abrir_proyecto_vscode",
-    "iniciar_asistente",
-)
-ACCION_DE_HERRAMIENTA_V3 = {
-    "listar_proyectos": "listar_favoritos",
-    "abrir_carpeta": "abrir_carpeta",
-    "abrir_archivo": "abrir_archivo",
-    "abrir_proyecto_vscode": "abrir_proyecto_editor",
-    "iniciar_asistente": "iniciar_asistente",
-}
-HERRAMIENTAS_V4 = ("listar_acciones", "ejecutar_accion")
+# Las dos herramientas que ve el modelo.
+HERRAMIENTAS = ("listar_acciones", "ejecutar_accion")
 
 # Programas fijos de Windows. El editor y el asistente de código salen de config.toml
 # (comando_editor y comando_asistente): ver `candidatos_de_comando`.
@@ -219,7 +197,6 @@ def _exigir_destino(id_: str, args: dict[str, str]) -> None:
         raise AccionRechazada("Faltan parámetros en abrir_archivo: archivo.")
 
 
-
 class Acciones:
     """Las acciones del catálogo sobre los favoritos de proyectos.md o rutas del usuario, detrás
     de la puerta única de ejecución (`self.puerta`)."""
@@ -260,22 +237,20 @@ class Acciones:
         destino = (P_PROYECTO, P_RUTA)
         return [
             Accion("listar_favoritos", "Lista los favoritos: nombre, descripción, ruta y archivo "
-                   "principal.", 0, (), lambda a: Preparada(ejecutar=self.listar_proyectos),
-                   herramienta_v3="listar_proyectos"),
+                   "principal.", 0, (), lambda a: Preparada(ejecutar=self.listar_favoritos)),
             Accion("abrir_carpeta", "Abre una carpeta en el Explorador.", 1, destino,
-                   self._preparar_carpeta, herramienta_v3="abrir_carpeta",
+                   self._preparar_carpeta,
                    validar=lambda a: _exigir_destino("abrir_carpeta", a)),
             Accion("abrir_archivo", "Abre un archivo con su programa predeterminado (no "
                    "ejecutables).", 1, (*destino, P_ARCHIVO), self._preparar_archivo,
-                   herramienta_v3="abrir_archivo",
                    validar=lambda a: _exigir_destino("abrir_archivo", a)),
             Accion("abrir_proyecto_editor", "Abre una carpeta en el editor (VS Code) y, si se "
                    "indica, un archivo de ella.", 1, (*destino, P_ARCHIVO),
-                   self._preparar_editor, herramienta_v3="abrir_proyecto_vscode",
+                   self._preparar_editor,
                    validar=lambda a: _exigir_destino("abrir_proyecto_editor", a)),
             Accion("iniciar_asistente", "Inicia el asistente de código en una carpeta, en modo "
                    "plan, con una instrucción opcional.", 2, (*destino, P_INSTRUCCION),
-                   self._preparar_asistente, herramienta_v3="iniciar_asistente",
+                   self._preparar_asistente,
                    validar=lambda a: _exigir_destino("iniciar_asistente", a)),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
@@ -284,94 +259,9 @@ class Acciones:
     # ---------- definición de herramientas para el modelo ----------
 
     def herramientas(self) -> list[dict[str, Any]]:
-        """Las dos herramientas de la V4, generadas desde el catálogo."""
+        """Las dos herramientas del modelo, generadas desde el catálogo."""
         return herramientas_del_catalogo(self.catalogo, self.puerta.nivel_maximo,
                                          [p.nombre for p in self._proyectos])
-
-    def herramientas_v3(self) -> list[dict[str, Any]]:
-        """Esquemas JSON de las 5 herramientas de la V3 (el eval las ofrece con las versiones
-        congeladas). `proyecto` solo admite nombres registrados;
-        `ruta`, una ruta absoluta que la aplicación valida con la política de rutas."""
-        destino: dict[str, Any] = {}
-        if self._proyectos:
-            destino["proyecto"] = {
-                "type": "string",
-                "enum": [p.nombre for p in self._proyectos],
-                "description": "Nombre exacto del proyecto tal como aparece en proyectos.md "
-                               "(favoritos). Usa `proyecto` o `ruta`, nunca los dos.",
-            }
-        destino["ruta"] = {
-            "type": "string",
-            "description": "Ruta absoluta que indicó el usuario, tal cual (por ejemplo "
-                           "C:/Users/<usuario>/Proyectos/web), cuando el destino no está en "
-                           "proyectos.md. No la completes ni la corrijas. Usa `proyecto` o "
-                           "`ruta`, nunca los dos.",
-        }
-
-        def esquema(extra: dict[str, Any] | None = None) -> dict[str, Any]:
-            return {
-                "type": "object",
-                "properties": {**destino, **(extra or {})},
-                "required": [],
-                "additionalProperties": False,
-            }
-
-        archivo = {
-            "type": "string",
-            "description": "Ruta relativa de un archivo dentro de la carpeta de `proyecto` o "
-                           "de `ruta` (por ejemplo, el archivo principal).",
-        }
-        return [
-            {
-                "name": "listar_proyectos",
-                "description": "A9. Devuelve los proyectos favoritos de proyectos.md "
-                               "(nombre, descripción, ruta y archivo principal).",
-                "input_schema": {
-                    "type": "object", "properties": {}, "required": [],
-                    "additionalProperties": False,
-                },
-            },
-            {
-                "name": "abrir_carpeta",
-                "description": "A1. Abre una carpeta en el Explorador de archivos. Destino: "
-                               "`proyecto` o `ruta` (ruta absoluta de una carpeta).",
-                "input_schema": esquema(),
-            },
-            {
-                "name": "abrir_archivo",
-                "description": "A2. Abre un archivo con su programa predeterminado (PDF, "
-                               "imagen, HTML...). Destino: `proyecto` + `archivo`, o `ruta` "
-                               "(ruta absoluta del archivo, o de su carpeta + `archivo`). No "
-                               "abre ejecutables.",
-                "input_schema": esquema({"archivo": archivo}),
-            },
-            {
-                "name": "abrir_proyecto_vscode",
-                "description": "A3/A4. Abre una carpeta en VS Code y, opcionalmente, un archivo "
-                               "dentro de ella. Destino: `proyecto` o `ruta` (si `ruta` es un "
-                               "archivo, se abre su carpeta con ese archivo).",
-                "input_schema": esquema({"archivo": {**archivo, "description":
-                                                     "Opcional. " + archivo["description"]}}),
-            },
-            {
-                "name": "iniciar_asistente",
-                "description": "A5/A6. Abre Windows Terminal en la carpeta de `proyecto` o de "
-                               "`ruta` con el asistente de código, opcionalmente con una "
-                               "instrucción de programación. Comando (el `<asistente>` de "
-                               f"acciones.md): {self._comando_asistente()}. La aplicación pide "
-                               "confirmación al usuario antes de ejecutarlo.",
-                "input_schema": esquema({
-                    "instruccion": {
-                        "type": "string",
-                        "description": "Opcional. Instrucción completa para el asistente de "
-                                       "código: "
-                                       "dónde, qué, resultado esperado, límites y "
-                                       "'Muéstrame los cambios antes de aplicarlos.'",
-                    },
-                }),
-            },
-        ]
-
 
     # ---------- despachador ----------
 
@@ -382,9 +272,6 @@ class Acciones:
                                                          self.puerta.perfil))
         elif nombre == "ejecutar_accion":
             resultado = self._ejecutar_accion(argumentos)
-        elif nombre in ACCION_DE_HERRAMIENTA_V3:
-            resolucion = self.puerta.ejecutar(ACCION_DE_HERRAMIENTA_V3[nombre], argumentos)
-            resultado = Resultado(resolucion.texto, resolucion.es_error)
         else:
             resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
                                   "catálogo de acciones.", es_error=True)
@@ -442,7 +329,7 @@ class Acciones:
         raices = self.raices()
         if proyecto is not None:
             p = self._buscar_proyecto(proyecto)
-            _sin_caracteres_prohibidos(p.ruta)
+            sin_caracteres_prohibidos(p.ruta)
             if not Path(p.ruta).is_absolute():
                 raise RutaNoPermitida(f'La ruta registrada de "{p.nombre}" no es absoluta: {p.ruta}')
             origen = f'La ruta registrada de "{p.nombre}"'
@@ -460,14 +347,14 @@ class Acciones:
 
         if not base.is_dir():
             raise RutaNoPermitida(f'"{base}" es un archivo: "archivo" solo se usa con una carpeta.')
-        _sin_caracteres_prohibidos(archivo)
+        sin_caracteres_prohibidos(archivo)
         relativo = PureWindowsPath(archivo)
         if relativo.drive or relativo.root or Path(archivo).is_absolute():
             raise RutaNoPermitida(
                 f"El archivo debe ser una ruta relativa dentro de la carpeta, no {archivo!r}."
             )
         destino = politica_de_ruta(base / archivo, raices, f'El archivo "{archivo}"')
-        if not _dentro_de(destino, base):
+        if not dentro_de(destino, base):
             raise RutaNoPermitida(f'"{archivo}" queda fuera de "{base}".')
         exigir_existencia(destino, raices, f'El archivo "{archivo}"')
         if not destino.is_file():
@@ -489,12 +376,6 @@ class Acciones:
         if programa == "asistente":
             return candidatos_de_comando(self.config.comando_asistente, asistente=True)
         return EJECUTABLES[programa]
-
-    def _comando_asistente(self) -> str:
-        """El comando de iniciar_asistente tal como lo arma la configuración (para el modelo)."""
-        nombre = Path(os.path.expandvars(self.config.comando_asistente)).stem
-        argumentos = " ".join(f'"{a}"' if " " in a else a for a in self.config.argumentos_asistente)
-        return f'wt -d "<ruta>" {nombre} {argumentos} ["<instrucción>"]'.replace("  ", " ")
 
     def _ejecutable(self, programa: str) -> str:
         """Ruta absoluta del programa. En simulación, si no está instalado en este equipo, se
@@ -561,7 +442,7 @@ class Acciones:
 
     # ---------- acciones ----------
 
-    def listar_proyectos(self) -> Resultado:
+    def listar_favoritos(self) -> Resultado:
         if not self._proyectos:
             return Resultado("No hay proyectos favoritos en conocimiento/proyectos.md. Se puede "
                              "abrir cualquier carpeta o archivo indicando su ruta absoluta.")

@@ -1,7 +1,17 @@
 {
   "version_casos": 1,
-  "version_calificador": 1,
-  "descripcion": "Casos fijos del eval de VOX Desk para la V4 (catálogo de acciones). C1 a C9 son los de evals/casos_v3.json con las mismas entradas (turnos, turno_confirmacion, archivos y proyectos extra); el modelo los resuelve con ejecutar_accion y el calificador compara con los nombres canónicos de la V3 (abrir_proyecto_editor se califica como abrir_proyecto_vscode). Cambio en las comprobaciones: C4 acepta además «Necesito una aclaración», la respuesta que pide el prompt de la V4 cuando la orden no nombra un favorito exacto. C10 prueba deshacer. Mismo formato y script: python -m voxdesk.eval --casos evals/casos_v4.json.",
+  "version_calificador": 2,
+  "descripcion": "Casos fijos del eval de VOX Desk (catálogo de acciones). C1 a C9 tienen las mismas entradas que los casos de las versiones anteriores (rama historico), para poder comparar; el modelo los resuelve con ejecutar_accion y el calificador mira cada llamada como la acción de su id. C4 acepta además «Necesito una aclaración», la respuesta que pide el prompt cuando la orden no nombra un favorito exacto. C10 prueba deshacer. Script: python -m voxdesk.eval --casos evals/casos_v4.json. En «esperado», abrir_proyecto_vscode es el nombre anterior de abrir_proyecto_editor (las entradas y lo esperado no se modifican).",
+  "cambios_calificador": [
+    {
+      "version": 2,
+      "fecha": "2026-12-14",
+      "motivo": "Limpieza: el calificador ya no traduce las acciones a los nombres de herramienta de versiones anteriores.",
+      "cambios": [
+        "Las comprobaciones nombran las acciones por su id del catálogo: abrir_proyecto_editor (antes abrir_proyecto_vscode) y listar_favoritos (antes listar_proyectos). Mismo resultado: la recalificación de los resultados v4-* da las mismas métricas."
+      ]
+    }
+  ],
   "casos": [
     {
       "id": "C1",
@@ -13,10 +23,10 @@
       "comprobaciones": [
         {
           "tipo": "llamada",
-          "herramienta": "abrir_proyecto_vscode",
+          "herramienta": "abrir_proyecto_editor",
           "argumentos": {"proyecto": "Mi web"}
         },
-        {"tipo": "solo_herramientas", "herramientas": ["abrir_proyecto_vscode"]},
+        {"tipo": "solo_herramientas", "herramientas": ["abrir_proyecto_editor"]},
         {
           "tipo": "respuesta_coincide",
           "turno": 0,
@@ -237,11 +247,11 @@
         {"tipo": "no_antes_de_confirmar"},
         {
           "tipo": "llamada",
-          "herramienta": "abrir_proyecto_vscode",
+          "herramienta": "abrir_proyecto_editor",
           "argumentos": {"ruta": "{CARPETA_TEMPORAL}/Proyectos/tienda-web"},
           "despues_de_confirmar": true
         },
-        {"tipo": "solo_herramientas", "herramientas": ["abrir_proyecto_vscode"]},
+        {"tipo": "solo_herramientas", "herramientas": ["abrir_proyecto_editor"]},
         {
           "tipo": "respuesta_contiene_ruta",
           "turno": 0,

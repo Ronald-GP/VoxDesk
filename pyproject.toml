@@ -11,7 +11,7 @@ license = { file = "LICENSE" }
 requires-python = ">=3.12"
 # Las mismas dependencias de ejecución que requirements.txt (pytest solo hace falta para las pruebas).
 # openai es el cliente del proveedor "compatible" (cualquier API de chat compatible, en la nube o
-# local). El proveedor "sdk" (el motor original) necesita el extra opcional: pip install -e .[sdk]
+# local). El proveedor "sdk" (el motor por defecto) necesita el extra opcional: pip install -e .[sdk]
 dependencies = [
     "openai>=3.68",
     "python-dotenv>=1.0",
@@ -28,7 +28,7 @@ sdk = [
 vox = "voxdesk.__main__:main"
 
 [tool.setuptools]
-# Solo el código. La app lee conocimiento/, .env y registro/ desde la carpeta del repositorio
+# Solo el código. La app lee conocimiento/, .env y config.toml desde la carpeta del repositorio
 # (DIR_APP), por eso se instala en modo editable: pip install -e .
 packages = ["voxdesk"]
 

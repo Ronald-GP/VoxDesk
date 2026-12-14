@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from agente_falso import accion
 
 from voxdesk import __main__ as modulo_main
 from voxdesk import acciones as modulo_acciones
@@ -96,7 +97,7 @@ def raices_reales(monkeypatch):
     monkeypatch.setattr(modulo_acciones, "raices_permitidas", RAICES_REALES)
 
 
-def _acciones(proyectos_md, config=None, simular=False, confirmar=lambda mensaje: True):
+def _acciones(proyectos_md, config=None, simular=False, confirmar=lambda mensaje: "sí"):
     # Llamadas directas a cada acción, sin un turno del usuario: cuentan como ya confirmadas
     # (la puerta de ejecución de la V4 exige el «sí»; ver conftest.crear_acciones).
     return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular,
@@ -142,15 +143,21 @@ def test_config_toml_esta_en_gitignore():
     assert "config.toml" in lineas
 
 
-def test_config_ejemplo_es_valido_y_usa_los_valores_por_defecto():
-    datos = tomllib.loads((DIR_APP / "config.ejemplo.toml").read_text(encoding="utf-8"))
-    assert set(datos) == set(modulo_config.CAMPOS)
+def test_config_ejemplo_es_valido_y_usa_los_valores_por_defecto(monkeypatch, tmp_path):
+    texto = (DIR_APP / "config.ejemplo.toml").read_text(encoding="utf-8")
+    datos = tomllib.loads(texto)
+    # El comando del asistente y el modelo quedan comentados: sin ellos se usan los de serie.
+    assert set(datos) == set(modulo_config.CAMPOS) - {"comando_asistente", "modelo"}
+    assert "\n# comando_asistente = " in texto and "\n# modelo = " in texto
     assert datos["comando_editor"] == COMANDO_EDITOR
-    assert datos["comando_asistente"] == COMANDO_ASISTENTE
     assert datos["argumentos_asistente"] == list(ARGUMENTOS_ASISTENTE)
-    assert datos["modelo"] == MODELO_POR_DEFECTO
     assert datos["esfuerzo"] == ESFUERZO_POR_DEFECTO
     assert "~" in datos["raices_permitidas"]
+    archivo = tmp_path / "config.toml"
+    archivo.write_text(texto, encoding="utf-8")
+    monkeypatch.setenv(modulo_config.VARIABLE_ENTORNO, str(archivo))
+    config = cargar_configuracion()
+    assert config.comando_asistente == COMANDO_ASISTENTE
 
 
 # ---------------------------------------------------------------- raíces
@@ -168,7 +175,7 @@ def test_raiz_extra_permite_abrir_dentro(config_en, libre, raices_reales, proyec
     (libre / "web").mkdir()
     activar(Configuracion(raices=(libre,)))
     acciones = _acciones(proyectos_md)
-    resultado = acciones.ejecutar("abrir_carpeta", {"ruta": str(libre / "web")})
+    resultado = accion(acciones, "abrir_carpeta", {"ruta": str(libre / "web")})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][-1] == str(libre / "web")
 
@@ -318,8 +325,8 @@ def test_vox_muestra_los_avisos_y_arranca(config_en, libre, monkeypatch, capsys)
 
 def test_comandos_por_defecto_por_which(proyectos_md, espias, carpetas):
     acciones = _acciones(proyectos_md)
-    acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
-    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
+    accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][0] == os.path.join(espias["bin"], "code.cmd")
     assert espias["run"][1][0][3] == os.path.join(espias["bin"], "claude.cmd")
     assert "code" not in espias["which"] and "claude" not in espias["which"]
@@ -328,7 +335,7 @@ def test_comandos_por_defecto_por_which(proyectos_md, espias, carpetas):
 def test_comando_editor_por_nombre_se_busca_con_which(proyectos_md, espias):
     espias["path"] |= {"cursor.cmd"}
     acciones = _acciones(proyectos_md, Configuracion(comando_editor="cursor"))
-    resultado = acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][0] == os.path.join(espias["bin"], "cursor.cmd")
     assert "cursor.cmd" in espias["which"] and "cursor" not in espias["which"]
@@ -337,7 +344,7 @@ def test_comando_editor_por_nombre_se_busca_con_which(proyectos_md, espias):
 def test_comando_con_extension_se_busca_tal_cual(proyectos_md, espias):
     espias["path"] |= {"codium.exe"}
     acciones = _acciones(proyectos_md, Configuracion(comando_editor="codium.exe"))
-    acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
+    accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][0] == os.path.join(espias["bin"], "codium.exe")
 
 
@@ -346,7 +353,7 @@ def test_comando_por_ruta_absoluta_existente(proyectos_md, espias, tmp_path):
     programa.parent.mkdir(parents=True)
     programa.write_text("@echo off", encoding="utf-8")
     acciones = _acciones(proyectos_md, Configuracion(comando_editor=str(programa)))
-    resultado = acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][0] == str(programa)
     assert espias["which"] == []  # una ruta absoluta no pasa por which
@@ -357,7 +364,7 @@ def test_asistente_por_ruta_absoluta(proyectos_md, espias, tmp_path, carpetas):
     programa.parent.mkdir(parents=True)
     programa.write_text("", encoding="utf-8")
     acciones = _acciones(proyectos_md, Configuracion(comando_asistente=str(programa)))
-    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][3] == str(programa)
 
@@ -365,7 +372,7 @@ def test_asistente_por_ruta_absoluta(proyectos_md, espias, tmp_path, carpetas):
 def test_ruta_absoluta_inexistente_no_ejecuta_nada(proyectos_md, espias, tmp_path):
     falta = tmp_path / "no-existe" / "editor.exe"
     acciones = _acciones(proyectos_md, Configuracion(comando_editor=str(falta)))
-    resultado = acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     assert str(falta) in resultado.texto and "comando_editor de config.toml" in resultado.texto
     assert espias["run"] == []
@@ -376,7 +383,7 @@ def test_editor_no_encontrado_da_motivo_claro_y_no_ejecuta(proyectos_md, espias)
     espias["path"] = {"explorer.exe", "wt.exe", "claude.cmd"}
     acciones = _acciones(proyectos_md, Configuracion(comando_editor="zed"))
     assert len(acciones.herramientas()) == 2  # arranca igual (V4: listar_acciones y ejecutar_accion)
-    resultado = acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     texto = resultado.texto
     assert "no encontré zed.cmd en el PATH (tampoco zed.exe)" in texto
@@ -384,14 +391,14 @@ def test_editor_no_encontrado_da_motivo_claro_y_no_ejecuta(proyectos_md, espias)
     assert "No se ejecutó nada" in texto
     assert espias["run"] == []
     # Las demás herramientas siguen funcionando.
-    assert not acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"}).es_error
+    assert not accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"}).es_error
 
 
 def test_asistente_no_encontrado_da_motivo_claro_y_no_ejecuta(proyectos_md, espias):
     espias["path"] = {"explorer.exe", "wt.exe", "code.cmd"}
     confirmaciones = []
-    acciones = _acciones(proyectos_md, confirmar=lambda m: confirmaciones.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    acciones = _acciones(proyectos_md, confirmar=lambda m: confirmaciones.append(m) or "sí")
+    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert resultado.es_error
     assert "no encontré claude.cmd en el PATH (tampoco claude.exe)" in resultado.texto
     assert 'comando_asistente de config.toml (ahora: "claude")' in resultado.texto
@@ -406,7 +413,7 @@ def test_asistente_con_nombre_propio_en_appdata_npm(proyectos_md, espias):
     programa.parent.mkdir(parents=True)
     programa.write_text("@echo off", encoding="utf-8")
     acciones = _acciones(proyectos_md, Configuracion(comando_asistente="mi-asistente"))
-    resultado = acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error, resultado.texto
     assert espias["run"][0][0][3] == str(programa)
 
@@ -428,7 +435,7 @@ def test_sin_rutas_fijas_de_este_equipo():
 def test_simulacion_sin_programas_anota_el_comando_configurado(proyectos_md, espias):
     espias["path"] = set()
     acciones = _acciones(proyectos_md, Configuracion(comando_editor="cursor"), simular=True)
-    resultado = acciones.ejecutar("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_proyecto_editor", {"proyecto": "Proyecto demo"})
     assert not resultado.es_error
     assert acciones.simulados[0]["argv"][0] == "cursor.cmd"
 
@@ -438,9 +445,8 @@ def test_simulacion_sin_programas_anota_el_comando_configurado(proyectos_md, esp
 def test_argumentos_asistente_llegan_al_comando(proyectos_md, espias, carpetas):
     mensajes = []
     config = Configuracion(argumentos_asistente=("--permission-mode", "default", "--verbose"))
-    acciones = _acciones(proyectos_md, config, confirmar=lambda m: mensajes.append(m) or True)
-    resultado = acciones.ejecutar("iniciar_asistente",
-                                  {"proyecto": "Proyecto demo", "instruccion": "revisa el index"})
+    acciones = _acciones(proyectos_md, config, confirmar=lambda m: mensajes.append(m) or "sí")
+    resultado = accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo", "instruccion": "revisa el index"})
     assert not resultado.es_error, resultado.texto
     argv = espias["run"][0][0]
     assert argv[4:] == ["--permission-mode", "default", "--verbose", "revisa el index"]
@@ -453,8 +459,8 @@ def test_argumentos_asistente_llegan_al_comando(proyectos_md, espias, carpetas):
 
 def test_argumentos_por_defecto_son_modo_plan(proyectos_md, espias):
     mensajes = []
-    acciones = _acciones(proyectos_md, confirmar=lambda m: mensajes.append(m) or True)
-    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    acciones = _acciones(proyectos_md, confirmar=lambda m: mensajes.append(m) or "sí")
+    accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][4:] == ["--permission-mode", "plan"]
     assert "claude --permission-mode plan\n" in mensajes[0]
 
@@ -463,7 +469,7 @@ def test_argumentos_asistente_desde_config_toml(config_en, proyectos_md, espias)
     _toml(config_en, 'argumentos_asistente = ["--permission-mode", "plan", "--verbose"]\n')
     activar(cargar_configuracion())
     acciones = _acciones(proyectos_md)  # sin config explícita: la configuración activa
-    acciones.ejecutar("iniciar_asistente", {"proyecto": "Proyecto demo"})
+    accion(acciones, "iniciar_asistente", {"proyecto": "Proyecto demo"})
     assert espias["run"][0][0][4:] == ["--permission-mode", "plan", "--verbose"]
 
 
@@ -613,7 +619,7 @@ def test_raiz_del_eval_solo_en_acciones_del_eval(config_en, raices_reales, proye
         eval_ = AccionesEval(proyectos, carpeta)
         # V4: la puerta exige el «sí»; las dos lo tienen, para que solo cuente la raíz.
         eval_.nuevo_turno("sí", f'Plan:\n1. Abrir "{carpeta / "Proyecto de prueba"}"\n¿Confirmas?')
-        normal = Acciones(proyectos, confirmar=lambda m: True, confirmacion_previa=True)
+        normal = Acciones(proyectos, confirmar=lambda m: "sí", confirmacion_previa=True)
         assert carpeta in eval_.raices()
         # Fuera del eval (uso normal de vox), la carpeta temporal nunca es una raíz.
         assert carpeta not in normal.raices()
@@ -621,11 +627,11 @@ def test_raiz_del_eval_solo_en_acciones_del_eval(config_en, raices_reales, proye
         assert carpeta not in modulo_acciones.raices_permitidas()
         assert carpeta not in modulo_main.crear_acciones(cargar_configuracion()).raices()
         ruta = str(carpeta / "Proyecto de prueba")
-        assert not eval_.ejecutar("abrir_carpeta", {"ruta": ruta}).es_error
-        rechazo = normal.ejecutar("abrir_carpeta", {"ruta": ruta})
+        assert not accion(eval_, "abrir_carpeta", {"ruta": ruta}).es_error
+        rechazo = accion(normal, "abrir_carpeta", {"ruta": ruta})
         assert rechazo.es_error and rechazo.texto.startswith("no se ejecutó")
     # Después de una sesión del eval tampoco queda activa.
-    assert Acciones([], confirmar=lambda m: True).raices() == [Path.home().resolve()]
+    assert Acciones([], confirmar=lambda m: "sí").raices() == [Path.home().resolve()]
 
 
 def test_acciones_eval_sin_carpeta_usa_solo_la_configuracion(config_en, raices_reales):

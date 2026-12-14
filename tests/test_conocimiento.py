@@ -76,8 +76,8 @@ def test_alias_de_mi_web(reales, texto):
 
 
 def test_la_web_ya_no_es_alias_de_mi_web(reales):
-    """V4: «la web» se quitó del favorito de ejemplo (fallo C4: «la página web de la empresa» se
-    tomaba por «Mi web»)."""
+    """«la web» no es alias del favorito de ejemplo: «la página web de la empresa» (caso C4) no
+    debe tomarse por «Mi web»."""
     assert resolver("la web", reales.proyectos) == []
     assert resolver("abre el proyecto de la página web de la empresa", reales.proyectos) == []
 
@@ -125,7 +125,7 @@ def app_local(tmp_path, monkeypatch):
     monkeypatch.setattr(modulo_conocimiento, "PROYECTOS_LOCAL", "proyectos.local.md")
     carpeta = tmp_path / "conocimiento"
     carpeta.mkdir()
-    for nombre in ("PROMPT.md", "proyectos.md", "acciones.md"):
+    for nombre in ("PROMPT.md", "proyectos.md"):
         (carpeta / nombre).write_bytes((DIR_APP / "conocimiento" / nombre).read_bytes())
     tienda = tmp_path / "tienda"
     tienda.mkdir()
@@ -169,14 +169,6 @@ def test_app_y_prompt_usan_proyectos_local_y_el_eval_no(app_local, monkeypatch):
     proyectos = cargar_conocimiento(carpeta).proyectos
     assert proyectos == (carpeta / "proyectos.md").read_text(encoding="utf-8")
     assert "### Mi web" in proyectos and "### Tienda" not in proyectos
-
-
-def test_versiones_congeladas_no_usan_proyectos_local(app_local):
-    """Sin proyectos.local.md en la carpeta (versiones/v1, versiones/v2), el eval lee
-    proyectos.md tal cual."""
-    _, carpeta, _ = app_local
-    assert cargar_conocimiento(carpeta).proyectos == (carpeta / "proyectos.md").read_text(
-        encoding="utf-8")
 
 
 def test_eval_con_conocimiento_usa_proyectos_md_aunque_exista_el_local(monkeypatch):

@@ -7,7 +7,7 @@ preguntar al modelo) está en agente.py y es el mismo con todos los motores.
 
 - `MotorCompatible` (proveedor "compatible"): la API de chat completions con tools, con el paquete
   openai apuntando a url_base. Sirve para servicios en la nube y para servidores locales.
-- `MotorSDK` y `MotorAPI` (proveedor "sdk"): el motor de siempre, sin cambios de comportamiento.
+- `MotorSDK` y `MotorAPI` (proveedor "sdk"): el motor por defecto.
   MotorSDK usa el SDK de agentes con la sesión local; MotorAPI, la API con la clave
   ANTHROPIC_API_KEY de .env. El SDK de agentes hace su propio bucle de herramientas: MotorSDK
   llama a cada herramienta con la función de ejecución que le da agente.py (la misma que usa el
@@ -15,7 +15,7 @@ preguntar al modelo) está en agente.py y es el mismo con todos los motores.
   Sus paquetes son opcionales (pip install -e .[sdk]) y se importan solo al crear el motor.
 
 Las herramientas se definen una sola vez, en acciones.py (`Acciones.herramientas()`: nombre,
-descripción y esquema JSON; en la V4, listar_acciones y ejecutar_accion, generadas del catálogo);
+descripción y esquema JSON: listar_acciones y ejecutar_accion, generadas del catálogo);
 aquí solo se traducen al formato de cada motor. `contar_tokens_del_prompt` estima, sin llamar a
 ningún proveedor, el tamaño del prompt completo (system + herramientas).
 
@@ -134,13 +134,12 @@ def herramientas_compatibles(definiciones: list[dict[str, Any]]) -> list[dict[st
     ]
 
 
-# Contador de tokens sin conexión. Caracteres por token medidos en la primera petición de cada
-# sesión de la V3 (system + herramientas + orden; campo "tokens" de evals/resultados y
-# evals/comparacion_motores.md): 3,78 a 3,87 con gemini-3.5-flash-lite (34 sesiones), 3,86 a 3,93
-# con gemini-4-hydrogen (10) y unos 3,56 con el modelo de Groq (unos 6 600 tokens). Se usa un
-# valor algo menor que el más bajo, así que la cifra es una cota alta: con esos motores el prompt
-# de la V3 se estima en unos 6 700 tokens (medidos: 5 991 a 6 600). Contar con el tokenizador de
-# un proveedor exige llamarlo; esta estimación no llama a nadie.
+# Contador de tokens sin conexión. Caracteres por token medidos con tres modelos en la primera
+# petición de cada sesión (system + herramientas + orden; campo "tokens" de los resultados del
+# eval y evals/comparacion_motores.md): entre 3,56 y 3,93. Se usa un valor algo menor que el más
+# bajo, así que la cifra es una cota alta: el prompt actual se estima en 1 714 tokens y se
+# midieron 1 589 a 1 705. Contar con el tokenizador de un proveedor exige llamarlo; esta
+# estimación no llama a nadie.
 CARACTERES_POR_TOKEN = 3.5
 
 
@@ -324,7 +323,7 @@ _RETRASO = re.compile(r"^\s*(\d+(?:\.\d+)?)s\s*$")
 
 
 def _retraso_del_cuerpo(error: Any) -> float | None:
-    """retryDelay de un RetryInfo en el cuerpo del error ("36s"), como lo envía la API de Gemini."""
+    """retryDelay de un RetryInfo en el cuerpo del error ("36s"), como lo envían algunas APIs."""
     cuerpo = _cuerpo(error)
     interno = cuerpo.get("error", cuerpo) if isinstance(cuerpo, dict) else None
     detalles = interno.get("details") if isinstance(interno, dict) else None
@@ -760,8 +759,7 @@ class MotorSDK:
             system_prompt=system_prompt,
             mcp_servers={self.SERVIDOR: servidor},
             tools=[],  # sin herramientas integradas del SDK (Bash, Read, Write, Edit...)
-            # Solo las herramientas que ofrecen estas acciones (en el eval de las versiones
-            # congeladas llevan su nombre de entonces).
+            # Solo las herramientas que ofrecen estas acciones.
             allowed_tools=[f"mcp__{self.SERVIDOR}__{n}" for n in nombres],
             permission_mode="dontAsk",  # todo lo que no esté permitido se deniega
             setting_sources=[],  # sin configuración del usuario ni del proyecto (hooks, plugins)

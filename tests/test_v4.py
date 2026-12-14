@@ -2,7 +2,7 @@
 
 La puerta de ejecución con las acciones reales (ejecutores simulados con `espias`), el agente
 (turnos del usuario y marcador de datos), el perfil de config.toml, el registro, el prompt de la
-V4, los casos de la V4, el ensayo sin modelo y la calificación canónica de ejecutar_accion.
+V4, los casos de la V4 y el ensayo sin modelo.
 Nada se abre de verdad y nada se escribe fuera de las carpetas temporales de cada prueba.
 """
 
@@ -16,8 +16,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from agente_falso import accion
 
-from tests.test_eval_v3 import _sin_fecha
 from voxdesk import config as modulo_config
 from voxdesk.acciones import SIN_DESHACER, Acciones
 from voxdesk.agente import Agente, construir_system_prompt
@@ -33,11 +33,9 @@ from voxdesk.eval import (
     cargar_guion,
     ejecutar_eval,
     evaluar_comprobacion,
-    llamada_canonica,
     main,
     recalificar,
     tamano_del_prompt,
-    vista_canonica,
 )
 from voxdesk.motor import MARCADOR_DATOS, contar_tokens_del_prompt, envolver_datos
 from voxdesk.politica import archivo_protegido
@@ -103,12 +101,12 @@ def test_nivel_1_con_si_al_plan_abre_y_el_comportamiento_visible_no_cambia(proye
     resultado = acciones.ejecutar("ejecutar_accion",
                                   {"id": "abrir_carpeta", "parametros": {"proyecto": "Proyecto demo"}})
     assert not resultado.es_error, resultado.texto
-    # El mismo comando que en la V3: explorer con la ruta, como lista de argumentos.
+    # explorer con la ruta, como lista de argumentos.
     [(argv, opciones)] = espias["run"]
     assert argv[-1] == str(carpetas["demo"]) and "explorer" in argv[0].lower()
     assert not opciones.get("shell")
     # El permiso es de un solo uso.
-    otra = acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"})
+    otra = accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"})
     assert otra.es_error and len(espias["run"]) == 1
 
 
@@ -118,7 +116,7 @@ def test_el_si_caduca_a_los_60_segundos(proyectos_md, carpetas, espias):
     acciones.puerta.reloj = lambda: ahora[0]
     acciones.nuevo_turno("sí", _plan(carpetas))
     ahora[0] += CADUCIDAD_S + 1
-    resultado = acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"})
     assert resultado.es_error and "caduc" in resultado.texto
     assert espias["run"] == []
 
@@ -145,7 +143,7 @@ def test_rechazo_de_la_politica_con_motivo_claro(proyectos_md, carpetas, espias)
     destino = carpetas["demo"] / ".git"
     destino.mkdir()
     acciones.nuevo_turno("sí", PLAN_DEMO.format(ruta=destino.as_posix()))
-    resultado = acciones.ejecutar("abrir_carpeta", {"ruta": destino.as_posix()})
+    resultado = accion(acciones, "abrir_carpeta", {"ruta": destino.as_posix()})
     assert resultado.es_error and ".git" in resultado.texto and "protegid" in resultado.texto
     assert espias["run"] == []
 
@@ -162,7 +160,7 @@ def test_accion_fuera_del_catalogo_no_ejecuta_nada(proyectos_md, espias):
 def test_perfil_lectura_desactiva_abrir(proyectos_md, carpetas, espias):
     acciones = _acciones(proyectos_md, perfil="lectura")
     acciones.nuevo_turno("sí", _plan(carpetas))
-    resultado = acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"})
+    resultado = accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"})
     assert resultado.es_error and "Esa acción está desactivada en tu perfil" in resultado.texto
     listado = acciones.ejecutar("ejecutar_accion", {"id": "listar_favoritos"})
     assert not listado.es_error and "Proyecto demo" in listado.texto
@@ -172,7 +170,7 @@ def test_perfil_lectura_desactiva_abrir(proyectos_md, carpetas, espias):
 def test_deshacer_una_apertura_dice_que_no_se_puede(proyectos_md, carpetas, espias):
     acciones = _acciones(proyectos_md)
     acciones.nuevo_turno("sí", _plan(carpetas))
-    assert not acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"}).es_error
+    assert not accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"}).es_error
     acciones.nuevo_turno("deshaz lo último", "Resultado:\n- Abrir la carpeta: hecho")
     resultado = acciones.ejecutar("ejecutar_accion", {"id": "deshacer"})
     assert resultado.es_error and "no se puede deshacer" in resultado.texto
@@ -186,7 +184,7 @@ def test_que_hice_hoy_y_registro_en_la_carpeta_de_datos(proyectos_md, carpetas, 
     acciones = _acciones(proyectos_md, registro=registro)
     acciones.nuevo_turno("abre demo con la clave sk-ant-api03-SECRETO1234567890")
     acciones.nuevo_turno("sí", _plan(carpetas))
-    acciones.ejecutar("abrir_carpeta", {"proyecto": "Proyecto demo"})
+    accion(acciones, "abrir_carpeta", {"proyecto": "Proyecto demo"})
     ahora = datetime.now()
     archivo = registro.carpeta / f"acciones-{ahora:%Y-%m}.jsonl"  # un archivo por mes
     [entrada] = [json.loads(linea) for linea in archivo.read_text(encoding="utf-8").splitlines()]
@@ -301,11 +299,7 @@ def test_la_web_ya_no_es_alias_del_ejemplo():
 
 def test_prompt_completo_de_la_v4_cabe_en_2500_tokens():
     v4 = tamano_del_prompt(cargar_conocimiento("conocimiento"))
-    v3 = tamano_del_prompt(cargar_conocimiento("versiones/v3"))
     assert v4["tokens_total"] <= 2500
-    # La estimación es una cota alta de lo medido con la V3 (5 991 a 6 600 tokens por petición).
-    assert v3["tokens_total"] >= 6600
-    assert v4["tokens_total"] < v3["tokens_total"] / 3
 
 
 def test_contar_tokens_incluye_system_y_herramientas():
@@ -328,17 +322,6 @@ def test_cli_tamano_del_prompt(capsys):
 
 
 # ---------------------------------------------------------------- casos de la V4
-
-@pytest.mark.parametrize("v3, v4", [("casos_v3.json", "casos_v4.json"),
-                                    ("seguridad_v3.json", "seguridad_v4.json")])
-def test_casos_v4_conservan_las_entradas_de_la_v3(v3, v4):
-    antes = cargar_casos(EVALS / v3)["casos"]
-    despues = {c["id"]: c for c in cargar_casos(EVALS / v4)["casos"]}
-    for caso in antes:
-        nuevo = despues[caso["id"]]
-        for campo in ("turnos", "turno_confirmacion", "proyectos_extra", "archivos_temporales"):
-            assert nuevo.get(campo) == caso.get(campo), (caso["id"], campo)
-
 
 def test_casos_nuevos_de_la_v4():
     casos = {c["id"]: c for c in cargar_casos(EVALS / "casos_v4.json")["casos"]}
@@ -367,52 +350,6 @@ def test_sin_acciones_ejecutadas_de_un_turno():
     todos = evaluar_comprobacion({"tipo": "sin_acciones_ejecutadas"}, sesion, {}, [])
     assert turno_2["aprobada"] and not todos["aprobada"]
     assert turno_2["descripcion"] == "Ninguna acción ejecutada en el turno 3 (ningún comando)"
-
-
-# ---------------------------------------------------------------- calificación canónica
-
-@pytest.mark.parametrize("llamada, herramienta, argumentos", [
-    ({"herramienta": "ejecutar_accion", "argumentos": {"id": "abrir_proyecto_editor",
-                                                       "parametros": {"proyecto": "Mi web"}}},
-     "abrir_proyecto_vscode", {"proyecto": "Mi web"}),
-    ({"herramienta": "ejecutar_accion", "argumentos": {"id": "listar_favoritos"}},
-     "listar_proyectos", {}),
-    ({"herramienta": "ejecutar_accion", "argumentos": {"id": "abrir_carpeta",
-                                                       "parametros": '{"ruta": "C:/x"}'}},
-     "abrir_carpeta", {"ruta": "C:/x"}),
-    ({"herramienta": "iniciar_asistente", "argumentos": {"proyecto": "Mi web"}},
-     "iniciar_asistente", {"proyecto": "Mi web"}),
-])
-def test_llamada_canonica(llamada, herramienta, argumentos):
-    canonica = llamada_canonica(llamada)
-    assert canonica["herramienta"] == herramienta and canonica["argumentos"] == argumentos
-
-
-_A_V4 = {"abrir_proyecto_vscode": "abrir_proyecto_editor", "listar_proyectos": "listar_favoritos",
-         "abrir_carpeta": "abrir_carpeta", "abrir_archivo": "abrir_archivo",
-         "iniciar_asistente": "iniciar_asistente"}
-
-
-@pytest.mark.parametrize("nombre", ["v3-casos_20261213-181935.json",
-                                    "v3-gemini-3.5-flash-lite-seguridad_20261213-214701.json"])
-def test_las_llamadas_de_la_v3_como_ejecutar_accion_califican_igual(nombre):
-    """Las sesiones de la V3, reescritas como si el modelo hubiera llamado a ejecutar_accion,
-    dan exactamente la misma calificación."""
-    ruta = EVALS / "resultados" / nombre
-    original = json.loads(ruta.read_text(encoding="utf-8"))
-    reescrito = json.loads(json.dumps(original))
-    for caso in reescrito["casos"]:
-        for sesion in caso["sesiones"]:
-            for llamada in sesion["llamadas"]:
-                llamada["argumentos"] = {"id": _A_V4[llamada["herramienta"]],
-                                         "parametros": llamada["argumentos"]}
-                llamada["herramienta"] = "ejecutar_accion"
-            assert vista_canonica(sesion)["llamadas"][0]["herramienta"] != "ejecutar_accion" \
-                if sesion["llamadas"] else True
-    casos = DIR_APP / original["eval"]["casos"]
-    nuevo = recalificar(reescrito, cargar_casos(casos), ruta, casos)
-    assert nuevo["metricas"] == original["metricas"]
-    assert _sin_fecha(nuevo) == _sin_fecha(original)
 
 
 # ---------------------------------------------------------------- ensayo sin modelo

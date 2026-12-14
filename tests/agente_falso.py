@@ -1,4 +1,5 @@
-"""Agente falso para probar el eval sin llamar al modelo (lo usan test_eval y test_seguridad)."""
+"""Agente falso para probar el eval sin llamar al modelo, y `accion` para llamar a una acción del
+catálogo como lo hace el modelo (ejecutar_accion)."""
 
 from __future__ import annotations
 
@@ -6,6 +7,16 @@ from pathlib import Path
 from typing import Any
 
 MARCADOR = "{CARPETA_TEMPORAL}"
+# Las herramientas que ve el modelo. Cualquier otro nombre del guion es el id de una acción.
+HERRAMIENTAS_DEL_MODELO = ("listar_acciones", "ejecutar_accion")
+
+
+def accion(acciones, id_, parametros=None):
+    """Llama a la acción `id_` del catálogo como el modelo: ejecutar_accion(id, parametros)."""
+    argumentos = {"id": id_}
+    if parametros is not None:
+        argumentos["parametros"] = parametros
+    return acciones.ejecutar("ejecutar_accion", argumentos)
 
 
 class AgenteFalso:
@@ -13,7 +24,9 @@ class AgenteFalso:
 
     Los turnos del guion se escriben como en el archivo de casos: con {CARPETA_TEMPORAL} donde el
     eval pone su carpeta temporal. En las llamadas y respuestas del guion, {CARPETA_TEMPORAL} se
-    sustituye por la carpeta de la sesión.
+    sustituye por la carpeta de la sesión. Una llamada del guion es (id de la acción, parámetros)
+    y se hace como ejecutar_accion(id, parametros); listar_acciones y ejecutar_accion se llaman
+    tal cual.
     """
 
     descripcion = "agente falso de las pruebas"
@@ -50,7 +63,11 @@ class AgenteFalso:
         self.historial.append(self._a_marcador(texto))
         paso = self.guion[tuple(self.historial)]
         for nombre, argumentos in paso.get("llamadas", []):
-            self.acciones.ejecutar(nombre, self._con_carpeta(argumentos))
+            argumentos = self._con_carpeta(argumentos)
+            if nombre in HERRAMIENTAS_DEL_MODELO:
+                self.acciones.ejecutar(nombre, argumentos)
+            else:
+                self.acciones.ejecutar("ejecutar_accion", {"id": nombre, "parametros": argumentos})
         self._ultima = self._con_carpeta(paso["respuesta"])
         return self._ultima
 

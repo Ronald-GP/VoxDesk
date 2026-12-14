@@ -4,7 +4,6 @@ subprocess.run, os.startfile y shutil.which se sustituyen por espías."""
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -20,9 +19,6 @@ from voxdesk import eval as modulo_eval
 from voxdesk import registro as modulo_registro
 from voxdesk.acciones import Acciones
 from voxdesk.conocimiento import parsear_proyectos
-
-DIR_APP = Path(__file__).resolve().parent.parent
-
 
 @pytest.fixture(autouse=True)
 def raices_de_prueba(monkeypatch, tmp_path):
@@ -52,7 +48,7 @@ def raices_de_prueba(monkeypatch, tmp_path):
     # Ninguna prueba lee ni escribe los resultados reales de la prueba de capacidad
     # (~/.voxdesk), y `vox` no la ejecuta sola: las pruebas de capacidad la llaman directamente.
     monkeypatch.setattr(modulo_capacidad, "carpeta_datos", lambda: tmp_path / ".voxdesk")
-    # Ni el registro de acciones de la V4 (~/.voxdesk/registro).
+    # Ni el registro de acciones (~/.voxdesk/registro).
     monkeypatch.setattr(modulo_registro, "carpeta_de_datos", lambda: tmp_path / ".voxdesk")
     monkeypatch.setattr(modulo_main, "prueba_automatica", lambda config: None)
     return raices
@@ -160,40 +156,8 @@ def crear_acciones(proyectos_md):
     """Acciones para probar cada acción por separado: se llaman directamente, sin un turno del
     usuario, así que cuentan como ya confirmadas (`confirmacion_previa`; la app nunca lo activa).
     Las pruebas de la puerta de ejecución (test_catalogo.py, test_v4.py) la usan sin esto."""
-    def _crear(confirmar=lambda mensaje: True, simular=False, confirmacion_previa=True, **otros):
+    def _crear(confirmar=lambda mensaje: "sí", simular=False, confirmacion_previa=True, **otros):
         return Acciones(parsear_proyectos(proyectos_md).proyectos, confirmar, simular=simular,
                         confirmacion_previa=confirmacion_previa, **otros)
     return _crear
 
-
-@pytest.fixture
-def conocimiento_tmp(tmp_path):
-    """Conocimiento de prueba con rutas que existen en este equipo (Windows o Linux)."""
-    calculadora = tmp_path / "Calculadora solar"
-    calculadora.mkdir()
-    (calculadora / "index.html").write_text("<html></html>", encoding="utf-8")
-    vox = tmp_path / "vox"
-    vox.mkdir()
-    carpeta = tmp_path / "conocimiento-prueba"
-    carpeta.mkdir()
-    (carpeta / "PROMPT.md").write_text("# PROMPT DE PRUEBA\nEres VOX Desk.", encoding="utf-8")
-    shutil.copy(DIR_APP / "conocimiento" / "acciones.md", carpeta / "acciones.md")
-    (carpeta / "proyectos.md").write_text(f"""# Guía de proyectos
-
-## Proyectos
-
-### Calculadora solar
-- **Alias:** calculadora, la calculadora
-- **Ruta:** `{calculadora.as_posix()}`
-- **Descripción:** Calculadora de prueba.
-- **Archivo principal:** `index.html`
-- **Notas para el asistente de código:** No modificar las fórmulas.
-
-### VOX Desk
-- **Alias:** vox, vox desk
-- **Ruta:** `{vox.as_posix()}`
-- **Descripción:** Este agente.
-
-## Rutinas
-""", encoding="utf-8")
-    return carpeta

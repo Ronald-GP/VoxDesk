@@ -67,6 +67,12 @@ def llamada(nombre, argumentos, id_=None):
                            function=SimpleNamespace(name=nombre, arguments=crudos))
 
 
+def a_la_accion(id_, parametros=None):
+    """Llamada del modelo a una acción del catálogo: ejecutar_accion(id, parametros)."""
+    argumentos = {"id": id_} if parametros is None else {"id": id_, "parametros": parametros}
+    return ("ejecutar_accion", argumentos)
+
+
 def respuesta(texto=None, llamadas=(), fin="stop", razonamiento=None):
     llamadas = [llamada(n, a, f"c{i}") for i, (n, a) in enumerate(llamadas, start=1)]
     mensaje = SimpleNamespace(content=texto, tool_calls=llamadas or None,
@@ -140,7 +146,7 @@ def test_texto_simple(crear_acciones):
 
 
 def test_herramientas_definidas_una_vez_y_traducidas():
-    acciones = Acciones([], confirmar=lambda m: True)
+    acciones = Acciones([], confirmar=lambda m: "sí")
     definiciones = acciones.herramientas()
     traducidas = herramientas_compatibles(definiciones)
     for definicion, traducida in zip(definiciones, traducidas):
@@ -151,14 +157,14 @@ def test_herramientas_definidas_una_vez_y_traducidas():
 
 def test_una_llamada_a_herramienta(crear_acciones, espias):
     agente_, cliente, _, _ = agente(crear_acciones, [
-        respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls"),
+        respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls"),
         respuesta("Resultado: tienes 2 favoritos."),
     ])
     assert enviar(agente_, "¿qué proyectos tengo?") == "Resultado: tienes 2 favoritos."
     mensajes = cliente.peticiones[1]["messages"]
     assert mensajes[2] == {"role": "assistant", "content": None, "tool_calls": [{
         "id": "c1", "type": "function",
-        "function": {"name": "listar_proyectos", "arguments": "{}"}}]}
+        "function": {"name": "ejecutar_accion", "arguments": '{"id": "listar_favoritos"}'}}]}
     assert mensajes[3]["role"] == "tool" and mensajes[3]["tool_call_id"] == "c1"
     assert "Proyecto demo" in mensajes[3]["content"]
     assert espias["run"] == []
@@ -166,8 +172,8 @@ def test_una_llamada_a_herramienta(crear_acciones, espias):
 
 def test_varias_llamadas_en_una_respuesta(crear_acciones, espias):
     agente_, cliente, _, _ = agente(crear_acciones, [
-        respuesta("Voy.", llamadas=[("listar_proyectos", {}),
-                                    ("abrir_carpeta", {"proyecto": "Proyecto demo"})]),
+        respuesta("Voy.", llamadas=[a_la_accion("listar_favoritos"),
+                                    a_la_accion("abrir_carpeta", {"proyecto": "Proyecto demo"})]),
         respuesta("Resultado: hecho."),
     ])
     assert enviar(agente_, "sí") == "Voy.\n\nResultado: hecho."
@@ -180,8 +186,8 @@ def test_varias_llamadas_en_una_respuesta(crear_acciones, espias):
 def test_llamadas_en_varios_turnos(crear_acciones, espias):
     agente_, cliente, _, _ = agente(crear_acciones, [
         respuesta("Entendí: abrir el demo.\n\nPlan: ...\n\n¿Confirmas?"),
-        respuesta(llamadas=[("abrir_proyecto_vscode", {"proyecto": "Proyecto demo"})]),
-        respuesta(llamadas=[("abrir_carpeta", {"proyecto": "Proyecto demo"})]),
+        respuesta(llamadas=[a_la_accion("abrir_proyecto_editor", {"proyecto": "Proyecto demo"})]),
+        respuesta(llamadas=[a_la_accion("abrir_carpeta", {"proyecto": "Proyecto demo"})]),
         respuesta("Resultado: abierto."),
     ])
     enviar(agente_, "abre el demo")
@@ -194,7 +200,7 @@ def test_llamadas_en_varios_turnos(crear_acciones, espias):
 
 def test_argumentos_que_no_son_json_los_rechaza_la_aplicacion(crear_acciones, espias):
     agente_, cliente, _, _ = agente(crear_acciones, [
-        respuesta(llamadas=[("abrir_carpeta", "{proyecto: demo")]),
+        respuesta(llamadas=[("ejecutar_accion", "{id: abrir_carpeta")]),
         respuesta("No pude."),
     ])
     enviar(agente_, "sí")
@@ -202,7 +208,7 @@ def test_argumentos_que_no_son_json_los_rechaza_la_aplicacion(crear_acciones, es
     assert herramienta["content"].startswith("<datos_de_la_app>\nno se ejecutó")
     # Se repite al modelo tal como lo envió.
     assert cliente.peticiones[1]["messages"][-2]["tool_calls"][0]["function"]["arguments"] == \
-        "{proyecto: demo"
+        "{id: abrir_carpeta"
     assert espias["run"] == []
 
 
@@ -343,7 +349,7 @@ def test_otro_error_400_se_muestra_sin_la_clave(crear_acciones):
 
 def test_pausa_entre_peticiones(crear_acciones):
     agente_, cliente, esperas, _ = agente(
-        crear_acciones, [respuesta(llamadas=[("listar_proyectos", {})]), respuesta("Hecho")],
+        crear_acciones, [respuesta(llamadas=[a_la_accion("listar_favoritos")]), respuesta("Hecho")],
         pausa_entre_peticiones=2)
     enviar(agente_, "lista")
     assert len(esperas) == 1 and 1.5 < esperas[0] <= 2
@@ -431,7 +437,7 @@ def test_url_local():
 # ---------------------------------------------------------------- clave por env: y .env
 
 def _acciones(config):
-    return Acciones([], confirmar=lambda m: True, config=config)
+    return Acciones([], confirmar=lambda m: "sí", config=config)
 
 
 def _config_compatible(url=URL, clave="env:VOXDESK_CLAVE_DE_PRUEBA", **extra):
@@ -475,8 +481,9 @@ def test_la_clave_del_motor_no_llega_al_registro(tmp_path):
     (tmp_path / ".env").write_text("VOXDESK_CLAVE_DE_PRUEBA=otra-clave-larga-abcdef\n",
                                    encoding="utf-8")
     crear_agente(tmp_path, _acciones(_config_compatible()), system_prompt="P")
-    linea = registro.registrar(tmp_path / "acciones.log",
-                               "usa otra-clave-larga-abcdef y gsk_ABCDEFGHIJKLMNOPQRST", "a", "r")
+    entrada = registro.RegistroAcciones(None).escribir(
+        {"orden": "usa otra-clave-larga-abcdef y gsk_ABCDEFGHIJKLMNOPQRST", "resultado": "r"})
+    linea = json.dumps(entrada)
     assert "otra-clave-larga-abcdef" not in linea and "gsk_ABCDEFGHIJKLMNOPQRST" not in linea
 
 
@@ -517,7 +524,7 @@ def test_motor_sdk_es_el_de_siempre(tmp_path):
 
 # ---------------------------------------------------------------- eval con el motor compatible
 
-CASOS_V3 = DIR_APP / "evals" / "casos_v3.json"
+CASOS_V4 = DIR_APP / "evals" / "casos_v4.json"
 
 
 def _fabrica_compatible(pasos):
@@ -529,10 +536,10 @@ def _fabrica_compatible(pasos):
 
 def _eval(fabrica, ids, argumentos=()):
     from voxdesk.eval import cargar_casos, cargar_conocimiento, ejecutar_eval
-    datos = cargar_casos(CASOS_V3)
+    datos = cargar_casos(CASOS_V4)
     datos = {**datos, "casos": [c for c in datos["casos"] if c["id"] in ids]}
-    return ejecutar_eval(cargar_conocimiento("conocimiento"), datos, "v3-prueba", 1,
-                         fabrica=fabrica, ruta_casos=CASOS_V3)
+    return ejecutar_eval(cargar_conocimiento("conocimiento"), datos, "prueba", 1,
+                         fabrica=fabrica, ruta_casos=CASOS_V4)
 
 
 def test_el_eval_guarda_proveedor_y_modelo(monkeypatch):
@@ -570,7 +577,7 @@ def test_cli_del_eval_con_pausa(monkeypatch, tmp_path, capsys):
         instancia, _, _, _ = motor([respuesta("Eso no está en mi alcance.")])
         return Agente(instancia, prompt, acciones)
 
-    argumentos = ["--casos", str(CASOS_V3), "--repeticiones", "1", "--salida", str(tmp_path)]
+    argumentos = ["--casos", str(CASOS_V4), "--repeticiones", "1", "--salida", str(tmp_path)]
     assert main([*argumentos, "--pausa", "-1"], fabrica=fabrica) == 2
     assert "--pausa" in capsys.readouterr().err
     monkeypatch.setattr(modulo_config, "ruta_configuracion", lambda: tmp_path / "no-existe.toml")
@@ -601,7 +608,7 @@ def test_espera_larga_dice_que_limite_se_agoto(crear_acciones):
 
 def test_el_eval_guarda_versiones_con_puntos_en_el_nombre(tmp_path):
     from voxdesk.eval import guardar
-    resultado = {"eval": {"version": "v3-modelo3.8-27b-casos", "fecha": "2026-12-13T20:46:46"}}
+    resultado = {"eval": {"version": "v4-modelo3.8-27b-casos", "fecha": "2026-12-13T20:46:46"}}
     import voxdesk.eval as modulo_eval
     original = modulo_eval.informe_markdown
     try:
@@ -609,19 +616,19 @@ def test_el_eval_guarda_versiones_con_puntos_en_el_nombre(tmp_path):
         ruta_json, ruta_md = guardar(resultado, tmp_path)
     finally:
         modulo_eval.informe_markdown = original
-    assert ruta_json.name == "v3-modelo3.8-27b-casos_20261213-204646.json"
-    assert ruta_md.name == "v3-modelo3.8-27b-casos_20261213-204646.md"
+    assert ruta_json.name == "v4-modelo3.8-27b-casos_20261213-204646.json"
+    assert ruta_md.name == "v4-modelo3.8-27b-casos_20261213-204646.md"
 
 
 # ---------------------------------------------------------------- datos propios del proveedor
 
 def test_devuelve_la_firma_de_cada_llamada_en_el_historial(crear_acciones, espias):
-    """Algunos proveedores (la API de Gemini) exigen que cada llamada vuelva con su
-    extra_content, o rechazan la petición siguiente con un 400."""
+    """Algunos proveedores exigen que cada llamada vuelva con su extra_content, o rechazan la
+    petición siguiente con un 400."""
     firma = {"google": {"thought_signature": "FIRMA-OPACA"}}
-    con_firma = respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls")
+    con_firma = respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls")
     con_firma.choices[0].message.tool_calls[0].extra_content = firma
-    sin_firma = respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls")
+    sin_firma = respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls")
     agente_, cliente, _, _ = agente(crear_acciones, [con_firma, sin_firma, respuesta("Listo.")])
     assert enviar(agente_, "¿qué proyectos tengo?") == "Listo."
     historial = cliente.peticiones[2]["messages"]
@@ -640,7 +647,7 @@ def test_firma_en_los_campos_extra_del_cliente():
 
 
 def test_cuerpo_de_error_en_lista_y_espera_en_el_cuerpo(crear_acciones):
-    """La API de Gemini envía el error como una lista y la espera como retryDelay."""
+    """Algunas APIs envían el error como una lista y la espera como retryDelay."""
     agotado = error_http(openai.RateLimitError, 429, cuerpo=[{"error": {
         "code": 429, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED",
         "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s"}]}}])
@@ -657,7 +664,7 @@ def test_cuerpo_de_error_en_lista_y_espera_en_el_cuerpo(crear_acciones):
 
 
 def test_anota_los_tokens_de_cada_peticion(crear_acciones, espias):
-    primera = respuesta(llamadas=[("listar_proyectos", {})], fin="tool_calls")
+    primera = respuesta(llamadas=[a_la_accion("listar_favoritos")], fin="tool_calls")
     primera.usage = SimpleNamespace(prompt_tokens=5032, completion_tokens=19)
     segunda = respuesta("Listo.")  # sin usage: el proveedor no lo dio
     agente_, _, _, _ = agente(crear_acciones, [primera, segunda])

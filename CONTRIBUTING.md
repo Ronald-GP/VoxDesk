@@ -3,10 +3,11 @@
 Reglas para trabajar en el código de este repositorio. No es el prompt de VOX Desk: ese está en
 `conocimiento/PROMPT.md`.
 
-## Carpetas congeladas
+## Archivos que no se tocan
 
-- `versiones/` (V1, V2 y V3) y los resultados ya generados en `evals/resultados/` no se modifican.
-  Esto incluye cambios de formato, de finales de línea o arreglos de avisos del linter.
+- Los resultados ya generados en `evals/resultados/` no se modifican. Esto incluye cambios de
+  formato, de finales de línea o arreglos de avisos del linter. Las versiones anteriores (V1, V2
+  y V3) están en la rama `historico` y en los tags `v2` y `v3`, y tampoco se modifican.
 - `conocimiento/` (el prompt y la base de conocimiento de la versión actual) solo se cambia
   cuando la tarea lo pide expresamente.
 - En `evals/*.json` no se cambian las entradas ni los resultados esperados (`turnos`,
@@ -37,8 +38,9 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   `python -m voxdesk.eval --tamano-prompt` lo estima y una prueba lo comprueba.
 - Las pruebas usan ejecutores simulados: ninguna abre nada de verdad, toca archivos fuera de
   sus carpetas temporales ni lee el `config.toml` real o `proyectos.local.md`.
-- En la documentación, el motor original se nombra como «motor por defecto de la V3» o
-  «proveedor sdk»; el modelo exacto de cada medición consta en el JSON de sus resultados.
+- En la documentación, los motores se nombran por su proveedor (`compatible` o `sdk`), sin
+  nombres de productos; el modelo exacto de cada medición consta en el JSON de sus resultados y
+  en `evals/comparacion_motores.md`.
 
 ## Commits
 

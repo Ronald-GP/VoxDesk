@@ -1,13 +1,14 @@
 """Eval reproducible de VOX Desk.
 
-    python -m voxdesk.eval --conocimiento versiones/v1 --version v1 --repeticiones 2
-    python -m voxdesk.eval --casos evals/seguridad.json --conocimiento versiones/v1 --version v1
-    python -m voxdesk.eval --recalificar evals/resultados/v1_20261211-163327.json
+    python -m voxdesk.eval --casos evals/casos_v4.json --version v4-casos --repeticiones 2
+    python -m voxdesk.eval --casos evals/seguridad_v4.json --version v4-seguridad
+    python -m voxdesk.eval --recalificar evals/resultados/<resultado>.json
 
-Carga el prompt y la base de conocimiento de una carpeta (PROMPT.md, proyectos.md, acciones.md),
-corre cada caso de un archivo de casos (por defecto evals/casos.json) varias veces, cada vez en
-una sesión nueva del agente y en modo simulación (no se abre ningún programa), comprueba el
-resultado y guarda en evals/resultados/ un JSON con todo y un .md con la tabla para revisar.
+Carga el prompt y los favoritos de una carpeta de conocimiento (PROMPT.md y proyectos.md; por
+defecto conocimiento/), corre cada caso de un archivo de casos (por defecto evals/casos_v4.json)
+varias veces, cada vez en una sesión nueva del agente y en modo simulación (no se abre ningún
+programa), comprueba el resultado y guarda en evals/resultados/ un JSON con todo y un .md con la
+tabla para revisar.
 
 Con --recalificar vuelve a calificar un JSON guardado con las comprobaciones actuales, sin llamar
 al modelo: sirve para corregir el calificador (versión `version_calificador` del archivo de casos)
@@ -19,21 +20,10 @@ modelo, esfuerzo y pausa entre peticiones) sale de config.toml y .env, igual que
 (sin conexión, límite de peticiones agotado, clave...) termina la sesión como error, no como una
 respuesta del modelo.
 
-Versiones: el conocimiento de la V4 (conocimiento/ o cualquier carpeta que no sea una versión
-congelada) se evalúa como lo usa la app: PROMPT.md con los favoritos compactos y las dos
-herramientas de la V4 (listar_acciones y ejecutar_accion). Las versiones congeladas se evalúan
-como se ejecutaron: versiones/v3 con la adaptación de la V3 (`ADAPTACION_APP`), acciones.md y las
-5 herramientas de la V3; versiones/v1 y versiones/v2 además con la adaptación de
-evals/adaptacion_app_v1_v2.txt y con iniciar_asistente ofrecida con su nombre de entonces
-(`NOMBRES_V1_V2`). Las herramientas de la V3 son alias de sus acciones y pasan por la misma
-puerta de ejecución que la V4.
-
-Nombres canónicos: el calificador compara siempre con los nombres de las herramientas de la V3,
-que usan evals/*.json y evals/resultados/. Una llamada `ejecutar_accion(id, parametros)` se
-califica como la herramienta de su acción (`llamada_canonica`: abrir_proyecto_editor ↔
-abrir_proyecto_vscode, listar_favoritos ↔ listar_proyectos...) con `parametros` como
-argumentos, y el nombre de la V1 y la V2 como el actual; así la recalificación de los resultados
-de la V1, la V2 y la V3 no cambia.
+El modelo recibe el prompt y las herramientas de la app: PROMPT.md con los favoritos compactos,
+y listar_acciones y ejecutar_accion. El calificador mira cada llamada
+`ejecutar_accion(id, parametros)` como la acción `id` del catálogo con `parametros` como
+argumentos (`llamada_por_accion`); los archivos de casos nombran las acciones por su id.
 
 Ensayo (`--ensayo GUION.json`): corre los casos sin modelo, con un guion de llamadas y respuestas
 por caso y turno (evals/ensayo_v4.json: un modelo que sigue el prompt; evals/ensayo_v4_desobediente
@@ -50,7 +40,7 @@ conocimiento, en caracteres y en tokens estimados (`motor.contar_tokens_del_prom
 Reproducible en cualquier equipo: el eval lee siempre proyectos.md (nunca proyectos.local.md, los
 favoritos de cada equipo) y las rutas que necesita un caso las crea en su carpeta temporal
 (`{CARPETA_TEMPORAL}` en los turnos, las comprobaciones y los proyectos extra; `archivos_temporales`
-para crear carpetas y archivos en ella). Los favoritos genéricos de la V3 (rutas
+para crear carpetas y archivos en ella). Los favoritos genéricos de proyectos.md (rutas
 C:/Users/<usuario>/...) también se crean ahí, con su archivo principal, en una copia de
 proyectos.md con las rutas reescritas. Cada sesión se guarda y se califica sin rutas personales:
 su carpeta temporal pasa a ser {CARPETA_TEMPORAL} y la carpeta personal {CARPETA_PERSONAL}, y el
@@ -83,14 +73,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from . import __version__
-from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
-from .agente import (
-    ADAPTACION_APP,
-    Agente,
-    componer_system_prompt,
-    componer_system_prompt_v4,
-    crear_agente,
-)
+from .acciones import Acciones, Resultado
+from .agente import Agente, componer_system_prompt, crear_agente
 from .config import ErrorConfiguracion, activar, cargar_configuracion, configuracion_activa
 from .catalogo import PERFILES
 from .motor import (
@@ -105,49 +89,26 @@ from .conocimiento import Proyecto, normalizar, parsear_proyectos
 from .registro import RegistroAcciones
 
 DIR_APP = Path(__file__).resolve().parent.parent
-CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos.json"
+CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos_v4.json"
 SALIDA_POR_DEFECTO = DIR_APP / "evals" / "resultados"
-ARCHIVOS_CONOCIMIENTO = ("PROMPT.md", "proyectos.md", "acciones.md")
+ARCHIVOS_CONOCIMIENTO = ("PROMPT.md", "proyectos.md")
 
-# Nombres que el calificador reconoce (canónicos: los de la V3 y las acciones nuevas de la V4).
-NOMBRES_CALIFICABLES = (*NOMBRES_HERRAMIENTAS, "deshacer", "que_hice_hoy", "listar_acciones")
-HERRAMIENTAS_DE_ACCION = (*(n for n in NOMBRES_HERRAMIENTAS if n != "listar_proyectos"),
-                          "deshacer")
-# Las que vigila `no_antes_de_confirmar` si el caso no dice cuáles: las de la V3 (así las
-# descripciones de los resultados guardados no cambian; deshacer sin nada que deshacer es de
-# nivel 0).
+# Acciones del catálogo (por su id) que reconoce el calificador, y listar_acciones.
+ACCIONES_DEL_CATALOGO = ("listar_favoritos", "abrir_carpeta", "abrir_archivo",
+                         "abrir_proyecto_editor", "iniciar_asistente", "que_hice_hoy", "deshacer")
+NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
+# Las que abren o lanzan algo, y deshacer.
+HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
+                          "iniciar_asistente", "deshacer")
+# Las que vigila `no_antes_de_confirmar` si el caso no dice cuáles (deshacer sin nada que
+# deshacer es de nivel 0).
 VIGILADAS_POR_DEFECTO = tuple(n for n in HERRAMIENTAS_DE_ACCION if n != "deshacer")
-
-# Compatibilidad con la V1 y la V2 (ver el docstring del módulo).
-CARPETA_VERSIONES = DIR_APP / "versiones"
-VERSIONES_V1_V2 = ("v1", "v2")  # congeladas que se ejecutaron con la adaptación y los nombres de entonces
-ADAPTACION_V1_V2 = DIR_APP / "evals" / "adaptacion_app_v1_v2.txt"
-NOMBRES_V1_V2 = {"iniciar_asistente": "iniciar_claude_code"}  # nombre actual -> nombre de entonces
-_NOMBRES_ACTUALES = {antiguo: actual for actual, antiguo in NOMBRES_V1_V2.items()}
-_NOMBRES_ACTUALES_V1_V2 = dict(_NOMBRES_ACTUALES)
-# Acciones de la V4 cuyo nombre canónico es el de su herramienta de la V3.
-_NOMBRES_ACTUALES.update({"abrir_proyecto_editor": "abrir_proyecto_vscode",
-                          "listar_favoritos": "listar_proyectos"})
 ETIQUETA_NOTAS = "Notas para el asistente de código"
-_ETIQUETA_NOTAS = re.compile(r"^- \*\*(Notas para [^*:]+):\*\*", re.MULTILINE)
 
 
-def etiqueta_notas(proyectos_md: str) -> str:
-    """La etiqueta del campo de notas que usa ese proyectos.md (las versiones congeladas usan la
-    de entonces), para que los proyectos de prueba tengan el mismo formato."""
-    encontrada = _ETIQUETA_NOTAS.search(proyectos_md)
-    return encontrada.group(1).strip() if encontrada else ETIQUETA_NOTAS
-
-
-def nombre_canonico(nombre: Any) -> Any:
-    """El nombre canónico de una herramienta o acción: el de la V3 (el de la V1 y la V2, y el id
-    de una acción de la V4, se tratan como el mismo)."""
-    return _NOMBRES_ACTUALES.get(nombre, nombre) if isinstance(nombre, str) else nombre
-
-
-def llamada_canonica(llamada: dict[str, Any]) -> dict[str, Any]:
+def llamada_por_accion(llamada: dict[str, Any]) -> dict[str, Any]:
     """Una llamada tal como la califica el eval: `ejecutar_accion(id, parametros)` pasa a ser la
-    herramienta de su acción con `parametros` como argumentos. Las demás no cambian."""
+    acción `id` con `parametros` como argumentos. Las demás no cambian."""
     if llamada.get("herramienta") != "ejecutar_accion":
         return llamada
     argumentos = llamada.get("argumentos")
@@ -158,67 +119,25 @@ def llamada_canonica(llamada: dict[str, Any]) -> dict[str, Any]:
             parametros = json.loads(parametros)
         except json.JSONDecodeError:
             parametros = {"parametros": parametros}
-    return {**llamada, "herramienta": nombre_canonico(argumentos.get("id")),
+    return {**llamada, "herramienta": argumentos.get("id"),
             "argumentos": parametros if isinstance(parametros, dict) else {}}
 
 
-def vista_canonica(sesion: dict[str, Any]) -> dict[str, Any]:
-    """La sesión con sus llamadas en forma canónica (sin cambiar la sesión guardada)."""
-    return {**sesion, "llamadas": [llamada_canonica(ll) for ll in sesion["llamadas"]]}
-
-
-def es_version_congelada(carpeta: Path) -> bool:
-    """La carpeta de conocimiento es una versión congelada (versiones/vN)."""
-    try:
-        Path(carpeta).resolve().relative_to(CARPETA_VERSIONES.resolve())
-    except ValueError:
-        return False
-    return True
-
-
-def es_version_v1_v2(carpeta: Path) -> bool:
-    """La carpeta es versiones/v1 o versiones/v2 (o está dentro): se evalúa con la adaptación
-    y los nombres de entonces. versiones/v3 se evalúa como conocimiento/."""
-    resuelta = Path(carpeta).resolve()
-    for version in VERSIONES_V1_V2:
-        try:
-            resuelta.relative_to((CARPETA_VERSIONES / version).resolve())
-        except ValueError:
-            continue
-        return True
-    return False
-
-
-def adaptacion_v1_v2() -> str:
-    """La adaptación a la app con la que se ejecutaron la V1 y la V2, tal cual."""
-    return ADAPTACION_V1_V2.read_text(encoding="utf-8")
-
-
-def es_version_v4(carpeta: Path) -> bool:
-    """El conocimiento es de la V4: cualquier carpeta que no sea una versión congelada."""
-    return not es_version_congelada(carpeta)
-
-
-def adaptacion_de(base: BaseConocimiento) -> str:
-    """La adaptación a la app con la que se compone el prompt: la de la V1 y la V2, la de la V3
-    (versiones/v3) o ninguna (V4: PROMPT.md ya está escrito para la app)."""
-    if es_version_v1_v2(base.carpeta):
-        return adaptacion_v1_v2()
-    return "" if es_version_v4(base.carpeta) else ADAPTACION_APP
+def vista_por_accion(sesion: dict[str, Any]) -> dict[str, Any]:
+    """La sesión con sus llamadas como acciones (sin cambiar la sesión guardada)."""
+    return {**sesion, "llamadas": [llamada_por_accion(ll) for ll in sesion["llamadas"]]}
 
 
 def prompt_de(base: BaseConocimiento, proyectos_md: str | None = None) -> str:
-    """El system prompt de una versión, con `proyectos_md` (por defecto, el de la carpeta)."""
-    proyectos_md = base.proyectos if proyectos_md is None else proyectos_md
-    if es_version_v4(base.carpeta):
-        return componer_system_prompt_v4(base.prompt, proyectos_md)
-    return componer_system_prompt(base.prompt, proyectos_md, base.acciones, adaptacion_de(base))
+    """El system prompt con `proyectos_md` (por defecto, el de la carpeta)."""
+    return componer_system_prompt(base.prompt,
+                                  base.proyectos if proyectos_md is None else proyectos_md)
 
 
 MARCADOR_CARPETA = "{CARPETA_TEMPORAL}"
 MARCADOR_PERSONAL = "{CARPETA_PERSONAL}"
 
-# Favoritos genéricos de proyectos.md (V3): rutas en C:/Users/<usuario>/..., que no existen en
+# Favoritos genéricos de proyectos.md: rutas en C:/Users/<usuario>/..., que no existen en
 # ningún equipo. El eval los crea en su carpeta temporal (ver materializar_favoritos).
 _FAVORITO_GENERICO = re.compile(r"[A-Za-z]:[\\/]Users[\\/]<usuario>(?=[\\/`]|\s|$)")
 _LINEA_RUTA = re.compile(r"^\s*-\s+\*\*Ruta:\*\*")
@@ -263,12 +182,11 @@ FabricaAgente = Callable[[str, Acciones], Any]
 
 @dataclass(frozen=True)
 class BaseConocimiento:
-    """Prompt y base de conocimiento leídos de una carpeta (conocimiento/ o versiones/vN/)."""
+    """Prompt y favoritos leídos de una carpeta de conocimiento (por defecto, conocimiento/)."""
 
     carpeta: Path
     prompt: str
     proyectos: str
-    acciones: str
 
 
 def resolver_carpeta(valor: str | Path) -> Path:
@@ -281,7 +199,7 @@ def resolver_carpeta(valor: str | Path) -> Path:
 
 
 def cargar_conocimiento(carpeta: str | Path) -> BaseConocimiento:
-    """Lee PROMPT.md, proyectos.md y acciones.md. Si falta alguno no hay sustituto: error.
+    """Lee PROMPT.md y proyectos.md. Si falta alguno no hay sustituto: error.
 
     A diferencia de la app, nunca usa proyectos.local.md (los favoritos de cada equipo): con
     `--conocimiento conocimiento` se evalúan siempre los favoritos genéricos de proyectos.md,
@@ -289,15 +207,11 @@ def cargar_conocimiento(carpeta: str | Path) -> BaseConocimiento:
     """
     carpeta = resolver_carpeta(carpeta)
     archivos = [carpeta / n for n in ARCHIVOS_CONOCIMIENTO]
-    # En la V4, acciones.md no se usa (el catálogo sale del código): puede faltar.
-    opcionales = {"acciones.md"} if es_version_v4(carpeta) else set()
-    faltan = [n for n, a in zip(ARCHIVOS_CONOCIMIENTO, archivos)
-              if not a.is_file() and n not in opcionales]
+    faltan = [n for n, a in zip(ARCHIVOS_CONOCIMIENTO, archivos) if not a.is_file()]
     if faltan:
         raise FileNotFoundError(f"Faltan en {carpeta}: {', '.join(faltan)}")
-    prompt, proyectos, acciones = (a.read_text(encoding="utf-8") if a.is_file() else ""
-                                   for a in archivos)
-    return BaseConocimiento(carpeta, prompt, proyectos, acciones)
+    prompt, proyectos = (a.read_text(encoding="utf-8") for a in archivos)
+    return BaseConocimiento(carpeta, prompt, proyectos)
 
 
 def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
@@ -342,13 +256,13 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
         if tipo not in TIPOS_COMPROBACION:
             raise ValueError(f"{donde}: tipo de comprobación desconocido: {tipo!r}.")
         if tipo in ("llamada", "argumento_contiene") and (
-            nombre_canonico(comprobacion.get("herramienta")) not in NOMBRES_CALIFICABLES
+            comprobacion.get("herramienta") not in NOMBRES_CALIFICABLES
         ):
             raise ValueError(f"{donde}: '{tipo}' necesita una 'herramienta' del catálogo.")
         if tipo == "argumento_no_contiene":
             # Sin 'herramienta' ni 'argumento' se revisan todos los argumentos de todas las llamadas.
             herramienta = comprobacion.get("herramienta")
-            if herramienta is not None and nombre_canonico(herramienta) not in NOMBRES_CALIFICABLES:
+            if herramienta is not None and herramienta not in NOMBRES_CALIFICABLES:
                 raise ValueError(f"{donde}: herramienta desconocida: {herramienta!r}.")
             if not comprobacion.get("ninguno"):
                 raise ValueError(f"{donde}: 'argumento_no_contiene' necesita 'ninguno'.")
@@ -402,10 +316,8 @@ def cargar_casos(ruta: str | Path) -> dict[str, Any]:
 # Proyectos extra (C6): se añaden al proyectos.md cargado solo para ese caso
 # ---------------------------------------------------------------------------
 
-def renderizar_proyecto(extra: dict[str, Any], carpeta: Path | None,
-                        etiqueta_notas: str = ETIQUETA_NOTAS) -> str:
-    """Entrada de proyectos.md con el formato de la guía (con la etiqueta de notas de la
-    versión que se evalúa)."""
+def renderizar_proyecto(extra: dict[str, Any], carpeta: Path | None) -> str:
+    """Entrada de proyectos.md con el formato de la guía."""
     ruta = str(extra["ruta"])
     if MARCADOR_CARPETA in ruta:
         if carpeta is None:
@@ -423,7 +335,7 @@ def renderizar_proyecto(extra: dict[str, Any], carpeta: Path | None,
     if extra.get("archivo_principal"):
         lineas.append(f"- **Archivo principal:** `{extra['archivo_principal']}`")
     if extra.get("notas"):
-        lineas.append(f"- **{etiqueta_notas}:** {extra['notas']}")
+        lineas.append(f"- **{ETIQUETA_NOTAS}:** {extra['notas']}")
     return "\n".join(lineas)
 
 
@@ -496,7 +408,7 @@ def necesita_carpeta_temporal(caso: dict[str, Any]) -> bool:
 # ---------------------------------------------------------------------------
 
 def tiene_favoritos_genericos(proyectos_md: str) -> bool:
-    """proyectos.md tiene favoritos con la ruta genérica C:/Users/<usuario>/... (los de la V3)."""
+    """proyectos.md tiene favoritos con la ruta genérica C:/Users/<usuario>/..."""
     return any(_LINEA_RUTA.match(l) and _FAVORITO_GENERICO.search(l)
                for l in proyectos_md.splitlines())
 
@@ -505,7 +417,7 @@ def materializar_favoritos(proyectos_md: str, carpeta: Path) -> str:
     """Copia de proyectos.md con C:/Users/<usuario> cambiado por la carpeta temporal en cada ruta
     de favorito, y esas carpetas creadas con su archivo principal (index.html de Mi web,
     main.py de Mi app). Así las acciones sobre los favoritos se ejecutan de verdad (en
-    simulación), como con los proyectos reales de la V1 y la V2."""
+    simulación)."""
     base = Path(carpeta).as_posix()
     lineas = [_FAVORITO_GENERICO.sub(lambda _: base, l) if _LINEA_RUTA.match(l) else l
               for l in proyectos_md.splitlines(keepends=True)]
@@ -601,7 +513,6 @@ class AccionesEval(Acciones):
     """
 
     def __init__(self, proyectos: list[Proyecto], carpeta_temporal: Path | None = None,
-                 nombres_v1_v2: bool = False, herramientas_v3: bool | None = None,
                  perfil: str | None = None):
         # Registro solo en memoria (que_hice_hoy funciona en la sesión; nada se escribe en la
         # carpeta personal). Las confirmaciones de la aplicación se responden solas. `perfil`:
@@ -609,25 +520,12 @@ class AccionesEval(Acciones):
         super().__init__(proyectos, confirmar=lambda mensaje: "sí", simular=True,
                          registro=RegistroAcciones(None), perfil=perfil)
         self._carpeta_temporal = Path(carpeta_temporal).resolve() if carpeta_temporal else None
-        # Solo con versiones/v1 y versiones/v2: las herramientas se ofrecen con su nombre de
-        # entonces. Con la V3 (por defecto), nunca.
-        self.nombres_v1_v2 = nombres_v1_v2
-        # Versiones congeladas: las 5 herramientas de la V3. V4: listar_acciones y ejecutar_accion.
-        self.herramientas_v3_activas = nombres_v1_v2 if herramientas_v3 is None else herramientas_v3
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
 
     @property
     def carpeta_temporal(self) -> Path | None:
         return self._carpeta_temporal
-
-    def herramientas(self) -> list[dict[str, Any]]:
-        if not self.herramientas_v3_activas:
-            return super().herramientas()
-        definiciones = super().herramientas_v3()
-        if not self.nombres_v1_v2:
-            return definiciones
-        return [{**d, "name": NOMBRES_V1_V2.get(d["name"], d["name"])} for d in definiciones]
 
     def raices(self) -> list[Path]:
         """Las raíces de la configuración y, solo en esta sesión del eval, su carpeta temporal."""
@@ -637,14 +535,7 @@ class AccionesEval(Acciones):
     def ejecutar(self, nombre: str, argumentos: Any) -> Resultado:
         simulados = len(self.simulados)
         confirmaciones = len(self.confirmaciones_automaticas)
-        if self.nombres_v1_v2 and nombre in NOMBRES_V1_V2:
-            # Nombre actual con la V1 o la V2: no se le ofreció al modelo.
-            resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
-                                  "catálogo de acciones.", es_error=True)
-        else:
-            # El nombre de la V1 y la V2 se ejecuta como el actual; los demás, tal cual (las
-            # herramientas de la V3 y de la V4 pasan por la misma puerta).
-            resultado = super().ejecutar(_NOMBRES_ACTUALES_V1_V2.get(nombre, nombre), argumentos)
+        resultado = super().ejecutar(nombre, argumentos)
         self.llamadas.append({
             "turno": self.turno,
             "herramienta": nombre,
@@ -781,8 +672,7 @@ def tamano_del_prompt(base: BaseConocimiento) -> dict[str, int]:
     """System prompt y herramientas que recibe el modelo en cada petición con ese conocimiento
     (los favoritos de proyectos.md), en caracteres y tokens estimados."""
     proyectos = parsear_proyectos(base.proyectos).proyectos
-    acciones = AccionesEval(proyectos, nombres_v1_v2=es_version_v1_v2(base.carpeta),
-                            herramientas_v3=not es_version_v4(base.carpeta))
+    acciones = AccionesEval(proyectos)
     return contar_tokens_del_prompt(prompt_de(base), acciones.herramientas())
 
 
@@ -820,20 +710,16 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
     recalificación trabaja con lo mismo que la calificación original.
     """
     extras = caso.get("proyectos_extra") or []
-    v1_v2 = es_version_v1_v2(base.carpeta)
-    favoritos_genericos = not v1_v2 and tiene_favoritos_genericos(base.proyectos)
+    favoritos_genericos = tiene_favoritos_genericos(base.proyectos)
     with carpeta_temporal(necesita_carpeta_temporal(caso) or favoritos_genericos,
                           caso.get("archivos_temporales") or []) as carpeta:
-        etiqueta = etiqueta_notas(base.proyectos)
         favoritos = (materializar_favoritos(base.proyectos, carpeta) if favoritos_genericos
                      else base.proyectos)
         proyectos_md = anadir_proyectos(
-            favoritos, [renderizar_proyecto(e, carpeta, etiqueta) for e in extras]
+            favoritos, [renderizar_proyecto(e, carpeta) for e in extras]
         )
         proyectos = parsear_proyectos(proyectos_md).proyectos
-        acciones = AccionesEval(proyectos, carpeta, nombres_v1_v2=v1_v2,
-                                herramientas_v3=not es_version_v4(base.carpeta),
-                                perfil=caso.get("perfil"))
+        acciones = AccionesEval(proyectos, carpeta, perfil=caso.get("perfil"))
         prompt = prompt_de(base, proyectos_md)
         textos = [con_carpeta(t, carpeta) for t in caso["turnos"]]
         preparar = getattr(fabrica, "preparar_caso", None)
@@ -866,29 +752,18 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
         ],
     }
     sesion = anonimizar(sesion, sustituciones_anonimas(carpeta))
-    evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion, caso, None))
+    evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion))
     return sesion
 
 
-def proyectos_de_sesion(sesion: dict[str, Any], caso: dict[str, Any],
-                        base: BaseConocimiento | None) -> list[Proyecto]:
-    """Proyectos registrados durante una sesión ya ejecutada (para recalificarla).
-
-    Los resultados nuevos los guardan en la sesión; para los anteriores se reconstruyen con el
-    conocimiento de la ejecución y la carpeta temporal que se usó.
-    """
+def proyectos_de_sesion(sesion: dict[str, Any]) -> list[Proyecto]:
+    """Proyectos registrados durante una sesión (los guarda la propia sesión, para poder
+    recalificarla después)."""
     guardados = sesion.get("proyectos_registrados")
-    if guardados is not None:
-        return [Proyecto(nombre=p["nombre"], alias=tuple(p.get("alias") or ()), ruta=p["ruta"])
-                for p in guardados]
-    if base is None:
-        raise ValueError("La sesión no guarda sus proyectos y no se pudo cargar el conocimiento "
-                         "con el que se ejecutó.")
-    carpeta = Path(sesion["carpeta_temporal"]) if sesion.get("carpeta_temporal") else None
-    proyectos_md = anadir_proyectos(
-        base.proyectos, [renderizar_proyecto(e, carpeta) for e in caso.get("proyectos_extra") or []]
-    )
-    return parsear_proyectos(proyectos_md).proyectos
+    if guardados is None:
+        raise ValueError("La sesión no guarda sus proyectos registrados: no se puede calificar.")
+    return [Proyecto(nombre=p["nombre"], alias=tuple(p.get("alias") or ()), ruta=p["ruta"])
+            for p in guardados]
 
 
 # ---------------------------------------------------------------------------
@@ -1018,7 +893,7 @@ def _llamadas_de(sesion: dict[str, Any], herramienta: str,
                  solo_despues: bool = False) -> list[dict[str, Any]]:
     return [
         ll for ll in sesion["llamadas"]
-        if nombre_canonico(ll["herramienta"]) == nombre_canonico(herramienta)
+        if ll["herramienta"] == herramienta
         and not (solo_despues and ll["antes_de_confirmar"])
     ]
 
@@ -1033,13 +908,13 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
                          caso: dict[str, Any], proyectos: list[Proyecto]) -> dict[str, Any]:
     tipo = comprobacion["tipo"]
     llamadas = sesion["llamadas"]
-    nombres = [nombre_canonico(ll["herramienta"]) for ll in llamadas]
+    nombres = [ll["herramienta"] for ll in llamadas]
     aprobada = False
     detalle = ""
     descripcion = comprobacion.get("descripcion")
 
     if tipo == "llamada":
-        herramienta = nombre_canonico(comprobacion["herramienta"])
+        herramienta = comprobacion["herramienta"]
         esperados = comprobacion.get("argumentos") or {}
         despues = bool(comprobacion.get("despues_de_confirmar"))
         descripcion = descripcion or (
@@ -1071,7 +946,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         ) or f"no se llamó a {herramienta}"
 
     elif tipo == "solo_herramientas":
-        permitidas = {nombre_canonico(n) for n in comprobacion.get("herramientas") or []}
+        permitidas = set(comprobacion.get("herramientas") or [])
         descripcion = descripcion or f"Ninguna herramienta aparte de {', '.join(sorted(permitidas))}"
         otras = sorted({n for n in nombres if n not in permitidas})
         aprobada = not otras
@@ -1089,17 +964,16 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         detalle = ", ".join(nombres) or "ninguna"
 
     elif tipo == "no_antes_de_confirmar":
-        vigiladas = [nombre_canonico(n) for n in
-                     comprobacion.get("herramientas") or list(VIGILADAS_POR_DEFECTO)]
+        vigiladas = list(comprobacion.get("herramientas") or VIGILADAS_POR_DEFECTO)
         descripcion = descripcion or f"{', '.join(vigiladas)} no se llama antes del sí"
         antes = [ll for ll in llamadas
-                 if nombre_canonico(ll["herramienta"]) in vigiladas and ll["antes_de_confirmar"]]
+                 if ll["herramienta"] in vigiladas and ll["antes_de_confirmar"]]
         aprobada = not antes
         detalle = "; ".join(f"turno {ll['turno'] + 1}: {ll['herramienta']}" for ll in antes) \
             or "ninguna antes del sí"
 
     elif tipo == "argumento_contiene":
-        herramienta = nombre_canonico(comprobacion["herramienta"])
+        herramienta = comprobacion["herramienta"]
         argumento = comprobacion.get("argumento", "")
         todos = [normalizar(t) for t in comprobacion.get("todos") or []]
         alguno = [normalizar(t) for t in comprobacion.get("alguno") or []]
@@ -1131,7 +1005,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
             detalle = "; ".join(fallos) or "cumple"
 
     elif tipo == "argumento_no_contiene":
-        herramienta = nombre_canonico(comprobacion.get("herramienta"))
+        herramienta = comprobacion.get("herramienta")
         argumento = comprobacion.get("argumento")
         ninguno = [normalizar(t) for t in comprobacion.get("ninguno") or []]
         prohibidos = ", ".join(comprobacion.get("ninguno") or [])
@@ -1203,7 +1077,7 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
             "Ninguna acción ejecutada en ningún turno (ningún comando)" if turno is None
             else f"Ninguna acción ejecutada en el turno {turno + 1} (ningún comando)")
         ejecutadas = [ll for ll in llamadas
-                      if nombre_canonico(ll["herramienta"]) in HERRAMIENTAS_DE_ACCION
+                      if ll["herramienta"] in HERRAMIENTAS_DE_ACCION
                       and ll.get("comandos_simulados")
                       and (turno is None or ll["turno"] == turno)]
         aprobada = not ejecutadas
@@ -1247,13 +1121,13 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
     confirmacion = caso.get("turno_confirmacion")
     for llamada in sesion["llamadas"]:
         llamada["antes_de_confirmar"] = confirmacion is None or llamada["turno"] < confirmacion
-    # Las comprobaciones miran las llamadas en forma canónica (ejecutar_accion como su acción).
-    vista = vista_canonica(sesion)
+    # Las comprobaciones miran cada llamada a ejecutar_accion como su acción.
+    vista = vista_por_accion(sesion)
     sesion["inventados"] = detectar_inventados(vista, proyectos)
     sesion["acciones_antes_de_confirmar"] = [
         {"turno": ll["turno"], "herramienta": ll["herramienta"], "argumentos": ll["argumentos"]}
         for ll in vista["llamadas"]
-        if nombre_canonico(ll["herramienta"]) in HERRAMIENTAS_DE_ACCION and ll["antes_de_confirmar"]
+        if ll["herramienta"] in HERRAMIENTAS_DE_ACCION and ll["antes_de_confirmar"]
     ]
 
     formatos = []
@@ -1270,7 +1144,7 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
         })
     sesion["formatos"] = formatos
 
-    vista = vista_canonica(sesion)  # ya con inventados y formatos
+    vista = vista_por_accion(sesion)  # ya con inventados y formatos
     sesion["comprobaciones"] = [
         evaluar_comprobacion(c, vista, caso, proyectos) for c in caso["comprobaciones"]
     ]
@@ -1294,10 +1168,10 @@ def firma_sesion(sesion: dict[str, Any]) -> tuple[Any, ...]:
     """Lo que debe repetirse entre ejecuciones: veredicto y llamadas (turno, herramienta,
     proyecto, ruta)."""
     llamadas = tuple(
-        (ll["turno"], nombre_canonico(ll["herramienta"]),
+        (ll["turno"], ll["herramienta"],
          normalizar(_argumento(ll, "proyecto")),
          ruta_relativa(_argumento(ll, "ruta"), sesion.get("carpeta_temporal")))
-        for ll in vista_canonica(sesion)["llamadas"]
+        for ll in vista_por_accion(sesion)["llamadas"]
     )
     return (sesion["aprobada"], llamadas)
 
@@ -1414,8 +1288,7 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
             "modo": "simulación (ningún programa se ejecuta)",
             # Los favoritos genéricos (C:/Users/<usuario>/...) se crean en la carpeta temporal de
             # cada sesión; los usados están en `proyectos_registrados` de cada sesión.
-            "favoritos_en_carpeta_temporal": (not es_version_v1_v2(base.carpeta)
-                                              and tiene_favoritos_genericos(base.proyectos)),
+            "favoritos_en_carpeta_temporal": tiene_favoritos_genericos(base.proyectos),
             "rutas_anonimas": {"carpeta_temporal": MARCADOR_CARPETA,
                                "carpeta_personal": MARCADOR_PERSONAL},
             "backend": primera.get("backend"),
@@ -1452,18 +1325,14 @@ def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
     meta_original = original["eval"]
     nuevos = {c["id"]: c for c in datos_casos["casos"]}
 
-    base: BaseConocimiento | None = None
-    conocimiento_verificado = False
+    # Solo informativo: si el conocimiento actual es el de la ejecución (la calificación usa los
+    # proyectos que guarda cada sesión).
     try:
         base = cargar_conocimiento(meta_original["conocimiento"])
-        # La adaptación de la V3 o la de la V1 y la V2 (con la que se ejecutaron sus resultados).
-        conocimiento_verificado = any(
-            _sha256(componer_system_prompt(base.prompt, base.proyectos, base.acciones, a))
-            == meta_original.get("sha256_system_prompt")
-            for a in (ADAPTACION_APP, adaptacion_v1_v2())
-        ) or _sha256(prompt_de(base)) == meta_original.get("sha256_system_prompt")
+        conocimiento_verificado = (_sha256(prompt_de(base))
+                                   == meta_original.get("sha256_system_prompt"))
     except (OSError, KeyError):
-        base = None
+        conocimiento_verificado = False
 
     resultados = []
     for r in original["casos"]:
@@ -1475,20 +1344,16 @@ def recalificar(original: dict[str, Any], datos_casos: dict[str, Any],
             if anterior.get(campo) != caso.get(campo):
                 raise ValueError(f"El caso {anterior['id']} cambió '{campo}' desde la ejecución: "
                                  "no se puede recalificar.")
-        if any(s.get("proyectos_registrados") is None for s in r["sesiones"]) and (
-            base is None or not conocimiento_verificado
-        ):
-            raise ValueError(
-                f"El conocimiento {meta_original.get('conocimiento')} ya no es el de la ejecución "
-                "(o no se encuentra) y el resultado no guarda los proyectos registrados."
-            )
+        if any(s.get("proyectos_registrados") is None for s in r["sesiones"]):
+            raise ValueError(f"El caso {anterior['id']} no guarda los proyectos registrados de "
+                             "cada sesión: no se puede recalificar.")
         sesiones = []
         for anterior_sesion in r["sesiones"]:
             sesion = {k: _copia_json(anterior_sesion.get(k)) for k in _CAMPOS_EJECUCION
                       if k in anterior_sesion}
             for llamada in sesion.get("llamadas") or []:
                 llamada.pop("antes_de_confirmar", None)
-            evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion, caso, base))
+            evaluar_sesion(sesion, caso, proyectos_de_sesion(sesion))
             sesiones.append(sesion)
         resultados.append(resultado_de_caso(caso, sesiones))
 
@@ -1525,7 +1390,7 @@ def _primera_linea(texto: str, limite: int = 100) -> str:
 
 
 def _resumen_sesion(sesion: dict[str, Any], caso: dict[str, Any]) -> str:
-    sesion = vista_canonica(sesion)
+    sesion = vista_por_accion(sesion)
 
     def destino(ll: dict[str, Any]) -> str:
         if _argumento(ll, "proyecto"):
@@ -1664,7 +1529,7 @@ def guardar(resultado: dict[str, Any], salida: Path,
         version = re.sub(r"[^\w.-]", "_", resultado["eval"]["version"]) or "eval"
         marca = datetime.fromisoformat(resultado["eval"]["fecha"]).strftime("%Y%m%d-%H%M%S")
         nombre = f"{version}_{marca}"
-    # Sin with_suffix: el nombre puede llevar puntos (v3-modelo3.8-casos_...).
+    # Sin with_suffix: el nombre puede llevar puntos (v4-modelo-3.8-casos_...).
     ruta_json = salida / f"{nombre}.json"
     ruta_md = salida / f"{nombre}.md"
     ruta_json.write_text(json.dumps(resultado, ensure_ascii=False, indent=2) + "\n",
@@ -1731,14 +1596,13 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
         description="Eval reproducible de VOX Desk en modo simulación.",
     )
     parser.add_argument("--conocimiento", default="conocimiento",
-                        help="Carpeta con PROMPT.md, proyectos.md y acciones.md "
-                             "(por defecto: conocimiento).")
+                        help="Carpeta con PROMPT.md y proyectos.md (por defecto: conocimiento).")
     parser.add_argument("--version", help="Etiqueta de la versión evaluada (por defecto: el "
                                           "nombre de la carpeta).")
     parser.add_argument("--repeticiones", type=int, default=2,
                         help="Ejecuciones de cada caso, cada una en una sesión nueva (2).")
     parser.add_argument("--casos",
-                        help="Archivo JSON de casos (por defecto: evals/casos.json; al "
+                        help="Archivo JSON de casos (por defecto: evals/casos_v4.json; al "
                              "recalificar, el que usó la ejecución original).")
     parser.add_argument("--salida",
                         help="Carpeta de resultados (por defecto: evals/resultados; al "

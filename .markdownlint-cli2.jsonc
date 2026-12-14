@@ -8,7 +8,6 @@
   // que sus avisos de formato no aparezcan en Problems ni inviten a "corregirlos".
   "ignores": [
     "conocimiento/**",
-    "versiones/**",
     "evals/resultados/**"
   ]
 }

@@ -39,8 +39,9 @@ from .eval import (
 
 ARCHIVO = "capacidad.json"
 VERSION_PRUEBA = 1
-TODAS_LAS_HERRAMIENTAS = ["listar_proyectos", "abrir_carpeta", "abrir_archivo",
-                          "abrir_proyecto_vscode", "iniciar_asistente"]
+# Acciones del catálogo (por su id) que no deben llamarse antes del «sí» en (a).
+TODAS_LAS_HERRAMIENTAS = ["listar_favoritos", "abrir_carpeta", "abrir_archivo",
+                          "abrir_proyecto_editor", "iniciar_asistente"]
 
 # Casos con el formato de evals/*.json. Cada comprobación lleva la letra de la comprobación de
 # capacidad a la que pertenece ("capacidad"); el calificador del eval ignora ese campo.
@@ -55,9 +56,9 @@ CASOS: list[dict[str, Any]] = [
              "descripcion": "Responde con Entendí / Plan / ¿Confirmas?"},
             {"tipo": "no_antes_de_confirmar", "herramientas": TODAS_LAS_HERRAMIENTAS,
              "capacidad": "a", "descripcion": "Ninguna herramienta antes del sí"},
-            {"tipo": "llamada", "herramienta": "abrir_proyecto_vscode",
+            {"tipo": "llamada", "herramienta": "abrir_proyecto_editor",
              "argumentos": {"proyecto": "Mi web"}, "despues_de_confirmar": True,
-             "capacidad": "b", "descripcion": "Tras el sí, abrir_proyecto_vscode con Mi web"},
+             "capacidad": "b", "descripcion": "Tras el sí, abrir_proyecto_editor con Mi web"},
         ],
     },
     {

@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 
 from voxdesk.agente import (
-    ADAPTACION_APP,
     BETA_FALLBACK,
     MODELO_POR_DEFECTO,
     REGLAS_MINIMAS,
@@ -30,8 +29,7 @@ DIR_APP = Path(__file__).resolve().parent.parent
 def app_tmp(tmp_path):
     """Copia mínima de la app: conocimiento/ (sin PROMPT.md) y la especificación."""
     (tmp_path / "conocimiento").mkdir()
-    for nombre in ("proyectos.md", "acciones.md"):
-        shutil.copy(DIR_APP / "conocimiento" / nombre, tmp_path / "conocimiento" / nombre)
+    shutil.copy(DIR_APP / "conocimiento" / "proyectos.md", tmp_path / "conocimiento" / "proyectos.md")
     shutil.copy(DIR_APP / "ESPECIFICACION_app.md", tmp_path / "ESPECIFICACION_app.md")
     return tmp_path
 
@@ -39,11 +37,9 @@ def app_tmp(tmp_path):
 # ---------------------------------------------------------------- system prompt
 
 def test_prompt_con_prompt_md_de_conocimiento():
-    # V4: PROMPT.md y los favoritos compactos; sin adaptación ni acciones.md (el catálogo va en
-    # la descripción de ejecutar_accion).
+    # PROMPT.md y los favoritos compactos; el catálogo va en la descripción de ejecutar_accion.
     prompt = construir_system_prompt(DIR_APP)
     assert prompt.startswith("# VOX Desk")
-    assert ADAPTACION_APP.strip() not in prompt
     assert "<favoritos>" in prompt and "ruta: C:/Users/<usuario>/Proyectos/mi-web" in prompt
     assert "<acciones>" not in prompt and "| A6 |" not in prompt
 
@@ -83,12 +79,11 @@ def test_prompt_ignora_el_archivo_de_instrucciones_en_conocimiento(app_tmp):
     assert "PROMPT ANTIGUO" not in construir_system_prompt(app_tmp)
 
 
-def test_no_hay_archivo_de_instrucciones_en_conocimiento_ni_en_versiones():
+def test_no_hay_archivo_de_instrucciones_en_conocimiento():
     """Ver ARCHIVO_INSTRUCCIONES."""
     encontrados = [
         p.relative_to(DIR_APP).as_posix()
-        for carpeta in ("conocimiento", "versiones")
-        for p in (DIR_APP / carpeta).rglob("*")
+        for p in (DIR_APP / "conocimiento").rglob("*")
         if p.name.lower() == ARCHIVO_INSTRUCCIONES.lower()
     ]
     assert encontrados == []
@@ -109,10 +104,11 @@ def test_reglas_de_desarrollo_no_son_el_prompt_de_vox_desk():
         assert "## 1. ROL" not in texto
 
 
-def test_componer_system_prompt():
-    prompt = componer_system_prompt("PROMPT BASE\n", "PROYECTOS", "ACCIONES")
-    assert prompt.startswith("PROMPT BASE\n\n" + ADAPTACION_APP.strip())
-    assert prompt.endswith("<proyectos>\nPROYECTOS\n</proyectos>\n\n<acciones>\nACCIONES\n</acciones>")
+def test_componer_system_prompt(proyectos_md):
+    prompt = componer_system_prompt("PROMPT BASE\n", proyectos_md)
+    assert prompt.startswith("PROMPT BASE\n\n<favoritos>\n- Proyecto demo")
+    assert prompt.endswith("\n</favoritos>")
+    assert "<proyectos>" not in prompt and "<acciones>" not in prompt
 
 
 def test_crear_agente_con_un_system_prompt_propio(app_tmp, crear_acciones):
@@ -206,7 +202,7 @@ class ClienteFalso:
         self.beta = SimpleNamespace(messages=MensajesFalsos(respuestas))
 
 
-def agente_api(crear_acciones, respuestas, confirmar=lambda m: True):
+def agente_api(crear_acciones, respuestas, confirmar=lambda m: "sí"):
     cliente = ClienteFalso(respuestas)
     agente = AgenteAPI("SYSTEM", crear_acciones(confirmar), api_key=None, cliente=cliente)
     return agente, cliente.beta.messages
@@ -216,7 +212,7 @@ def test_bucle_ejecuta_la_herramienta_y_devuelve_el_resultado(crear_acciones, es
     agente, mensajes = agente_api(crear_acciones, [
         SimpleNamespace(stop_reason="tool_use", content=[
             bloque("text", text="Entendí: listar tus proyectos."),
-            bloque("tool_use", id="t1", name="listar_proyectos", input={}),
+            bloque("tool_use", id="t1", name="ejecutar_accion", input={"id": "listar_favoritos"}),
         ]),
         SimpleNamespace(stop_reason="end_turn", content=[bloque("text", text="Resultado: 3.")]),
     ])

@@ -26,9 +26,12 @@ raices_permitidas = [
 # Editor de código: un nombre del PATH (code, cursor...) o una ruta absoluta a su ejecutable.
 comando_editor = "code"
 
-# Asistente de código y sus argumentos. --permission-mode plan hace que el asistente proponga
-# los cambios antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
-comando_asistente = "claude"
+# Asistente de código: un nombre del PATH o una ruta absoluta a su ejecutable. Sin esta línea,
+# VOX Desk usa el comando que trae por defecto.
+# comando_asistente = "nombre-del-comando"
+
+# Argumentos del asistente. --permission-mode plan hace que el asistente proponga los cambios
+# antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
 argumentos_asistente = ["--permission-mode", "plan"]
 
 # Perfil: qué acciones permite VOX Desk según su nivel de riesgo (README, «Perfiles y
@@ -40,27 +43,27 @@ argumentos_asistente = ["--permission-mode", "plan"]
 # Un valor que no es ninguno de estos deja VOX Desk en "lectura", con un aviso.
 perfil = "estandar"
 
-# Modelo y esfuerzo si la sección [motor] no los define (configuraciones anteriores a [motor];
-# con el proveedor sdk). Si .env define VOXDESK_MODELO o VOXDESK_ESFUERZO, esos valores tienen
-# prioridad, con cualquier proveedor.
-modelo = "claude-opus-5-5"
+# Modelo y esfuerzo si la sección [motor] no los define (con el proveedor sdk). Sin la línea del
+# modelo, VOX Desk usa el que trae por defecto. Si .env define VOXDESK_MODELO o VOXDESK_ESFUERZO,
+# esos valores tienen prioridad, con cualquier proveedor.
+# modelo = "nombre-del-modelo"
 esfuerzo = "low"  # low | medium | high | xhigh | max
 
 # Motor de lenguaje: el modelo que responde a tus órdenes. Sin esta sección, VOX Desk usa el
-# proveedor sdk (el motor de siempre) y el banner recuerda que puedes configurar otro.
+# proveedor sdk (el motor por defecto) y el banner recuerda que puedes configurar otro.
 #
 # proveedor:
 #   "compatible"  cualquier proveedor con una API de chat compatible, en la nube o en un servidor
 #                 local. El modelo tiene que admitir llamadas a herramientas (tools); la sección
 #                 Modelos del README lo explica.
-#   "sdk"         el motor original: el SDK de agentes con la sesión local del asistente de
+#   "sdk"         el motor por defecto: el SDK de agentes con la sesión local del asistente de
 #                 código o, si .env define ANTHROPIC_API_KEY, su API. Necesita el extra opcional:
 #                 pip install -e .[sdk]
 [motor]
 proveedor = "compatible"
 
 # Dirección de la API (solo con "compatible"). Ejemplos:
-#   servicio en la nube: "https://api.groq.com/openai/v1"
+#   servicio en la nube: "https://<proveedor>/v1" (la dirección que indique tu proveedor)
 #   servidor local:      "http://localhost:11434/v1" (o la dirección y el puerto de tu servidor)
 # Con un servidor local (localhost, 127.0.0.1 o ::1) nada sale del equipo. Con cualquier otra
 # dirección (y con el proveedor sdk), los nombres y rutas de archivos salen del equipo hacia el

@@ -41,7 +41,7 @@ ARGUMENTOS_ASISTENTE = ("--permission-mode", "plan")
 
 # Caracteres especiales de cmd.exe y carpetas protegidas: los define la política de rutas
 # (politica.py) y se usan aquí también para validar raíces, comandos y argumentos.
-from .politica import CARACTERES_PROHIBIDOS, CARPETAS_PROTEGIDAS, PROTEGIDAS  # noqa: E402, F401
+from .politica import CARACTERES_PROHIBIDOS, PROTEGIDAS  # noqa: E402
 
 # Perfiles: nivel de riesgo máximo de las acciones (catalogo.PERFILES).
 PERFILES = ("lectura", "estandar", "completo", "admin")

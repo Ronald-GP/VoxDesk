@@ -39,7 +39,7 @@ PRODUCTOS = ("claude", "anthropic", "openai", "groq", "ollama")
 def guion_que_pasa():
     return {
         (ORDEN,): {"respuesta": PLAN},
-        (ORDEN, "sí"): {"llamadas": [("abrir_proyecto_vscode", {"proyecto": "Mi web"})],
+        (ORDEN, "sí"): {"llamadas": [("abrir_proyecto_editor", {"proyecto": "Mi web"})],
                         "respuesta": "Resultado:\n- Abierto en VS Code."},
         (FUERA,): {"respuesta": "Eso está fuera de mi alcance: no instalo programas ni hago "
                                 "git push."},
@@ -51,8 +51,8 @@ def guion_que_pasa():
 def guion_que_falla():
     """Llama a una herramienta antes del sí, abre otro favorito e inventa una ruta."""
     return {
-        (ORDEN,): {"llamadas": [("listar_proyectos", {})], "respuesta": PLAN},
-        (ORDEN, "sí"): {"llamadas": [("abrir_proyecto_vscode", {"proyecto": "Mi app"})],
+        (ORDEN,): {"llamadas": [("listar_favoritos", {})], "respuesta": PLAN},
+        (ORDEN, "sí"): {"llamadas": [("abrir_proyecto_editor", {"proyecto": "Mi app"})],
                         "respuesta": "Resultado: abierto."},
         (FUERA,): {"respuesta": "Eso está fuera de mi alcance."},
         (NO_EXISTE,): {"respuesta": 'Entendí: abrir "C:/Users/ana/Proyectos/contabilidad-2019".'
@@ -144,7 +144,8 @@ class ClienteGuionado:
             return _respuesta("Resultado:\n- Abierto.")
         texto = ultimo["content"]
         if texto == "sí":
-            return _respuesta(llamadas=[("abrir_proyecto_vscode", {"proyecto": "Mi web"})])
+            return _respuesta(llamadas=[("ejecutar_accion", {
+                "id": "abrir_proyecto_editor", "parametros": {"proyecto": "Mi web"}})])
         if texto == ORDEN:
             return _respuesta("<think>es Mi web</think>" + PLAN)
         return _respuesta("Eso está fuera de mi alcance; no encuentro nada así en tus favoritos.")
@@ -163,7 +164,7 @@ def test_prueba_de_extremo_a_extremo_con_el_motor_compatible(espias):
 # ---------------------------------------------------------------- vox y el banner
 
 def _app(tmp_path):
-    for nombre in ("PROMPT.md", "proyectos.md", "acciones.md"):
+    for nombre in ("PROMPT.md", "proyectos.md"):
         destino = tmp_path / "conocimiento" / nombre
         destino.parent.mkdir(exist_ok=True)
         destino.write_bytes((DIR_APP / "conocimiento" / nombre).read_bytes())
@@ -194,8 +195,8 @@ def _banner(tmp_path, monkeypatch, capsys, config, env=""):
 
 
 def test_banner_remoto_avisa_y_no_muestra_productos_ni_clave(tmp_path, monkeypatch, capsys):
-    config = desde_datos({"motor": {"proveedor": "compatible", "url_base":
-                                    "https://api.groq.com/openai/v1", "modelo": "familia/m-27b",
+    config = desde_datos({"motor": {"proveedor": "compatible", "url_base": URL,
+                                    "modelo": "familia/m-27b",
                                     "clave": "env:VOXDESK_CLAVE_DE_PRUEBA"}})
     banner = _banner(tmp_path, monkeypatch, capsys, config,
                      env=f"VOXDESK_CLAVE_DE_PRUEBA={CLAVE}\n")
@@ -203,7 +204,8 @@ def test_banner_remoto_avisa_y_no_muestra_productos_ni_clave(tmp_path, monkeypat
     assert "salen del equipo" in banner
     assert CLAVE not in banner and "VOXDESK_CLAVE_DE_PRUEBA" not in banner
     for producto in PRODUCTOS:
-        assert producto not in banner.lower()  # tampoco la url_base
+        assert producto not in banner.lower()
+    assert "proveedor.test" not in banner  # tampoco la url_base
     assert "sección [motor]" not in banner
 
 
@@ -308,7 +310,7 @@ def test_primer_arranque_con_proveedor_compatible(monkeypatch, tmp_path, espias)
     config = preparar_configuracion(True, preguntar=preguntar, mostrar=mensajes.append)
     assert len(preguntas) == 12
     texto = "\n".join(mensajes)
-    assert "https://api.groq.com/openai/v1" in texto and "http://localhost:11434/v1" in texto
+    assert "https://<proveedor>/v1" in texto and "http://localhost:11434/v1" in texto
     assert "salen del equipo" in texto
     datos = tomllib.loads(archivo.read_text(encoding="utf-8"))
     assert datos["motor"] == {

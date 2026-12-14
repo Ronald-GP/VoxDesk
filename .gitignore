@@ -17,7 +17,6 @@ conocimiento/proyectos.local.md
 *.egg-info/
 build/
 
-# Registro local de acciones (se genera al usar la app; contiene órdenes y rutas reales).
-# registro/.gitkeep sí se sube para conservar la carpeta.
-registro/acciones.log
-registro/*.log
+# Registros locales antiguos (el registro de acciones vive en ~/.voxdesk/registro y nunca en el
+# repositorio: contiene órdenes y rutas reales).
+registro/

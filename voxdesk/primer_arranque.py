@@ -34,7 +34,7 @@ from .config import (
 from .motor import INSTALAR_SDK, sdk_instalado
 
 # Ejemplos de url_base que muestra el primer arranque: un servicio en la nube y un servidor local.
-EJEMPLO_NUBE = "https://api.groq.com/openai/v1"
+EJEMPLO_NUBE = "https://<proveedor>/v1"
 EJEMPLO_LOCAL = "http://localhost:11434/v1"
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 

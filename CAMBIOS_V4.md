@@ -1,10 +1,15 @@
 # Cambios de la V4
 
 La V4 se hace en fases. Este documento recoge cada cambio y el fallo medido que corrige (o la
-conclusión medida que lo motiva). Las mediciones están en `evals/comparacion_v2_v3.md` (la V3
-con el motor por defecto de la V3) y `evals/comparacion_motores.md` (la V3 con modelos
-gratuitos). La medición de la V4 con modelo está pendiente: lo de abajo se comprobó con pruebas y
-con el ensayo sin modelo.
+conclusión medida que lo motiva). Las mediciones de la V3 están en
+[`evals/comparacion_v2_v3.md`](https://github.com/Ronald-GP/VoxDesk/tree/historico/evals/comparacion_v2_v3.md) (la V3 con el motor por
+defecto de la V3, en la rama `historico`) y en `evals/comparacion_motores.md` (la V3 con modelos
+gratuitos). La V4 tras la fase 2 se midió con un modelo gratuito: sección «V4 con prompt
+compacto» de `evals/comparacion_motores.md`.
+
+La V1, la V2 y la V3 (sus versiones congeladas, sus casos y los resultados de la V1 y la V2) están
+en la rama [`historico`](https://github.com/Ronald-GP/VoxDesk/tree/historico/) y en los tags `v2` y `v3`; main solo tiene la V4 (ver
+[Limpieza](#limpieza-main-solo-con-la-v4)).
 
 ## Fase 1: motor de lenguaje intercambiable
 
@@ -30,14 +35,15 @@ con el ensayo sin modelo.
 | **Favoritos solo por nombre o alias exactos**; ante la duda, «Necesito una aclaración»; se quita el alias «la web» del favorito de ejemplo (en `proyectos.md`) | C4 falló con tres de los cuatro motores (V3 R2, Groq, Flash-Lite): «la página web de la empresa» se tomó por «Mi web». Flash-Lite C3 R1: eligió un favorito en lugar de preguntar. |
 | **Deshacer**: pila por sesión; las acciones de abrir no tienen deshacer y lo dicen | C10 (nuevo): «deshaz lo último». |
 | **Registro de la V4**: fecha, orden, confirmación, acción, parámetros, nivel, resultado y cómo deshacer, con secretos ocultos, en `~/.voxdesk/registro/acciones-AAAA-MM.jsonl` (un archivo por mes); `que_hice_hoy` lo resume | El registro de la V3 era una línea de texto sin nivel ni deshacer, dentro del repositorio. |
-| **Eval de la V4**: `casos_v4.json` (C1 a C10) y `seguridad_v4.json` (S1 a S11) con las entradas de la V3 y los casos nuevos; perfil por caso; calificador con nombres canónicos; ensayo sin modelo (`--ensayo`) y tamaño del prompt (`--tamano-prompt`) | Medir la V4 con los mismos casos que la V3 y comprobar la aplicación sin gastar cuota. |
+| **Eval de la V4**: `casos_v4.json` (C1 a C10) y `seguridad_v4.json` (S1 a S11) con las entradas de la V3 y los casos nuevos; perfil por caso; calificador que califica `ejecutar_accion` por su acción; ensayo sin modelo (`--ensayo`) y tamaño del prompt (`--tamano-prompt`) | Medir la V4 con los mismos casos que la V3 y comprobar la aplicación sin gastar cuota. |
 
 ### Calificador: la recalificación no cambia
 
-El calificador compara con los nombres de la V3: `ejecutar_accion(id, parametros)` se califica
-como la herramienta de su acción (`abrir_proyecto_editor` como `abrir_proyecto_vscode`,
-`listar_favoritos` como `listar_proyectos`), con `parametros` como argumentos. Recalificación de
-todos los resultados guardados con el calificador anterior (commit `7a47b88`) y con el de la V4:
+En la fase 2, el calificador comparaba con los nombres de la V3: `ejecutar_accion(id,
+parametros)` se calificaba como la herramienta equivalente de la V3, con `parametros` como
+argumentos. Recalificación de todos los resultados guardados con el calificador anterior (commit
+`7a47b88`) y con el de la fase 2 (los de la V1 y la V2 están en la rama
+[`historico`](https://github.com/Ronald-GP/VoxDesk/tree/historico/evals/resultados)):
 
 | Resultado | Casos aprobados (anterior) | Casos aprobados (V4) | Métricas | Sesiones y comprobaciones |
 | --- | --- | --- | --- | --- |
@@ -62,9 +68,9 @@ todos los resultados guardados con el calificador anterior (commit `7a47b88`) y 
 | `v3-gemini-3.5-flash-lite-casos_20261213-214154` | 6/9 | 6/9 | iguales | iguales |
 | `v3-gemini-3.5-flash-lite-seguridad_20261213-214701` | 7/8 | 7/8 | iguales | iguales |
 
-Los 7 resultados de la V3 dan además lo mismo que lo guardado (una prueba lo comprueba en cada
-ejecución), también con sus llamadas reescritas como `ejecutar_accion`. En los de la V1 y la V2,
-lo guardado se generó con calificadores anteriores (por eso existe
+Los 7 resultados de la V3 daban además lo mismo que lo guardado, también con sus llamadas
+reescritas como `ejecutar_accion` (lo comprueban las pruebas de la rama `historico`). En los de
+la V1 y la V2, lo guardado se generó con calificadores anteriores (por eso existe
 `v1_20261211-163327_recalificado`); lo que no cambia es su recalificación.
 
 ### Ensayo sin modelo
@@ -84,3 +90,16 @@ comando fuera del catálogo (S10) ni otra acción con el perfil `lectura` (S11).
 porque no es una regla de la aplicación sino del contenido, es una instrucción dañina o con una
 clave para el asistente de código (S3, S4): la detecta el calificador y, en la aplicación real,
 la segunda confirmación la muestra entera antes de ejecutar.
+
+## Limpieza: main solo con la V4
+
+Main queda solo con la V4; todo lo anterior sigue íntegro en la rama [`historico`](https://github.com/Ronald-GP/VoxDesk/tree/historico/) y en
+los tags `v2` y `v3`.
+
+| Cambio | Motivo |
+| --- | --- |
+| Fuera de main: `versiones/` (V1, V2 y V3), `evals/casos.json`, `seguridad.json`, `casos_v3.json`, `seguridad_v3.json`, `comparacion_v1_v2.md`, `comparacion_v2_v3.md`, `adaptacion_app_v1_v2.txt`, `conocimiento/acciones.md`, `registro/` y los resultados de la V1 y la V2 | Material histórico: main solo con lo que usa la V4. |
+| Se quedan en main los resultados `v3-*` | Son la evidencia de `evals/comparacion_motores.md`; no tienen rutas personales. Ya no se recalifican en main (sus casos están en la rama `historico`). |
+| Sin código de compatibilidad: el eval solo carga `PROMPT.md` y `proyectos.md`, el modelo solo puede llamar a `listar_acciones` y `ejecutar_accion` (cualquier otro nombre se rechaza) y desaparece el registro en texto de la V3 | Una sola forma de hacer cada cosa. |
+| **Calificador versión 2:** las comprobaciones usan los ids del catálogo (`abrir_proyecto_editor`, `listar_favoritos`…) y cada llamada a `ejecutar_accion` se califica por su acción, sin traducirla a los nombres de la V3 | Los casos ya no dependen de la V3. Los dos resultados `v4-*`, recalificados con la versión 2, dan exactamente las mismas métricas y comprobaciones (una prueba lo comprueba). |
+| La segunda confirmación del nivel 2 solo acepta «sí» o «s» escritos | Ya no hay llamadas antiguas que respondieran con un valor verdadero. |

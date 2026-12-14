@@ -1,4 +1,4 @@
-"""Catálogo de acciones y puerta única de ejecución (núcleo de seguridad de la V4).
+"""Catálogo de acciones y puerta única de ejecución (núcleo de seguridad de VOX Desk).
 
 Cada acción del catálogo declara su id, una descripción corta, sus parámetros (tipo y
 validación), su nivel de riesgo (0–4), cómo se prepara (valida la ruta con la política de rutas
@@ -140,8 +140,6 @@ class Accion:
     nivel: int
     parametros: tuple[Parametro, ...]
     preparar: Callable[[dict[str, str]], Preparada]
-    # Nombre de la herramienta de la V3 equivalente (para el eval y la compatibilidad).
-    herramienta_v3: str | None = None
     # Validación de combinaciones de parámetros (destino con `proyecto` o `ruta`...).
     validar: Callable[[dict[str, str]], None] | None = None
 
@@ -179,9 +177,6 @@ class Catalogo:
     def ids(self) -> list[str]:
         return list(self._acciones)
 
-    def por_herramienta_v3(self, nombre: str) -> Accion | None:
-        return next((a for a in self if a.herramienta_v3 == nombre), None)
-
 
 # ---------------------------------------------------------------- descripción para el modelo
 
@@ -210,7 +205,7 @@ def detalle_para_el_modelo(catalogo: Catalogo, nivel_maximo: int, perfil: str) -
 def herramientas(catalogo: Catalogo, nivel_maximo: int,
                  favoritos: list[str] | None = None) -> list[dict[str, Any]]:
     """Las dos herramientas que ve el modelo, en el formato neutro de acciones.py. Con
-    `favoritos`, el parámetro proyecto solo admite sus nombres (como en la V3)."""
+    `favoritos`, el parámetro proyecto solo admite sus nombres."""
     nombres = sorted({p.nombre for a in catalogo for p in a.parametros})
     descripciones: dict[str, str] = {}
     for accion in catalogo:
@@ -441,8 +436,6 @@ class Puerta:
         if self.reloj() - inicio > CADUCIDAD_S:
             return (f"cancelado: la confirmación llegó después de {CADUCIDAD_S:.0f} s y caducó. "
                     "No se ejecutó nada.")
-        if respuesta is True and nivel == 2:  # confirmar() de las versiones anteriores
-            return None
         if isinstance(respuesta, str):
             normal = normalizar_respuesta(respuesta)
             if (nivel == 2 and normal in {"si", "s"}) or (nivel >= 3 and normal == esperada):

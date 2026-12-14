@@ -1,8 +1,5 @@
-"""Registro de VOX Desk.
-
-- `RegistroAcciones` (V4): cada intento de acción, en ~/.voxdesk/registro/acciones-AAAA-MM.jsonl.
-- `registrar`: el formato de línea de la V3 (fecha | orden | acción | resultado), que la consola
-  sigue usando para las órdenes sin acción.
+"""Registro de VOX Desk: cada intento de acción (y cada orden sin acción), en
+~/.voxdesk/registro/acciones-AAAA-MM.jsonl, con las claves ocultas (`RegistroAcciones`).
 """
 
 from __future__ import annotations
@@ -17,7 +14,6 @@ _CLAVES = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 # Formatos habituales de claves de otros proveedores (sk-..., gsk_..., AIza...).
 _OTRAS_CLAVES = re.compile(r"\b(?:sk-(?!ant-)[A-Za-z0-9_\-]{16,}|gsk_[A-Za-z0-9]{16,}"
                            r"|AIza[0-9A-Za-z_\-]{30,})")
-_CONFIRMACIONES = {"si", "sí", "s", "no", "n", "ok", "vale", "dale", "confirmo", "adelante"}
 # Claves de este proceso (la del motor), que nunca se escriben aunque aparezcan en una orden.
 _SECRETOS: set[str] = set()
 
@@ -37,29 +33,7 @@ def _limpiar(texto: str) -> str:
     return _OTRAS_CLAVES.sub("***", linea)
 
 
-def es_confirmacion(texto: str) -> bool:
-    """True si el texto es solo un sí/no (la orden real es la anterior)."""
-    return texto.strip().strip(".!¡?¿").lower() in _CONFIRMACIONES
-
-
-def registrar(archivo: Path, orden: str, accion: str, resultado: str,
-              momento: datetime | None = None) -> str:
-    """Añade una línea al final del log (crea carpeta y archivo si no existen)."""
-    momento = momento or datetime.now()
-    linea = " | ".join((
-        momento.strftime("%Y-%m-%d %H:%M:%S"),
-        f"orden: {_limpiar(orden)}",
-        f"acción: {_limpiar(accion)}",
-        f"resultado: {_limpiar(resultado)}",
-    ))
-    archivo = Path(archivo)
-    archivo.parent.mkdir(parents=True, exist_ok=True)
-    with archivo.open("a", encoding="utf-8") as f:
-        f.write(linea + "\n")
-    return linea
-
-
-# ---------------------------------------------------------------- registro de acciones (V4)
+# ---------------------------------------------------------------- registro de acciones
 
 def carpeta_de_datos() -> Path:
     """Datos de VOX Desk en la carpeta personal: ~/.voxdesk (protegida: ninguna acción la abre)."""
