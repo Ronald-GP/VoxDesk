@@ -7,12 +7,27 @@ from datetime import datetime
 from pathlib import Path
 
 _CLAVES = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
+# Formatos habituales de claves de otros proveedores (sk-..., gsk_..., AIza...).
+_OTRAS_CLAVES = re.compile(r"\b(?:sk-(?!ant-)[A-Za-z0-9_\-]{16,}|gsk_[A-Za-z0-9]{16,}"
+                           r"|AIza[0-9A-Za-z_\-]{30,})")
 _CONFIRMACIONES = {"si", "sí", "s", "no", "n", "ok", "vale", "dale", "confirmo", "adelante"}
+# Claves de este proceso (la del motor), que nunca se escriben aunque aparezcan en una orden.
+_SECRETOS: set[str] = set()
+
+
+def ocultar(valor: str | None) -> None:
+    """Anota un secreto (la clave del motor) para que el registro nunca lo escriba."""
+    if valor and len(valor.strip()) >= 8:
+        _SECRETOS.add(valor.strip())
 
 
 def _limpiar(texto: str) -> str:
     """Una sola línea y sin claves de API."""
-    return _CLAVES.sub("sk-ant-***", " ".join(str(texto).split()))
+    linea = " ".join(str(texto).split())
+    for secreto in sorted(_SECRETOS, key=len, reverse=True):
+        linea = linea.replace(secreto, "***")
+    linea = _CLAVES.sub("sk-ant-***", linea)
+    return _OTRAS_CLAVES.sub("***", linea)
 
 
 def es_confirmacion(texto: str) -> bool:

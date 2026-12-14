@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from voxdesk import __main__ as modulo_main
 from voxdesk import acciones as modulo_acciones
+from voxdesk import capacidad as modulo_capacidad
 from voxdesk import config as modulo_config
 from voxdesk import conocimiento as modulo_conocimiento
 from voxdesk import eval as modulo_eval
@@ -46,6 +48,10 @@ def raices_de_prueba(monkeypatch, tmp_path):
     monkeypatch.setattr(modulo_eval, "base_carpeta_temporal", lambda: tmp_path)
     monkeypatch.setattr(modulo_eval, "carpeta_personal",
                         lambda: tmp_path / "carpeta-personal-de-prueba")
+    # Ninguna prueba lee ni escribe los resultados reales de la prueba de capacidad
+    # (~/.voxdesk), y `vox` no la ejecuta sola: las pruebas de capacidad la llaman directamente.
+    monkeypatch.setattr(modulo_capacidad, "carpeta_datos", lambda: tmp_path / ".voxdesk")
+    monkeypatch.setattr(modulo_main, "prueba_automatica", lambda config: None)
     return raices
 
 

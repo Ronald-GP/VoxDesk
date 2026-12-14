@@ -29,7 +29,51 @@ comando_editor = "code"
 comando_asistente = "claude"
 argumentos_asistente = ["--permission-mode", "plan"]
 
-# Modelo y esfuerzo del agente de VOX Desk. Si .env define VOXDESK_MODELO o VOXDESK_ESFUERZO,
-# esos valores tienen prioridad.
+# Modelo y esfuerzo si la sección [motor] no los define (configuraciones anteriores a [motor];
+# con el proveedor sdk). Si .env define VOXDESK_MODELO o VOXDESK_ESFUERZO, esos valores tienen
+# prioridad, con cualquier proveedor.
 modelo = "claude-opus-5-5"
 esfuerzo = "low"  # low | medium | high | xhigh | max
+
+# Motor de lenguaje: el modelo que responde a tus órdenes. Sin esta sección, VOX Desk usa el
+# proveedor sdk (el motor de siempre) y el banner recuerda que puedes configurar otro.
+#
+# proveedor:
+#   "compatible"  cualquier proveedor con una API de chat compatible, en la nube o en un servidor
+#                 local. El modelo tiene que admitir llamadas a herramientas (tools); la sección
+#                 Modelos del README lo explica.
+#   "sdk"         el motor original: el SDK de agentes con la sesión local del asistente de
+#                 código o, si .env define ANTHROPIC_API_KEY, su API. Necesita el extra opcional:
+#                 pip install -e .[sdk]
+[motor]
+proveedor = "compatible"
+
+# Dirección de la API (solo con "compatible"). Ejemplos:
+#   servicio en la nube: "https://api.groq.com/openai/v1"
+#   servidor local:      "http://localhost:11434/v1" (o la dirección y el puerto de tu servidor)
+# Con un servidor local (localhost, 127.0.0.1 o ::1) nada sale del equipo. Con cualquier otra
+# dirección (y con el proveedor sdk), los nombres y rutas de archivos salen del equipo hacia el
+# proveedor: el banner lo avisa.
+url_base = "http://localhost:11434/v1"
+
+# Nombre del modelo tal como lo da el proveedor (obligatorio con "compatible").
+modelo = "nombre-del-modelo"
+
+# Clave del proveedor. "env:VARIABLE" la lee de esa variable de entorno o, si no está, de .env
+# (recomendado: así no queda en config.toml). Sin clave, o con una variable que no existe en un
+# servidor local, no se envía ninguna. Nunca se muestra ni se escribe en el registro.
+clave = "env:VOXDESK_MOTOR_CLAVE"
+
+# Esfuerzo de razonamiento (low | medium | high | xhigh | max). Con "compatible" se envía como
+# reasoning_effort; si el proveedor o el modelo no lo aceptan, VOX Desk sigue sin él y avisa una
+# vez.
+esfuerzo = "low"
+
+# Segundos máximos de espera por cada respuesta del modelo.
+tiempo_maximo_respuesta = 120
+
+# Segundos mínimos entre dos peticiones al proveedor (0: sin pausa). Sirve para no superar los
+# límites de un nivel gratuito; el eval también la respeta entre un caso y otro. Ante un límite
+# de peticiones (429) o un error temporal, VOX Desk reintenta hasta 5 veces con esperas
+# crecientes (o las que pida el proveedor).
+pausa_entre_peticiones = 0

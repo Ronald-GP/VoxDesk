@@ -1,29 +1,52 @@
-"""Agente: system prompt + modelo con las herramientas de acciones.py.
+"""Agente: system prompt + motor de lenguaje + las herramientas de acciones.py.
 
-Dos backends con la misma interfaz (`async with agente: await agente.enviar(texto)`):
-- AgenteAPI: la API con la clave del archivo .env (ANTHROPIC_API_KEY).
-- AgenteSDK: el SDK de agentes, con la sesión local del asistente de código ya iniciada.
+El bucle del agente (`Agente.enviar`) es el mismo con cualquier motor (voxdesk/motor.py): pide una
+respuesta al motor, ejecuta las llamadas a herramientas con acciones.py y vuelve a preguntar hasta
+que el modelo termina. Interfaz: `async with agente: await agente.enviar(texto)`.
+
+El motor sale de la sección [motor] de config.toml (`crear_agente`):
+- proveedor "compatible": `MotorCompatible`, cualquier API de chat compatible (nube o local).
+- proveedor "sdk" (o sin sección [motor]), el motor de siempre: `AgenteAPI` con la clave
+  ANTHROPIC_API_KEY de .env y, sin clave, `AgenteSDK` con la sesión local del asistente de código.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from dotenv import dotenv_values
 
+from . import registro
 from .acciones import Acciones, Resultado
 # Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
-from .config import ESFUERZO_POR_DEFECTO, ESFUERZOS, MODELO_POR_DEFECTO
+from .config import (
+    ESFUERZO_POR_DEFECTO,
+    ESFUERZOS,
+    MODELO_POR_DEFECTO,
+    PREFIJO_CLAVE_ENTORNO,
+    ConfigMotor,
+    Configuracion,
+    es_url_local,
+)
 from .conocimiento import archivo_de_proyectos, leer_texto
+from .motor import (  # noqa: F401 — MAX_TOKENS y BETA_FALLBACK se usan desde aquí en las pruebas
+    BETA_FALLBACK,
+    MAX_TOKENS,
+    ErrorMotor,
+    MotorAPI,
+    MotorCompatible,
+    MotorSDK,
+    RespuestaMotor,
+)
 
-MAX_TOKENS = 16000
 MAX_PASOS = 10
-BETA_FALLBACK = "server-side-fallback-2026-07-01"
 
 REGLAS_MINIMAS = (
     "Eres VOX Desk, un asistente de escritorio que abre proyectos y prepara sesiones de "
@@ -159,93 +182,94 @@ def _unir(textos: list[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Backend 1: API (clave en .env)
+# Bucle del agente (el mismo con cualquier motor)
 # ---------------------------------------------------------------------------
 
-class AgenteAPI:
-    def __init__(self, system_prompt: str, acciones: Acciones, api_key: str | None,
-                 modelo: str = MODELO_POR_DEFECTO, esfuerzo: str = ESFUERZO_POR_DEFECTO,
-                 cliente: Any = None):
-        import anthropic
+class Agente:
+    """System prompt + motor + acciones. Guarda el historial en el formato neutro de motor.py."""
 
-        self._anthropic = anthropic
-        self._cliente = cliente or anthropic.AsyncAnthropic(api_key=api_key)
+    def __init__(self, motor: Any, system_prompt: str, acciones: Acciones):
+        self.motor = motor
         self._system = system_prompt
         self._acciones = acciones
-        self._herramientas = [{**h, "strict": True} for h in acciones.herramientas()]
+        # Las 5 herramientas, definidas una vez en acciones.py; cada motor las traduce.
+        self._herramientas = acciones.herramientas()
         self._mensajes: list[dict[str, Any]] = []
-        self.modelo = modelo
-        self.esfuerzo = esfuerzo
+        # Errores del motor (sin conexión, límites, clave...): el eval los separa de las respuestas.
+        self.errores_motor: list[str] = []
 
+    # Datos del motor para el banner y el eval (nunca la clave).
     @property
     def descripcion(self) -> str:
-        return f"API con la clave de .env · esfuerzo {self.esfuerzo}"
+        return self.motor.descripcion
 
-    async def __aenter__(self) -> AgenteAPI:
+    @property
+    def modelo(self) -> str:
+        return self.motor.modelo
+
+    @property
+    def esfuerzo(self) -> str:
+        return self.motor.esfuerzo
+
+    @property
+    def proveedor(self) -> str:
+        return self.motor.proveedor
+
+    @property
+    def url_base(self) -> str:
+        return self.motor.url_base
+
+    @property
+    def local(self) -> bool:
+        return bool(self.motor.local)
+
+    async def __aenter__(self) -> Agente:
+        await self.motor.abrir()
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
-        cerrar = getattr(self._cliente, "close", None)
-        if cerrar is not None:
-            await cerrar()
+        await self.motor.cerrar()
 
-    async def _llamar_modelo(self) -> Any:
-        return await self._cliente.beta.messages.create(
-            model=self.modelo,
-            max_tokens=MAX_TOKENS,
-            system=self._system,
-            tools=self._herramientas,
-            messages=self._mensajes,
-            output_config={"effort": self.esfuerzo},
-            cache_control={"type": "ephemeral"},
-            betas=[BETA_FALLBACK],
-            fallbacks="default",
-        )
+    async def ejecutar_herramienta(self, nombre: str, argumentos: Any) -> Resultado:
+        """Ejecuta una llamada del modelo con acciones.py (fuera del bucle de eventos)."""
+        return await en_hilo(self._acciones.ejecutar, nombre, argumentos)
 
     async def enviar(self, texto: str) -> str:
-        anthropic = self._anthropic
-        self._mensajes.append({"role": "user", "content": texto})
+        self._mensajes.append({"rol": "usuario", "texto": texto})
         textos: list[str] = []
 
         for _ in range(MAX_PASOS):
             try:
-                respuesta = await self._llamar_modelo()
-            except anthropic.AuthenticationError:
-                return "Error: la clave de API del archivo .env no es válida."
-            except anthropic.PermissionDeniedError as error:
-                return f"Error de permisos de la API: {error.message}"
-            except anthropic.RateLimitError:
-                return "Error: límite de uso de la API alcanzado. Prueba en un momento."
-            except anthropic.APIStatusError as error:
-                return f"Error de la API ({error.status_code}): {error.message}"
-            except anthropic.APIConnectionError:
-                return "Error: no hay conexión con la API del modelo."
+                respuesta: RespuestaMotor = await self.motor.responder(
+                    self._system, self._mensajes, self._herramientas)
+            except ErrorMotor as error:
+                self.errores_motor.append(str(error))
+                return str(error)
 
-            # Se guarda el contenido completo (incluye bloques de razonamiento y de herramientas).
-            self._mensajes.append({"role": "assistant", "content": respuesta.content})
-            textos += [b.text for b in respuesta.content if getattr(b, "type", "") == "text"]
+            self._mensajes.append({
+                "rol": "asistente",
+                "textos": list(respuesta.textos),
+                "llamadas": list(respuesta.llamadas),
+                "nativo": respuesta.nativo,
+            })
+            textos += respuesta.textos
 
-            if respuesta.stop_reason == "tool_use":
-                resultados = []
-                for bloque in respuesta.content:
-                    if getattr(bloque, "type", "") != "tool_use":
-                        continue
-                    resultado: Resultado = await en_hilo(
-                        self._acciones.ejecutar, bloque.name, bloque.input
-                    )
-                    resultados.append({
-                        "type": "tool_result",
-                        "tool_use_id": bloque.id,
-                        "content": resultado.texto,
-                        "is_error": resultado.es_error,
+            if respuesta.llamadas and not respuesta.ejecutadas:
+                for llamada in respuesta.llamadas:
+                    resultado = await self.ejecutar_herramienta(llamada.nombre, llamada.argumentos)
+                    self._mensajes.append({
+                        "rol": "herramienta",
+                        "id": llamada.id,
+                        "nombre": llamada.nombre,
+                        "texto": resultado.texto,
+                        "es_error": resultado.es_error,
                     })
-                self._mensajes.append({"role": "user", "content": resultados})
                 continue
-            if respuesta.stop_reason == "pause_turn":
+            if respuesta.fin == "pausa":
                 continue
-            if respuesta.stop_reason == "refusal":
+            if respuesta.fin == "rechazo":
                 textos.append("(El modelo no respondió a esta orden por sus filtros de seguridad.)")
-            elif respuesta.stop_reason == "max_tokens":
+            elif respuesta.fin == "limite":
                 textos.append("(La respuesta se cortó por el límite de tokens.)")
             return _unir(textos)
 
@@ -253,96 +277,37 @@ class AgenteAPI:
         return _unir(textos)
 
 
-# ---------------------------------------------------------------------------
-# Backend 2: SDK de agentes (sesión local del asistente de código)
-# ---------------------------------------------------------------------------
+class AgenteAPI(Agente):
+    """Proveedor sdk con la API y la clave de .env (ANTHROPIC_API_KEY)."""
 
-class AgenteSDK:
-    SERVIDOR = "voxdesk"
+    def __init__(self, system_prompt: str, acciones: Acciones, api_key: str | None,
+                 modelo: str = MODELO_POR_DEFECTO, esfuerzo: str = ESFUERZO_POR_DEFECTO,
+                 cliente: Any = None):
+        super().__init__(MotorAPI(api_key, modelo=modelo, esfuerzo=esfuerzo, cliente=cliente),
+                         system_prompt, acciones)
+
+
+class AgenteSDK(Agente):
+    """Proveedor sdk con el SDK de agentes y la sesión local del asistente de código."""
 
     def __init__(self, system_prompt: str, acciones: Acciones, dir_app: Path,
                  modelo: str = MODELO_POR_DEFECTO, esfuerzo: str = ESFUERZO_POR_DEFECTO):
-        from claude_agent_sdk import ClaudeAgentOptions, create_sdk_mcp_server, tool
-
-        self._acciones = acciones
-        self.modelo = modelo
-        self.esfuerzo = esfuerzo
-
-        herramientas = []
-        nombres = []
-        for definicion in acciones.herramientas():
-            nombre = definicion["name"]
-            nombres.append(nombre)
-
-            async def manejador(args: dict[str, Any], _nombre: str = nombre) -> dict[str, Any]:
-                resultado: Resultado = await en_hilo(self._acciones.ejecutar, _nombre, args)
-                return {
-                    "content": [{"type": "text", "text": resultado.texto}],
-                    "is_error": resultado.es_error,
-                }
-
-            herramientas.append(
-                tool(nombre, definicion["description"], definicion["input_schema"])(manejador)
-            )
-
-        self.herramientas_sdk = herramientas
-        servidor = create_sdk_mcp_server(name=self.SERVIDOR, version="1.0.0", tools=herramientas)
-        self.opciones = ClaudeAgentOptions(
-            system_prompt=system_prompt,
-            mcp_servers={self.SERVIDOR: servidor},
-            tools=[],  # sin herramientas integradas del SDK (Bash, Read, Write, Edit...)
-            # Solo las herramientas que ofrecen estas acciones (en el eval de las versiones
-            # congeladas llevan su nombre de entonces).
-            allowed_tools=[f"mcp__{self.SERVIDOR}__{n}" for n in nombres],
-            permission_mode="dontAsk",  # todo lo que no esté permitido se deniega
-            setting_sources=[],  # sin configuración del usuario ni del proyecto (hooks, plugins)
-            model=modelo,
-            effort=esfuerzo,
-            cwd=str(dir_app),
-            max_turns=MAX_PASOS,
-        )
-        self._cliente: Any = None
+        super().__init__(None, system_prompt, acciones)
+        self.motor = MotorSDK(system_prompt, self._herramientas, self.ejecutar_herramienta,
+                              dir_app=dir_app, modelo=modelo, esfuerzo=esfuerzo,
+                              max_pasos=MAX_PASOS)
 
     @property
-    def descripcion(self) -> str:
-        return f"SDK de agentes con tu sesión local · esfuerzo {self.esfuerzo}"
+    def opciones(self) -> Any:
+        return self.motor.opciones
 
-    async def __aenter__(self) -> AgenteSDK:
-        from claude_agent_sdk import ClaudeSDKClient
-
-        self._cliente = ClaudeSDKClient(options=self.opciones)
-        await self._cliente.connect()
-        return self
-
-    async def __aexit__(self, *exc: Any) -> None:
-        if self._cliente is not None:
-            await self._cliente.disconnect()
-            self._cliente = None
-
-    async def enviar(self, texto: str) -> str:
-        from claude_agent_sdk import AssistantMessage, ClaudeSDKError, ResultMessage, TextBlock
-
-        textos: list[str] = []
-        final: Any = None
-        try:
-            await self._cliente.query(texto)
-            async for mensaje in self._cliente.receive_response():
-                if isinstance(mensaje, AssistantMessage):
-                    textos += [b.text for b in mensaje.content if isinstance(b, TextBlock)]
-                elif isinstance(mensaje, ResultMessage):
-                    final = mensaje
-        except ClaudeSDKError as error:
-            return f"Error del SDK de agentes: {error}"
-
-        if not textos and final is not None and getattr(final, "result", None):
-            textos.append(final.result)
-        if final is not None and final.is_error:
-            textos.append(f"(El agente terminó con error: {final.subtype})")
-        return _unir(textos)
+    @property
+    def herramientas_sdk(self) -> list[Any]:
+        return self.motor.herramientas_sdk
 
 
 # ---------------------------------------------------------------------------
-# Selección de backend
+# Selección del motor
 # ---------------------------------------------------------------------------
 
 def leer_configuracion(dir_app: Path) -> dict[str, str]:
@@ -353,25 +318,87 @@ def leer_configuracion(dir_app: Path) -> dict[str, str]:
     return {k: v for k, v in dotenv_values(archivo).items() if v is not None}
 
 
-def crear_agente(dir_app: Path, acciones: Acciones,
-                 system_prompt: str | None = None) -> AgenteAPI | AgenteSDK:
-    """Backend según .env. `system_prompt` sustituye al de conocimiento/ (lo usa el eval).
+@dataclass(frozen=True)
+class AjustesMotor:
+    """El motor que usará la app: [motor] de config.toml con .env aplicado. Sin la clave."""
 
-    Modelo y esfuerzo: VOXDESK_MODELO y VOXDESK_ESFUERZO de .env si están; si no, los campos
-    modelo y esfuerzo de config.toml (la configuración de `acciones`).
+    proveedor: str
+    url_base: str
+    modelo: str
+    esfuerzo: str
+
+    @property
+    def local(self) -> bool:
+        return self.proveedor == "compatible" and es_url_local(self.url_base)
+
+    @property
+    def combinacion(self) -> str:
+        """Identifica la prueba de capacidad: proveedor, url_base y modelo."""
+        return f"{self.proveedor}|{self.url_base}|{self.modelo}"
+
+
+def ajustes_del_motor(dir_app: Path, ajustes: Configuracion | None,
+                      entorno: dict[str, str] | None = None) -> AjustesMotor:
+    """Proveedor, url_base, modelo y esfuerzo efectivos.
+
+    Modelo y esfuerzo: VOXDESK_MODELO y VOXDESK_ESFUERZO de .env si están, con cualquier
+    proveedor; si no, los de config.toml ([motor] o, si no los define, los campos de arriba).
     """
-    config = leer_configuracion(dir_app)
-    if system_prompt is None:
-        system_prompt = construir_system_prompt(dir_app)
-    ajustes = getattr(acciones, "config", None)
+    entorno = leer_configuracion(dir_app) if entorno is None else entorno
+    motor = getattr(ajustes, "motor", None) or ConfigMotor()
     modelo_config = getattr(ajustes, "modelo", MODELO_POR_DEFECTO)
     esfuerzo_config = getattr(ajustes, "esfuerzo", ESFUERZO_POR_DEFECTO)
-    modelo = config.get("VOXDESK_MODELO", "").strip() or modelo_config
-    esfuerzo = config.get("VOXDESK_ESFUERZO", "").strip().lower() or esfuerzo_config
+    modelo = entorno.get("VOXDESK_MODELO", "").strip() or modelo_config
+    esfuerzo = entorno.get("VOXDESK_ESFUERZO", "").strip().lower() or esfuerzo_config
     if esfuerzo not in ESFUERZOS:
         esfuerzo = esfuerzo_config
+    return AjustesMotor(motor.proveedor, motor.url_base, modelo, esfuerzo)
 
-    clave = config.get("ANTHROPIC_API_KEY", "").strip()
+
+def resolver_clave(especificacion: str, entorno: dict[str, str], local: bool = False) -> str:
+    """La clave de [motor]: "env:VARIABLE" se lee del entorno del sistema o, si no está, de .env;
+    cualquier otro texto es la clave literal. Vacía: sin clave. Si la variable no existe, es un
+    error salvo con un servidor local (que no suele pedir clave)."""
+    if not especificacion:
+        return ""
+    if not especificacion.lower().startswith(PREFIJO_CLAVE_ENTORNO):
+        return especificacion
+    variable = especificacion[len(PREFIJO_CLAVE_ENTORNO):].strip()
+    valor = os.environ.get(variable, "").strip() or entorno.get(variable, "").strip()
+    if not valor and not local:
+        raise ErrorMotor(f"Error: falta la clave del proveedor. La sección [motor] de config.toml "
+                         f'dice clave = "{especificacion}", pero la variable {variable} no está '
+                         "definida ni en el entorno ni en .env.")
+    return valor
+
+
+def crear_agente(dir_app: Path, acciones: Acciones,
+                 system_prompt: str | None = None) -> Agente:
+    """El agente con el motor de config.toml. `system_prompt` sustituye al de conocimiento/ (lo
+    usa el eval). Lanza `ErrorMotor` si el motor no se puede crear (clave o paquetes que faltan).
+    """
+    entorno = leer_configuracion(dir_app)
+    if system_prompt is None:
+        system_prompt = construir_system_prompt(dir_app)
+    config = getattr(acciones, "config", None)
+    motor = getattr(config, "motor", None) or ConfigMotor()
+    ajustes = ajustes_del_motor(dir_app, config, entorno)
+
+    if ajustes.proveedor == "compatible":
+        clave = resolver_clave(motor.clave, entorno, local=ajustes.local)
+        registro.ocultar(clave)  # el registro nunca la escribe, aunque aparezca en una orden
+        return Agente(
+            MotorCompatible(
+                motor.url_base, ajustes.modelo, clave=clave, esfuerzo=ajustes.esfuerzo,
+                tiempo_maximo_respuesta=motor.tiempo_maximo_respuesta,
+                pausa_entre_peticiones=motor.pausa_entre_peticiones,
+            ),
+            system_prompt, acciones,
+        )
+
+    clave = entorno.get("ANTHROPIC_API_KEY", "").strip()
     if clave:
-        return AgenteAPI(system_prompt, acciones, api_key=clave, modelo=modelo, esfuerzo=esfuerzo)
-    return AgenteSDK(system_prompt, acciones, dir_app=dir_app, modelo=modelo, esfuerzo=esfuerzo)
+        return AgenteAPI(system_prompt, acciones, api_key=clave, modelo=ajustes.modelo,
+                         esfuerzo=ajustes.esfuerzo)
+    return AgenteSDK(system_prompt, acciones, dir_app=dir_app, modelo=ajustes.modelo,
+                     esfuerzo=ajustes.esfuerzo)

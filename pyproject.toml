@@ -10,10 +10,17 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
 # Las mismas dependencias de ejecución que requirements.txt (pytest solo hace falta para las pruebas).
+# openai es el cliente del proveedor "compatible" (cualquier API de chat compatible, en la nube o
+# local). El proveedor "sdk" (el motor original) necesita el extra opcional: pip install -e .[sdk]
 dependencies = [
+    "openai>=3.68",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+sdk = [
     "anthropic>=2.17",
     "claude-agent-sdk>=0.2.189",
-    "python-dotenv>=1.0",
 ]
 
 [project.scripts]

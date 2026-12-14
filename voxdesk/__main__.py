@@ -1,15 +1,23 @@
-"""Consola de VOX Desk (fase 1, sin voz): python -m voxdesk"""
+"""Consola de VOX Desk (fase 1, sin voz): python -m voxdesk (o vox).
+
+    vox                   arranca la consola
+    vox --probar-modelo   repite la prueba de capacidad del modelo configurado y termina
+"""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 from pathlib import Path
+from typing import Any
 
 from .acciones import Acciones
-from .agente import crear_agente, en_hilo
+from .agente import ajustes_del_motor, crear_agente, en_hilo
+from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
 from .config import Configuracion, ErrorConfiguracion, activar
 from .conocimiento import archivo_de_proyectos, cargar_proyectos
+from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
 from .registro import es_confirmacion, registrar
 
@@ -48,12 +56,37 @@ def crear_acciones(config: Configuracion) -> Acciones:
     return Acciones(conocimiento.proyectos, confirmar=confirmar_en_consola, config=config)
 
 
+def lineas_del_banner(agente: Any, config: Configuracion,
+                      capacidad: dict[str, Any] | None = None) -> list[str]:
+    """Banner: motor y modelo configurados, sin otros nombres de producto ni la clave."""
+    local = bool(getattr(agente, "local", False))
+    lineas = [
+        "VOX Desk · fase 1 (consola)",
+        f"Backend: {agente.descripcion}",
+        f"Modelo: {agente.modelo} · {agente.proveedor} · {'local' if local else 'remoto'}",
+    ]
+    if not local:
+        lineas.append("Aviso: el modelo no está en este equipo. Los nombres y las rutas de archivos "
+                      "(de tus órdenes, de tus favoritos y de los resultados de las acciones) salen "
+                      "del equipo hacia el proveedor.")
+    if capacidad and capacidad.get("aprobadas", 0) < capacidad.get("total", 0):
+        lineas.append(f"Este modelo no pasó la prueba de capacidad ({capacidad['aprobadas']}/"
+                      f"{capacidad['total']}). VOX Desk funciona igual, con las mismas reglas de "
+                      "seguridad; repite la prueba con vox --probar-modelo.")
+    if not config.motor.seccion:
+        lineas.append("Aviso: config.toml no tiene sección [motor]: se usa el proveedor sdk, el "
+                      "motor de siempre. Puedes configurar otro proveedor (config.ejemplo.toml y "
+                      "la sección Modelos del README lo explican).")
+    return lineas
+
+
 async def bucle(config: Configuracion) -> None:
     acciones = crear_acciones(config)
     agente = crear_agente(DIR_APP, acciones)
+    capacidad = resultado_guardado(ajustes_del_motor(DIR_APP, config))
 
-    print("VOX Desk · fase 1 (consola)")
-    print(f"Backend: {agente.descripcion}")
+    for linea in lineas_del_banner(agente, config, capacidad):
+        print(linea)
     print('Escribe una orden ("salir" para terminar).\n')
 
     ultima_orden = ""
@@ -88,16 +121,45 @@ async def bucle(config: Configuracion) -> None:
     print("Hasta luego.")
 
 
-def main() -> None:
+def comprobar_motor(config: Configuracion) -> None:
+    """Crea el motor sin llamarlo, para que una clave o un paquete que falta dé su error claro
+    antes de la prueba de capacidad. Lanza `ErrorMotor`."""
+    crear_agente(DIR_APP, Acciones([], confirmar=lambda mensaje: False, config=config),
+                 system_prompt="")
+
+
+def leer_argumentos(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="vox", allow_abbrev=False,
+                                     description="VOX Desk en la consola.")
+    parser.add_argument("--probar-modelo", action="store_true",
+                        help="Repite la prueba de capacidad del modelo configurado (4 "
+                             "comprobaciones en simulación) y termina.")
+    argumentos, desconocidos = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
+    if desconocidos and argv is not None:
+        print(f"Aviso: se ignoran estos argumentos: {' '.join(desconocidos)}")
+    return argumentos
+
+
+def main(argv: list[str] | None = None) -> None:
     preparar_consola()
+    argumentos = leer_argumentos(argv)
     try:
         config = preparar_configuracion(es_interactivo())
         for aviso in config.avisos:
             print(f"Aviso de configuración: {aviso}")
         activar(config)
+        comprobar_motor(config)
+        if argumentos.probar_modelo:
+            probar_modelo(config)
+            return
+        # La primera vez con una combinación de proveedor, url_base y modelo.
+        prueba_automatica(config)
         asyncio.run(bucle(config))
     except ErrorConfiguracion as error:
         print(f"Error de configuración: {error}", file=sys.stderr)
+        sys.exit(2)
+    except ErrorMotor as error:
+        print(error, file=sys.stderr)
         sys.exit(2)
     except KeyboardInterrupt:
         print("\nHasta luego.")

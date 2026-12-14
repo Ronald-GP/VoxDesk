@@ -528,10 +528,11 @@ def _respuestas(*textos):
 
 
 def test_primer_arranque_con_enter_crea_config_por_defecto(config_en, espias, casa):
-    preguntar, preguntas = _respuestas("", "", "", "")
+    # Nombre, raíces, editor, asistente y proveedor (con Enter, sdk: no pregunta más).
+    preguntar, preguntas = _respuestas("", "", "", "", "")
     mensajes = []
     config = preparar_configuracion(True, preguntar=preguntar, mostrar=mensajes.append)
-    assert len(preguntas) == 4
+    assert len(preguntas) == 5
     assert config_en.is_file()
     assert str(config_en) in mensajes[-1]
     datos = tomllib.loads(config_en.read_text(encoding="utf-8"))
@@ -549,11 +550,12 @@ def test_primer_arranque_con_respuestas(config_en, libre, espias, casa):
         f" {libre} ; ",
         "cursor",
         "",
+        "",  # proveedor: sdk
     )
     mensajes = []
     espias["path"] |= {"cursor.cmd"}
     config = preparar_configuracion(True, preguntar=preguntar, mostrar=mensajes.append)
-    assert len(preguntas) == 5
+    assert len(preguntas) == 6
     assert any("no existe" in m for m in mensajes)
     assert config.nombre_usuario == 'Ana "la jefa"'
     assert config.raices == (Path.home().resolve(), libre)
@@ -563,17 +565,17 @@ def test_primer_arranque_con_respuestas(config_en, libre, espias, casa):
 
 
 def test_primer_arranque_rechaza_comando_con_caracteres_especiales(config_en, espias):
-    preguntar, preguntas = _respuestas("", "", "code & calc", "code", "")
+    preguntar, preguntas = _respuestas("", "", "code & calc", "code", "", "")
     mensajes = []
     config = preparar_configuracion(True, preguntar=preguntar, mostrar=mensajes.append)
-    assert len(preguntas) == 5
+    assert len(preguntas) == 6
     assert config.comando_editor == "code"
     assert any("caracteres no permitidos" in m for m in mensajes)
 
 
 def test_primer_arranque_avisa_si_no_encuentra_el_comando(config_en, espias):
     espias["path"] = set()
-    preguntar, _ = _respuestas("", "", "", "")
+    preguntar, _ = _respuestas("", "", "", "", "")
     mensajes = []
     config = preparar_configuracion(True, preguntar=preguntar, mostrar=mensajes.append)
     assert config_en.is_file() and config.comando_editor == "code"

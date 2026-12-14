@@ -10,6 +10,11 @@ Aplicación de escritorio para Windows, en **Python 3.11+**, que escucha una ord
 la interpreta con un modelo de lenguaje (API con *tool use*) y ejecuta únicamente
 las acciones del catálogo de VOX Desk, con confirmación hablada/escrita del usuario.
 
+El modelo es intercambiable (sección `[motor]` de `config.toml`): cualquier proveedor con una API
+de chat compatible con llamadas a herramientas, en la nube o en un servidor local, o el motor
+original (proveedor `sdk`, extra opcional `pip install -e .[sdk]`). El comportamiento del agente
+no cambia con el motor, y una prueba de capacidad comprueba cada modelo la primera vez.
+
 ## Alcance funcional (igual al prototipo)
 
 Acciones (herramientas que el modelo puede invocar):
@@ -39,15 +44,18 @@ voxdesk-app/
 ├── voxdesk/
 │   ├── __main__.py        # bucle principal: escuchar → interpretar → confirmar → ejecutar → reportar
 │   ├── voz.py             # captura de micrófono (sounddevice) + transcripción local con faster-whisper (modelo "small", idioma es)
-│   ├── agente.py          # llamada al modelo con el system prompt (PROMPT.md) y las tools
+│   ├── agente.py          # bucle del agente con el system prompt (PROMPT.md) y las tools, igual con cualquier motor
+│   ├── motor.py           # motores de lenguaje: API de chat compatible (nube o local) y el motor original (sdk)
+│   ├── capacidad.py       # prueba de capacidad del modelo (vox --probar-modelo)
 │   ├── acciones.py        # implementación de cada herramienta con subprocess; política de rutas: alias de favorito o ruta absoluta dentro de las raíces permitidas, sin carpetas protegidas
 │   ├── conocimiento.py    # carga proyectos.md y acciones.md
 │   ├── registro.py        # registro/acciones.log (fecha, orden, acción, resultado)
 │   └── tts.py             # respuesta hablada opcional (pyttsx3 o la voz de Windows)
 ├── conocimiento/          # copia de los mismos .md del prototipo
 ├── tests/                 # pruebas: resolución de alias, política de rutas (fuera de las raíces, carpetas protegidas, inexistentes), rechazo de acciones fuera de catálogo
-├── .env.example           # clave de API opcional (la clave nunca va en el código ni en git)
-├── requirements.txt       # SDK del modelo, faster-whisper, sounddevice, numpy, python-dotenv, pyttsx3
+├── config.ejemplo.toml    # configuración de ejemplo, con la sección [motor] (proveedor, url_base, modelo, clave)
+├── .env.example           # claves opcionales (la clave nunca va en el código, en config.toml ni en git)
+├── requirements.txt       # openai (proveedor compatible), faster-whisper, sounddevice, numpy, python-dotenv, pyttsx3; el motor original va en el extra [sdk]
 └── README.md
 ```
 
@@ -55,8 +63,8 @@ voxdesk-app/
 
 1. Tecla de activación (p. ej. `Ctrl+Alt+V`) o comando "escuchar" → graba hasta 8 s de audio.
 2. `voz.py` transcribe en local (sin enviar audio a terceros).
-3. `agente.py` envía al modelo: system prompt = `PROMPT.md` + contenido de `proyectos.md` y
-   `acciones.md`; mensaje = transcripción. El modelo responde con texto (Entendí / Plan) y, si
+3. `agente.py` envía al modelo configurado en `[motor]`: system prompt = `PROMPT.md` + contenido
+   de `proyectos.md` y `acciones.md`; mensaje = transcripción. El modelo responde con texto (Entendí / Plan) y, si
    procede, una llamada a herramienta.
 4. La app muestra el plan y espera "sí" (voz o teclado). Para `iniciar_asistente` la
    confirmación es obligatoria; para abrir, basta con que la orden lo pidiera textualmente.
@@ -84,5 +92,5 @@ voxdesk-app/
 > Lee `ESPECIFICACION_app.md` y `conocimiento/*.md`. Construye la aplicación descrita en
 > Python siguiendo la arquitectura propuesta, empezando por `acciones.py` y sus pruebas
 > (validación de rutas y rechazo de acciones fuera de catálogo), luego `agente.py` con tool
-> use, y por último `voz.py`. Usa `.env` para la clave de API y no la escribas en ningún
-> archivo versionado. Muéstrame el plan antes de crear archivos.
+> use y un motor intercambiable, y por último `voz.py`. Usa `.env` para la clave de API y no la
+> escribas en ningún archivo versionado. Muéstrame el plan antes de crear archivos.

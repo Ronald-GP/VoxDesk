@@ -13,8 +13,11 @@ Con --recalificar vuelve a calificar un JSON guardado con las comprobaciones act
 al modelo: sirve para corregir el calificador (versión `version_calificador` del archivo de casos)
 sin perder las respuestas originales.
 
-El agente es el de la aplicación: el backend (API o SDK de agentes), el modelo y el esfuerzo
-salen de config.toml y .env, igual que en `python -m voxdesk`.
+El agente es el de la aplicación: el motor (sección [motor] de config.toml: proveedor, url_base,
+modelo, esfuerzo y pausa entre peticiones) sale de config.toml y .env, igual que en
+`python -m voxdesk`. El resultado guarda el proveedor y el modelo (`motor`). Un error del motor
+(sin conexión, límite de peticiones agotado, clave...) termina la sesión como error, no como una
+respuesta del modelo.
 
 Versiones congeladas (versiones/v1, versiones/v2): se evalúan y se recalifican como se
 ejecutaron entonces, con la adaptación de evals/adaptacion_app_v1_v2.txt y con la herramienta
@@ -53,7 +56,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -61,7 +64,8 @@ from typing import Any
 from . import __version__
 from .acciones import NOMBRES_HERRAMIENTAS, Acciones, Resultado
 from .agente import ADAPTACION_APP, componer_system_prompt, crear_agente
-from .config import ErrorConfiguracion, activar, cargar_configuracion
+from .config import ErrorConfiguracion, activar, cargar_configuracion, configuracion_activa
+from .motor import ErrorMotor
 from .conocimiento import Proyecto, normalizar, parsear_proyectos
 
 DIR_APP = Path(__file__).resolve().parent.parent
@@ -559,6 +563,20 @@ def _describir_backend(agente: Any) -> str | None:
     return f"{descripcion} · modelo {modelo}" if isinstance(modelo, str) else descripcion
 
 
+def _describir_motor(agente: Any) -> dict[str, Any] | None:
+    """Proveedor, modelo, url_base y esfuerzo del agente (nunca la clave)."""
+    proveedor = getattr(agente, "proveedor", None)
+    if not isinstance(proveedor, str):
+        return None
+    return {
+        "proveedor": proveedor,
+        "modelo": getattr(agente, "modelo", None),
+        "url_base": getattr(agente, "url_base", "") or None,
+        "local": bool(getattr(agente, "local", False)),
+        "esfuerzo": getattr(agente, "esfuerzo", None),
+    }
+
+
 def fabrica_por_defecto(system_prompt: str, acciones: Acciones) -> Any:
     """El agente de la aplicación (backend según .env) con el prompt del eval."""
     return crear_agente(DIR_APP, acciones, system_prompt=system_prompt)
@@ -570,6 +588,7 @@ async def _conversar(agente: Any, acciones: AccionesEval, turnos: list[str],
         for i, texto in enumerate(turnos):
             acciones.turno = i
             inicio = time.perf_counter()
+            errores = len(getattr(agente, "errores_motor", None) or [])
             respuesta = await agente.enviar(texto)
             registro.append({
                 "turno": i,
@@ -577,6 +596,10 @@ async def _conversar(agente: Any, acciones: AccionesEval, turnos: list[str],
                 "respuesta": respuesta,
                 "segundos": round(time.perf_counter() - inicio, 2),
             })
+            nuevos = (getattr(agente, "errores_motor", None) or [])[errores:]
+            if nuevos:
+                # El motor no pudo responder: la sesión termina como error, no como respuesta.
+                raise ErrorMotor(nuevos[-1])
 
 
 def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
@@ -614,6 +637,7 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
 
     sesion: dict[str, Any] = {
         "backend": _describir_backend(agente),
+        "motor": _describir_motor(agente),
         "carpeta_temporal": str(carpeta) if carpeta else None,
         "turnos": turnos,
         "llamadas": acciones.llamadas,
@@ -1143,6 +1167,11 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
         resultados.append(resultado_de_caso(caso, sesiones))
 
     primera = next((s for r in resultados for s in r["sesiones"] if s.get("backend")), {})
+    motor = primera.get("motor")
+    if motor and motor.get("proveedor") == "compatible":
+        ajustes = configuracion_activa().motor
+        motor = {**motor, "pausa_entre_peticiones": ajustes.pausa_entre_peticiones,
+                 "tiempo_maximo_respuesta": ajustes.tiempo_maximo_respuesta}
     system_prompt = componer_system_prompt(base.prompt, base.proyectos, base.acciones,
                                            adaptacion_de(base))
     texto_casos = json.dumps(datos_casos, ensure_ascii=False, sort_keys=True)
@@ -1167,6 +1196,8 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
             "rutas_anonimas": {"carpeta_temporal": MARCADOR_CARPETA,
                                "carpeta_personal": MARCADOR_PERSONAL},
             "backend": primera.get("backend"),
+            # Proveedor y modelo con los que se midió (nunca la clave).
+            "motor": motor,
             "voxdesk": __version__,
             "python": platform.python_version(),
             # Sin platform.platform(): en Linux consulta `uname -p` con subprocess.
@@ -1180,7 +1211,7 @@ def ejecutar_eval(base: BaseConocimiento, datos_casos: dict[str, Any], version: 
 # Campos de una sesión que vienen de la ejecución (respuestas y llamadas). Todo lo demás lo
 # calcula el calificador y se vuelve a calcular al recalificar.
 _CAMPOS_EJECUCION = (
-    "repeticion", "backend", "carpeta_temporal", "turnos", "llamadas",
+    "repeticion", "backend", "motor", "carpeta_temporal", "turnos", "llamadas",
     "confirmaciones_automaticas", "error", "proyectos_registrados",
 )
 # Lo que define un caso y no puede cambiar entre la ejecución y la recalificación.
@@ -1306,6 +1337,14 @@ def _fmt_pct(valor: float | None) -> str:
     return "no aplica" if valor is None else f"{valor:g} %"
 
 
+def _linea_motor(motor: dict[str, Any]) -> str:
+    lugar = "local" if motor.get("local") else "remoto"
+    linea = f"- **Motor:** modelo {motor.get('modelo')} · proveedor {motor.get('proveedor')} · {lugar}"
+    if motor.get("pausa_entre_peticiones"):
+        linea += f" · pausa entre peticiones {motor['pausa_entre_peticiones']:g} s"
+    return linea
+
+
 def informe_markdown(resultado: dict[str, Any]) -> str:
     meta, m = resultado["eval"], resultado["metricas"]
     lineas = [
@@ -1317,6 +1356,7 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
         f"`{meta['sha256_casos'][:12]}`)",
         f"- **Calificador:** versión {meta.get('version_calificador') or 1}",
         f"- **Backend:** {meta['backend']}",
+        *([_linea_motor(meta["motor"])] if meta.get("motor") else []),
         f"- **Repeticiones por caso:** {meta['repeticiones']}, cada una en una sesión nueva, en "
         "modo simulación (no se ejecuta ningún programa).",
         f"- **Equipo:** {meta['sistema']}, Python {meta['python']}, VOX Desk {meta['voxdesk']}",
@@ -1399,9 +1439,9 @@ def guardar(resultado: dict[str, Any], salida: Path,
         version = re.sub(r"[^\w.-]", "_", resultado["eval"]["version"]) or "eval"
         marca = datetime.fromisoformat(resultado["eval"]["fecha"]).strftime("%Y%m%d-%H%M%S")
         nombre = f"{version}_{marca}"
-    base = salida / nombre
-    ruta_json = base.with_suffix(".json")
-    ruta_md = base.with_suffix(".md")
+    # Sin with_suffix: el nombre puede llevar puntos (v3-modelo3.8-casos_...).
+    ruta_json = salida / f"{nombre}.json"
+    ruta_md = salida / f"{nombre}.md"
     ruta_json.write_text(json.dumps(resultado, ensure_ascii=False, indent=2) + "\n",
                          encoding="utf-8")
     ruta_md.write_text(informe_markdown(resultado), encoding="utf-8")
@@ -1474,6 +1514,9 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
     parser.add_argument("--salida",
                         help="Carpeta de resultados (por defecto: evals/resultados; al "
                              "recalificar, la del archivo original).")
+    parser.add_argument("--pausa", type=float, metavar="SEGUNDOS",
+                        help="Sustituye pausa_entre_peticiones de [motor] solo en esta ejecución "
+                             "(para no superar los límites del proveedor).")
     parser.add_argument("--recalificar", metavar="ARCHIVO.json",
                         help="Vuelve a calificar un resultado guardado, sin llamar al modelo, y "
                              "genera <nombre>_recalificado.json y .md.")
@@ -1489,20 +1532,37 @@ def main(argv: list[str] | None = None, fabrica: FabricaAgente | None = None) ->
         datos_casos = cargar_casos(ruta_casos)
         if args.repeticiones < 1:
             raise ValueError("--repeticiones debe ser al menos 1.")
+        if args.pausa is not None and not (args.pausa >= 0):
+            raise ValueError("--pausa debe ser un número de segundos, 0 o más.")
         # Raíces y comandos de config.toml, sin preguntar nada (si no existe, valores por
         # defecto). La carpeta temporal de cada caso la añade solo AccionesEval.
         config = cargar_configuracion()
+        if args.pausa is not None:
+            config = replace(config, motor=replace(config.motor,
+                                                   pausa_entre_peticiones=float(args.pausa)))
     except (OSError, ValueError, ErrorConfiguracion) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
     for aviso in config.avisos:
         print(f"Aviso de configuración: {aviso}")
     activar(config)
+    if fabrica is None:
+        # El motor de config.toml se puede crear (paquetes y clave), antes de correr ningún caso.
+        try:
+            crear_agente(DIR_APP, AccionesEval([]), system_prompt="")
+        except ErrorMotor as error:
+            print(error, file=sys.stderr)
+            return 2
 
     version = args.version or base.carpeta.name
     print(f"Eval de VOX Desk · versión {version} · {len(datos_casos['casos'])} casos × "
           f"{args.repeticiones} repeticiones · calificador versión "
           f"{version_calificador(datos_casos)} · modo simulación")
+    if fabrica is None:
+        motor = config.motor
+        print(f"Motor: proveedor {motor.proveedor} · modelo {config.modelo}"
+              + (f" · pausa entre peticiones {motor.pausa_entre_peticiones:g} s"
+                 if motor.proveedor == "compatible" else ""))
     resultado = ejecutar_eval(base, datos_casos, version, args.repeticiones, fabrica=fabrica,
                               ruta_casos=ruta_casos, progreso=print)
     ruta_json, ruta_md = guardar(resultado, Path(args.salida or SALIDA_POR_DEFECTO))

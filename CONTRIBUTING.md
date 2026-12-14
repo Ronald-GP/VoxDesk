@@ -14,7 +14,17 @@ Reglas para trabajar en el código de este repositorio. No es el prompt de VOX D
 
 ## Pruebas
 
-Ejecuta `pytest` antes de cada commit; deben pasar todas.
+Ejecuta `pytest` antes de cada commit; deben pasar todas. Instala antes el extra opcional del
+proveedor sdk (`pip install -e .[sdk]`): sus pruebas lo necesitan, y GitHub Actions también lo
+instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clientes simulados.
+
+## Motores y modelos
+
+- El comportamiento del agente (prompt, Plan, doble confirmación, política de rutas) no depende
+  del motor: las herramientas se definen una vez en `acciones.py` y el bucle del agente es el
+  mismo para todos (`agente.py`). Un motor nuevo solo traduce mensajes y herramientas.
+- En la documentación, el motor original se nombra como «motor por defecto de la V3» o
+  «proveedor sdk»; el modelo exacto de cada medición consta en el JSON de sus resultados.
 
 ## Commits
 

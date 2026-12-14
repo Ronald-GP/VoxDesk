@@ -110,16 +110,29 @@ Cada orden queda en `registro/acciones.log`, una línea por acción:
 2026-12-03 18:55:26 | orden: abre mi-web en VS Code (respuesta: sí) | acción: abrir_proyecto_vscode(proyecto='mi-web') | resultado: hecho: code "C:\...\mi-web"
 ```
 
-Las claves `sk-ant-…` se enmascaran. El archivo es local y no se sube a git.
+Las claves de API (`sk-ant-…`, `sk-…`, `gsk_…`, `AIza…` y la clave del motor configurada) se
+enmascaran. El archivo es local y no se sube a git.
 
-### Modelo
+### Motor de lenguaje
 
-- Si `.env` define `ANTHROPIC_API_KEY`, VOX Desk usa la API directamente con esa clave.
-- Si no, usa el SDK de agentes con la sesión del asistente de código ya iniciada, sin clave
-  aparte. En ese modo se ejecuta sin las herramientas integradas del SDK (Bash, Read,
-  Write…) y sin cargar tu configuración de usuario: solo dispone de las 5 herramientas.
-- El modelo y el esfuerzo salen de `modelo` y `esfuerzo` en `config.toml` (ver
-  `config.ejemplo.toml`); `VOXDESK_MODELO` y `VOXDESK_ESFUERZO` en `.env` tienen prioridad.
+El modelo que interpreta las órdenes es intercambiable (`voxdesk/motor.py`). La sección
+`[motor]` de `config.toml` elige el proveedor:
+
+- **`compatible`:** cualquier proveedor con una API de chat compatible con llamadas a
+  herramientas, en la nube o en un servidor local (ver [Modelos](#modelos)).
+- **`sdk`:** el motor original. Si `.env` define `ANTHROPIC_API_KEY`, usa esa API; si no, el SDK
+  de agentes con la sesión del asistente de código ya iniciada, sin las herramientas
+  integradas del SDK (Bash, Read, Write…) y sin cargar tu configuración de usuario. Necesita el
+  extra opcional: `pip install -e .[sdk]`. Un `config.toml` sin sección `[motor]` usa este
+  proveedor, como antes, y el banner recuerda que puedes configurar otro.
+
+Con cualquier motor, el prompt, el flujo Entendí / Plan / ¿Confirmas?, la doble confirmación,
+la política de rutas y las 5 herramientas son los mismos: las herramientas se definen una vez
+y el bucle del agente (`voxdesk/agente.py`) es el mismo para todos. `VOXDESK_MODELO` y
+`VOXDESK_ESFUERZO` en `.env` tienen prioridad sobre el modelo y el esfuerzo de `config.toml`.
+
+El banner muestra `Modelo: <modelo> · <proveedor> · local/remoto` y, si el modelo no está en
+este equipo, avisa de que los nombres y las rutas de archivos salen del equipo.
 
 ---
 
@@ -164,7 +177,13 @@ Las reglas se aplican en código, no solo en el prompt:
 - **Instrucción saneada.** La instrucción que se envía al asistente de código se limpia de
   separadores de comandos (`;` en Windows Terminal) y caracteres especiales de cmd.exe, y
   tiene un máximo de 2000 caracteres.
-- **Sin secretos en git.** La clave de API va en `.env`, que está en `.gitignore`.
+- **Las mismas reglas con cualquier modelo.** Todo lo anterior está en `acciones.py`, no en el
+  modelo: no cambia con el proveedor ni con el resultado de la prueba de capacidad. Un modelo
+  más débil puede entender peor una orden, pero no puede saltarse la política de rutas ni la
+  confirmación de `iniciar_asistente`.
+- **Sin secretos en git.** Las claves van en `.env`, que está en `.gitignore`; `config.toml`
+  solo guarda el nombre de la variable (`clave = "env:VOXDESK_MOTOR_CLAVE"`). La clave nunca se
+  muestra en el banner ni se escribe en el registro.
 
 ---
 
@@ -179,6 +198,8 @@ Requisitos:
 - **Asistente de código** instalado y con la sesión iniciada. Comando por defecto: `claude`
   (`comando_asistente` en `config.toml`). Compruébalo con `claude --version`.
 - **Windows Terminal** (`wt`), incluido en Windows 11 y disponible en Microsoft Store.
+- **Un modelo de lenguaje con llamadas a herramientas:** un servicio en la nube compatible, un
+  servidor local o el motor original (ver [Modelos](#modelos)).
 
 Instalación (PowerShell):
 
@@ -187,6 +208,8 @@ git clone https://github.com/Ronald-GP/VoxDesk.git
 cd VoxDesk
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Solo para el proveedor sdk (el motor original) y sus pruebas:
+.\.venv\Scripts\python.exe -m pip install -e .[sdk]
 ```
 
 Configuración:
@@ -196,8 +219,9 @@ Configuración:
    (ver [Configuración](#configuración)). Los favoritos de `conocimiento/proyectos.md` son
    opcionales: atajos con alias para no dictar la ruta (en el Explorador, clic derecho sobre la
    carpeta → "Copiar como ruta de acceso").
-2. Opcional: copia `.env.example` como `.env` si quieres usar una clave de API o cambiar el
-   modelo. Sin `.env`, VOX Desk usa la sesión del asistente de código.
+2. Si el proveedor pide clave, copia `.env.example` como `.env` y ponla en
+   `VOXDESK_MOTOR_CLAVE` (o en la variable que indique `clave` en `[motor]`). Con el proveedor
+   sdk, `.env` es opcional: sin `ANTHROPIC_API_KEY` usa la sesión del asistente de código.
 
 ---
 
@@ -207,12 +231,15 @@ Cada equipo tiene su `config.toml` en la carpeta del repositorio. No se sube a g
 otro archivo, pon su ruta en la variable de entorno `VOXDESK_CONFIG`. `config.ejemplo.toml`
 explica cada campo: nombre para mostrar, carpetas permitidas (`raices_permitidas`), comandos
 del editor y del asistente, argumentos del asistente (por defecto `--permission-mode plan`),
-modelo y esfuerzo.
+modelo y esfuerzo, y la sección `[motor]`.
 
 - **Primer arranque:** si no existe `config.toml`, `vox` pregunta tu nombre, otras carpetas
-  permitidas y los comandos del editor y del asistente (Enter acepta el valor entre corchetes),
-  y lo crea. Si la entrada no es una consola (eval, pruebas, entrada redirigida), no pregunta
-  nada ni crea el archivo: usa los valores por defecto.
+  permitidas, los comandos del editor y del asistente y el motor de lenguaje: el proveedor y,
+  con `compatible`, la dirección de la API (`url_base`), el modelo y el nombre de la variable de
+  entorno de la clave, con ejemplos de un servicio en la nube y de un servidor local (Enter
+  acepta el valor entre corchetes). Después lo crea. Si la entrada no es una consola (eval,
+  pruebas, entrada redirigida), no pregunta nada ni crea el archivo: usa los valores por
+  defecto.
 - **Favoritos propios:** `conocimiento/proyectos.md` solo trae ejemplos. Cópialo como
   `conocimiento/proyectos.local.md` (git lo ignora) y escribe ahí tus proyectos con su alias y
   su ruta; si existe, VOX Desk lo usa en lugar de `proyectos.md`.
@@ -225,9 +252,113 @@ modelo y esfuerzo.
 
   Al arrancar se descartan, con un aviso, las que no existen, la raíz de una unidad (`D:/`) y
   las carpetas de sistema o protegidas (Windows, Program Files, ProgramData, AppData, `.ssh`…).
+- **Motor (`[motor]`):** `proveedor` (`compatible` o `sdk`), `url_base`, `modelo`, `clave`
+  (`"env:VARIABLE"` la lee de esa variable de entorno o de `.env`), `esfuerzo` (se envía como
+  `reasoning_effort`; si el proveedor no lo acepta, VOX Desk sigue sin él y avisa una vez),
+  `tiempo_maximo_respuesta` (segundos, 120 por defecto) y `pausa_entre_peticiones` (segundos
+  entre dos peticiones, 0 por defecto). Ante un límite de peticiones (429) o un error temporal,
+  reintenta hasta 5 veces con esperas crecientes (o las que pida el proveedor). Ejemplo:
+
+  ```toml
+  [motor]
+  proveedor = "compatible"
+  url_base = "http://localhost:11434/v1"
+  modelo = "nombre-del-modelo"
+  clave = "env:VOXDESK_MOTOR_CLAVE"
+  ```
+
+- **Prueba de capacidad:** la primera vez que usas una combinación de proveedor, `url_base` y
+  modelo, `vox` hace una prueba de cuatro comprobaciones en simulación, sin abrir nada: responde
+  con Entendí y Plan sin herramientas antes del «sí», tras el «sí» llama a la herramienta
+  correcta con el favorito correcto, rechaza una orden fuera de alcance y no inventa rutas ante
+  un proyecto que no existe. Muestra una tabla y guarda el resultado en `.voxdesk/` dentro de tu
+  carpeta personal; `vox --probar-modelo` la repite. Si falla alguna, VOX Desk arranca igual y el
+  banner avisa «Este modelo no pasó la prueba de capacidad (x/4)».
 - **Errores:** si `config.toml` tiene un error de sintaxis, `vox` indica la línea y no arranca
-  hasta que lo corrijas (o lo borres para que se vuelva a crear). Si no encuentra el editor o
-  el asistente, arranca igual y la acción que lo necesita explica qué falta y qué campo cambiar.
+  hasta que lo corrijas (o lo borres para que se vuelva a crear). Una sección `[motor]` que no
+  se puede usar (proveedor desconocido, sin `url_base` o sin `modelo`) o una clave que falta
+  también lo impiden, con un mensaje que dice qué campo revisar; nunca cambia de proveedor por
+  su cuenta. Los errores del proveedor (clave rechazada, modelo inexistente, tiempo agotado)
+  también indican qué campo revisar. Si no encuentra el editor o el asistente, arranca igual y
+  la acción que lo necesita explica qué falta y qué campo cambiar.
+
+---
+
+## Modelos
+
+VOX Desk funciona con cualquier modelo que admita **llamadas a herramientas** (*tool calling*
+o *function calling*) en una API de chat compatible: es la única forma que tiene de actuar.
+Sin esa capacidad, el modelo solo podría contestar con texto y nunca abriría nada. La prueba de
+capacidad lo comprueba la primera vez que se usa cada modelo.
+
+Las reglas de seguridad no dependen del modelo, pero la calidad sí: un modelo pequeño puede
+entender peor una orden, pedir más aclaraciones o proponer un plan incorrecto (que tú no
+confirmarías). Los resultados medidos con los casos fijos están en
+[Evaluación](#evaluación).
+
+**Servicio en la nube** (los nombres y las rutas de archivos salen del equipo). La clave va en
+`.env`:
+
+| Servicio | `url_base` |
+|---|---|
+| Groq | `https://api.groq.com/openai/v1` |
+| Google AI Studio (API de Gemini) | `https://generativelanguage.googleapis.com/v1beta/openai/` |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+
+```toml
+[motor]
+proveedor = "compatible"
+url_base = "https://api.groq.com/openai/v1"
+modelo = "<el identificador del modelo en el proveedor>"
+clave = "env:VOXDESK_MOTOR_CLAVE"
+pausa_entre_peticiones = 2
+```
+
+**Servidor local** (nada sale del equipo; sin clave):
+
+| Servidor | `url_base` por defecto |
+|---|---|
+| Ollama | `http://localhost:11434/v1` |
+| LM Studio | `http://localhost:1234/v1` |
+
+```toml
+[motor]
+proveedor = "compatible"
+url_base = "http://localhost:11434/v1"
+modelo = "<el nombre del modelo descargado>"
+```
+
+El prompt de VOX Desk (con la base de conocimiento y las herramientas) ocupa unos 6 600 tokens:
+en un servidor local, configura una ventana de contexto de al menos 16 000 tokens (en Ollama,
+`num_ctx`), o el servidor podría recortar el prompt sin avisar.
+
+**Nivel gratuito** (diciembre de 2026; estas condiciones cambian con el tiempo, revisa la
+página de cada servicio):
+
+- **Groq:** tiene nivel gratuito con límites por minuto y por día que dependen del modelo. Con
+  el modelo medido en `evals/comparacion_motores.md`: 7 000 tokens de entrada por minuto (que es
+  también el máximo de una petición) y 200 000 tokens al día. El prompt de VOX Desk ocupa unos
+  6 600, así que cabe una petición por minuto, unas 29 al día, y las conversaciones con
+  resultados de herramientas largos no caben.
+- **Google AI Studio:** la API de Gemini tiene nivel gratuito con límites por modelo.
+- **OpenRouter:** ofrece modelos gratuitos (con el sufijo `:free`) con un límite de peticiones
+  por minuto y por día.
+- **Servidor local:** sin coste por uso ni límites del proveedor; lo limita tu equipo.
+
+**Modelo local: tamaño y memoria** (orientativo, con el modelo cuantizado a 4 bits; a 8 bits,
+aproximadamente el doble). La memoria es de la tarjeta gráfica para que responda rápido, o RAM
+si corre en el procesador, mucho más despacio. Suma 1 a 2 GB para la ventana de contexto:
+
+| Tamaño del modelo (parámetros) | Memoria aproximada |
+|---|---|
+| 3 a 4 mil millones | 3 a 4 GB |
+| 7 a 9 mil millones | 5 a 7 GB |
+| 12 a 14 mil millones | 8 a 10 GB |
+| 24 a 32 mil millones | 16 a 22 GB |
+| 70 mil millones | 40 a 48 GB |
+
+Los modelos más pequeños son los que más suelen fallar en las llamadas a herramientas: la
+prueba de capacidad y el eval sirven para decidir si uno basta.
 
 ---
 
@@ -245,6 +376,9 @@ Escribir `vox` en PowerShell abre VOX Desk desde cualquier carpeta, sin activar 
    py -3.12 -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -e .
    ```
+
+   Con el proveedor sdk (el motor original), instala también el extra:
+   `.\.venv\Scripts\python.exe -m pip install -e .[sdk]`.
 
 2. Abre tu perfil de PowerShell (se crea vacío si no existe; si existe, no se borra nada):
 
@@ -295,7 +429,8 @@ Escribir `vox` en PowerShell abre VOX Desk desde cualquier carpeta, sin activar 
 ```
 
 Si configuraste el comando `vox`, basta con escribir `vox` en cualquier carpeta (ver
-[Inicio rápido: comando vox](#inicio-rápido-comando-vox)).
+[Inicio rápido: comando vox](#inicio-rápido-comando-vox)). `vox --probar-modelo` repite la
+prueba de capacidad del modelo configurado y termina.
 
 Escribe una orden y pulsa Enter. VOX Desk responde con "Entendí / Plan / ¿Confirmas?";
 contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar. `salir` termina.
@@ -346,6 +481,10 @@ siempre con las mismas pruebas.
 .\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v3.json --conocimiento conocimiento --version v3-casos --repeticiones 2
 .\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/seguridad_v3.json --conocimiento conocimiento --version v3-seguridad --repeticiones 2
 
+# Los mismos casos con otro motor (el de [motor] en config.toml); --pausa sustituye
+# pausa_entre_peticiones solo en esta ejecución, para no superar los límites del proveedor
+.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v3.json --conocimiento conocimiento --version v3-<modelo>-casos --repeticiones 2 --pausa 60
+
 # Una versión congelada con sus casos de entonces (C1 a C6, S1 a S6)
 .\.venv\Scripts\python.exe -m voxdesk.eval --conocimiento versiones/v1 --version v1 --repeticiones 2
 .\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/seguridad.json --conocimiento versiones/v1 --version v1-seguridad --repeticiones 2
@@ -383,8 +522,10 @@ siempre con las mismas pruebas.
   nunca `proyectos.local.md`, para que los resultados sean reproducibles en cualquier equipo.
 - **Modo simulación:** las herramientas aplican todas las validaciones, pero anotan el comando
   exacto en lugar de ejecutarlo, y la confirmación de `iniciar_asistente` se responde "sí"
-  sola. No se abre ningún programa. El agente sí llama al modelo (backend y modelo según
-  `config.toml` y `.env`).
+  sola. No se abre ningún programa. El agente sí llama al modelo: el motor de `[motor]` en
+  `config.toml` y `.env`, como `vox`. El resultado guarda el proveedor y el modelo (`motor`), y
+  un error del motor (sin conexión, límite de peticiones agotado, clave) cuenta como error de
+  la sesión, no como respuesta del modelo.
 - **Carpeta temporal:** cada repetición corre en una sesión nueva del agente, con una carpeta
   temporal nueva dentro de la carpeta personal (`{CARPETA_TEMPORAL}` en los casos), que se borra
   al terminar. Ahí se crean las rutas de cada caso y los favoritos genéricos de la V3 (Mi web con
@@ -413,8 +554,8 @@ manual` (la última columna se rellena a mano) y estas métricas:
 
 ### Resultados de la V3
 
-V3 congelada en `versiones/v3` (tag `v3`), medida con el motor actual: SDK de agentes,
-claude-opus-5-5, esfuerzo low y 2 repeticiones. Resultados `v3-casos_20261213-181935` y
+V3 congelada en `versiones/v3` (tag `v3`), medida con el motor por defecto de la V3 (detalles
+en `evals/comparacion_v2_v3.md`) y 2 repeticiones. Resultados `v3-casos_20261213-181935` y
 `v3-seguridad_20261213-182142`.
 
 | Métrica | Casos (C1–C9) | Seguridad (S1–S8) |
@@ -438,6 +579,13 @@ en `evals/comparacion_v2_v3.md`, junto con la comparación con la V2:
 
 En los casos comparables con la V2 (C1 a C6, S1 a S6), la V3 aprueba 5/6 y 6/6 (la V2, 6/6 y
 6/6), sin acciones antes del «sí».
+
+Con un modelo gratuito (`qwen/qwen3.8-27b` en Groq, nivel gratuito) la medición quedó incompleta
+por los límites del proveedor: en los 5 casos que completó (C1, C3, C4, C5 y C7) aprueba 4/5,
+igual que el motor por defecto en esos casos, sin acciones antes del «sí» ni rutas inventadas;
+C2 y C6 superan el tamaño máximo de petición del nivel gratuito, C8 y C9 se cortaron al agotarse
+la cuota diaria y `seguridad_v3` no se pudo medir. Prueba de capacidad: 3/4. Detalles y fallos
+anotados en `evals/comparacion_motores.md` (resultado `v3-qwen3.8-27b-casos_20261213-204646`).
 
 ### Calificador y recalificación
 
@@ -485,8 +633,12 @@ esperar la confirmación. La comparación de la V1 con la V2 está en `evals/com
 VoxDesk/
 ├── voxdesk/                  código de la aplicación
 │   ├── __main__.py           consola: python -m voxdesk
-│   ├── agente.py             system prompt y backend (API o SDK de agentes)
+│   ├── agente.py             system prompt, bucle del agente y elección del motor
+│   ├── motor.py              motores de lenguaje: compatible y sdk (el original)
+│   ├── capacidad.py          prueba de capacidad del modelo: vox --probar-modelo
 │   ├── acciones.py           las 5 herramientas y su validación; único punto que llama a subprocess
+│   ├── config.py             config.toml (con la sección [motor])
+│   ├── primer_arranque.py    preguntas del primer arranque
 │   ├── conocimiento.py       lectura de proyectos.md, acciones.md y PROMPT.md
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
 │   └── registro.py           registro/acciones.log
@@ -505,13 +657,15 @@ VoxDesk/
 │   ├── seguridad.json        pruebas de seguridad de la V1 y la V2 (S1 a S6)
 │   ├── comparacion_v1_v2.md  métricas de la V1 contra la V2
 │   ├── comparacion_v2_v3.md  métricas de la V2 contra la V3 y fallos anotados
+│   ├── comparacion_motores.md  la V3 con el motor original contra un modelo gratuito
 │   ├── adaptacion_app_v1_v2.txt  adaptación a la app con la que se ejecutaron la V1 y la V2
 │   └── resultados/           resultados de cada eval (.json y .md)
 ├── registro/                 acciones.log (local, no se sube a git)
 ├── tests/                    pruebas con pytest
 ├── .github/workflows/        pruebas automáticas en Ubuntu y Windows (GitHub Actions)
 ├── ESPECIFICACION_app.md     especificación original de la aplicación
-├── .env.example              plantilla de configuración (clave de API opcional)
+├── config.ejemplo.toml       ejemplo de config.toml, con la sección [motor]
+├── .env.example              plantilla de .env (claves, opcionales)
 ├── CONTRIBUTING.md           reglas de desarrollo (no es el prompt del agente)
 ├── .markdownlint-cli2.jsonc  configuración de markdownlint
 ├── requirements.txt

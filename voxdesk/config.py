@@ -3,17 +3,24 @@
 config.toml no se sube a git; config.ejemplo.toml explica cada campo. Si no existe, se usan los
 valores por defecto. Al cargar se valida todo: lo que no sirve se descarta con un aviso y la
 aplicación sigue con el resto. Un error de sintaxis TOML lanza `ErrorConfiguracion` con la línea.
+
+Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
+Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
+`ErrorConfiguracion` con el campo que hay que revisar, en lugar de cambiar de proveedor solo: otro
+proveedor podría enviar los datos fuera del equipo.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 DIR_APP = Path(__file__).resolve().parent.parent
 ARCHIVO_POR_DEFECTO = DIR_APP / "config.toml"
@@ -39,11 +46,34 @@ CARPETAS_PROTEGIDAS = ("AppData", ".ssh", ".gnupg", ".aws", ".azure", ".docker",
 PROTEGIDAS = frozenset(nombre.casefold() for nombre in CARPETAS_PROTEGIDAS)
 
 CAMPOS = ("nombre_usuario", "raices_permitidas", "comando_editor", "comando_asistente",
-          "argumentos_asistente", "modelo", "esfuerzo")
+          "argumentos_asistente", "modelo", "esfuerzo", "motor")
+
+# Sección [motor].
+PROVEEDORES = ("compatible", "sdk")
+PROVEEDOR_POR_DEFECTO = "sdk"  # sin sección [motor]: el motor de siempre
+CAMPOS_MOTOR = ("proveedor", "url_base", "modelo", "clave", "esfuerzo", "tiempo_maximo_respuesta",
+                "pausa_entre_peticiones")
+TIEMPO_MAXIMO_RESPUESTA = 120.0  # segundos por respuesta del modelo
+PAUSA_ENTRE_PETICIONES = 0.0  # segundos entre dos peticiones al proveedor
+PREFIJO_CLAVE_ENTORNO = "env:"  # clave = "env:VARIABLE": se lee de esa variable de entorno
+VARIABLE_CLAVE_POR_DEFECTO = "VOXDESK_MOTOR_CLAVE"
 
 
 class ErrorConfiguracion(Exception):
     """config.toml no se puede leer (sintaxis TOML, codificación...). El mensaje es para el usuario."""
+
+
+@dataclass(frozen=True)
+class ConfigMotor:
+    """Sección [motor] ya validada. El modelo y el esfuerzo están en `Configuracion`."""
+
+    proveedor: str = PROVEEDOR_POR_DEFECTO
+    url_base: str = ""
+    # "env:VARIABLE" o la clave literal. Nunca se muestra: fuera de repr y de los avisos.
+    clave: str = field(default="", repr=False)
+    tiempo_maximo_respuesta: float = TIEMPO_MAXIMO_RESPUESTA
+    pausa_entre_peticiones: float = PAUSA_ENTRE_PETICIONES
+    seccion: bool = False  # True si config.toml tiene la sección [motor]
 
 
 @dataclass(frozen=True)
@@ -54,8 +84,11 @@ class Configuracion:
     comando_editor: str = COMANDO_EDITOR
     comando_asistente: str = COMANDO_ASISTENTE
     argumentos_asistente: tuple[str, ...] = ARGUMENTOS_ASISTENTE
+    # Modelo y esfuerzo efectivos: los de [motor] o, si no los define, los campos de arriba de
+    # config.toml (.env, con VOXDESK_MODELO y VOXDESK_ESFUERZO, manda sobre los dos).
     modelo: str = MODELO_POR_DEFECTO
     esfuerzo: str = ESFUERZO_POR_DEFECTO
+    motor: ConfigMotor = ConfigMotor()
     archivo: Path | None = None  # de dónde se leyó; None si son los valores por defecto
     avisos: tuple[str, ...] = ()
 
@@ -163,6 +196,115 @@ def _texto(datos: dict[str, Any], campo: str, defecto: str, avisos: list[str]) -
     return valor.strip()
 
 
+def _esfuerzo(datos: dict[str, Any], campo: str, defecto: str, avisos: list[str],
+              nombre: str = "esfuerzo") -> str:
+    esfuerzo = _texto(datos, campo, defecto, avisos).lower()
+    if esfuerzo not in ESFUERZOS:
+        avisos.append(f'{nombre} "{esfuerzo}" no es válido ({", ".join(ESFUERZOS)}); '
+                      f'se usa "{defecto}".')
+        return defecto
+    return esfuerzo
+
+
+def _segundos(datos: dict[str, Any], campo: str, defecto: float, cero_vale: bool,
+              avisos: list[str]) -> float:
+    valor = datos.get(campo, defecto)
+    valido = (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+              and math.isfinite(valor) and (valor >= 0 if cero_vale else valor > 0))
+    if not valido:
+        condicion = "0 o más" if cero_vale else "mayor que 0"
+        avisos.append(f"[motor] {campo} debe ser un número de segundos {condicion}; "
+                      f"se usa {defecto:g}.")
+        return defecto
+    return float(valor)
+
+
+def es_url_local(url_base: str) -> bool:
+    """True si url_base apunta a este equipo (localhost, 127.0.0.1 o ::1)."""
+    try:
+        host = (urlsplit(url_base).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
+def _motor(seccion: Any, modelo: str, esfuerzo: str, avisos: list[str],
+           archivo: Path | None) -> tuple[ConfigMotor, str, str]:
+    """Valida [motor]. Devuelve (motor, modelo efectivo, esfuerzo efectivo)."""
+    donde = f"{archivo}: " if archivo else ""
+    if not isinstance(seccion, dict):
+        raise ErrorConfiguracion(f"{donde}motor debe ser una sección [motor]. Revisa config.toml "
+                                 "(config.ejemplo.toml tiene un ejemplo).")
+    for campo in seccion:
+        if campo not in CAMPOS_MOTOR:
+            avisos.append(f'campo desconocido "{campo}" en [motor] (se ignora).')
+
+    proveedor = seccion.get("proveedor", PROVEEDOR_POR_DEFECTO)
+    if not isinstance(proveedor, str) or proveedor.strip().lower() not in PROVEEDORES:
+        raise ErrorConfiguracion(
+            f"{donde}[motor] proveedor = {proveedor!r} no es válido: usa "
+            + " o ".join(f'"{p}"' for p in PROVEEDORES) + ". Revisa el campo proveedor de [motor].")
+    proveedor = proveedor.strip().lower()
+
+    url_base = seccion.get("url_base", "")
+    if not isinstance(url_base, str):
+        raise ErrorConfiguracion(f"{donde}[motor] url_base debe ser un texto (por ejemplo "
+                                 '"http://localhost:11434/v1"). Revisa el campo url_base de [motor].')
+    url_base = url_base.strip().rstrip("/")
+    if proveedor == "compatible":
+        if not url_base:
+            raise ErrorConfiguracion(f"{donde}[motor] con proveedor compatible necesita url_base, "
+                                     "la dirección de la API del proveedor (por ejemplo "
+                                     '"http://localhost:11434/v1" para un servidor local). '
+                                     "Revisa el campo url_base de [motor].")
+        partes = urlsplit(url_base)
+        if partes.scheme not in ("http", "https") or not partes.hostname:
+            raise ErrorConfiguracion(f'{donde}[motor] url_base = "{url_base}" no es una dirección '
+                                     "http:// o https://. Revisa el campo url_base de [motor].")
+
+    modelo_motor = seccion.get("modelo")
+    if modelo_motor is not None and (not isinstance(modelo_motor, str) or not modelo_motor.strip()):
+        raise ErrorConfiguracion(f"{donde}[motor] modelo debe ser el nombre del modelo, un texto no "
+                                 "vacío. Revisa el campo modelo de [motor].")
+    if proveedor == "compatible" and modelo_motor is None:
+        raise ErrorConfiguracion(f"{donde}[motor] con proveedor compatible necesita modelo, el "
+                                 "nombre del modelo tal como lo da el proveedor. Revisa el campo "
+                                 "modelo de [motor].")
+    if modelo_motor is not None:
+        modelo = modelo_motor.strip()
+    if "esfuerzo" in seccion:
+        esfuerzo = _esfuerzo(seccion, "esfuerzo", esfuerzo, avisos, "[motor] esfuerzo")
+
+    clave = seccion.get("clave", "")
+    if not isinstance(clave, str):
+        raise ErrorConfiguracion(f"{donde}[motor] clave debe ser un texto, por ejemplo "
+                                 f'"{PREFIJO_CLAVE_ENTORNO}{VARIABLE_CLAVE_POR_DEFECTO}". '
+                                 "Revisa el campo clave de [motor].")
+    clave = clave.strip()
+    if clave.lower().startswith(PREFIJO_CLAVE_ENTORNO):
+        variable = clave[len(PREFIJO_CLAVE_ENTORNO):].strip()
+        if not variable:
+            raise ErrorConfiguracion(f'{donde}[motor] clave = "{PREFIJO_CLAVE_ENTORNO}" no indica la '
+                                     "variable de entorno. Revisa el campo clave de [motor].")
+        clave = PREFIJO_CLAVE_ENTORNO + variable
+    elif clave:
+        # El valor no se muestra nunca.
+        avisos.append("[motor] clave está escrita en config.toml; es más seguro guardarla en .env y "
+                      f'poner clave = "{PREFIJO_CLAVE_ENTORNO}{VARIABLE_CLAVE_POR_DEFECTO}".')
+
+    motor = ConfigMotor(
+        proveedor=proveedor,
+        url_base=url_base,
+        clave=clave,
+        tiempo_maximo_respuesta=_segundos(seccion, "tiempo_maximo_respuesta",
+                                          TIEMPO_MAXIMO_RESPUESTA, False, avisos),
+        pausa_entre_peticiones=_segundos(seccion, "pausa_entre_peticiones",
+                                         PAUSA_ENTRE_PETICIONES, True, avisos),
+        seccion=True,
+    )
+    return motor, modelo, esfuerzo
+
+
 def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configuracion:
     """Configuración validada a partir de los datos ya leídos del TOML."""
     avisos: list[str] = []
@@ -211,11 +353,11 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         argumentos = list(ARGUMENTOS_ASISTENTE)
 
     modelo = _texto(datos, "modelo", MODELO_POR_DEFECTO, avisos)
-    esfuerzo = _texto(datos, "esfuerzo", ESFUERZO_POR_DEFECTO, avisos).lower()
-    if esfuerzo not in ESFUERZOS:
-        avisos.append(f'esfuerzo "{esfuerzo}" no es válido ({", ".join(ESFUERZOS)}); '
-                      f'se usa "{ESFUERZO_POR_DEFECTO}".')
-        esfuerzo = ESFUERZO_POR_DEFECTO
+    esfuerzo = _esfuerzo(datos, "esfuerzo", ESFUERZO_POR_DEFECTO, avisos)
+
+    motor = ConfigMotor()
+    if "motor" in datos:
+        motor, modelo, esfuerzo = _motor(datos["motor"], modelo, esfuerzo, avisos, archivo)
 
     prefijo = f"{archivo.name}: " if archivo else ""
     return Configuracion(
@@ -226,6 +368,7 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         argumentos_asistente=tuple(a.strip() for a in argumentos),
         modelo=modelo,
         esfuerzo=esfuerzo,
+        motor=motor,
         archivo=archivo,
         avisos=tuple(prefijo + aviso for aviso in avisos),
     )
@@ -273,10 +416,29 @@ def _cadena(texto: str) -> str:
 
 
 def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
-               comando_asistente: str) -> str:
-    """Contenido de un config.toml nuevo, escrito a mano (sin librerías de escritura)."""
+               comando_asistente: str, proveedor: str = PROVEEDOR_POR_DEFECTO,
+               url_base: str = "", modelo: str = "", variable_clave: str = "") -> str:
+    """Contenido de un config.toml nuevo, escrito a mano (sin librerías de escritura).
+
+    Con proveedor "compatible", [motor] lleva url_base, modelo y, si se indica, la variable de
+    entorno de la clave (clave = "env:VARIABLE"; la clave nunca se escribe aquí).
+    """
     lista = ", ".join(_cadena(r) for r in raices)
     argumentos = ", ".join(_cadena(a) for a in ARGUMENTOS_ASISTENTE)
+    motor = [
+        "# Motor de lenguaje (config.ejemplo.toml explica cada campo).",
+        "[motor]",
+        f"proveedor = {_cadena(proveedor)}",
+    ]
+    if proveedor == "compatible":
+        motor += [f"url_base = {_cadena(url_base)}", f"modelo = {_cadena(modelo)}"]
+        if variable_clave:
+            motor.append(f"clave = {_cadena(PREFIJO_CLAVE_ENTORNO + variable_clave)}")
+        motor += [
+            f"esfuerzo = {_cadena(ESFUERZO_POR_DEFECTO)}",
+            f"tiempo_maximo_respuesta = {TIEMPO_MAXIMO_RESPUESTA:g}",
+            f"pausa_entre_peticiones = {PAUSA_ENTRE_PETICIONES:g}",
+        ]
     return "\n".join([
         "# Configuración de VOX Desk, creada en el primer arranque.",
         "# Puedes editarla cuando quieras: config.ejemplo.toml explica cada campo.",
@@ -291,8 +453,11 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         f"comando_asistente = {_cadena(comando_asistente)}",
         f"argumentos_asistente = [{argumentos}]",
         "",
-        "# Modelo y esfuerzo del agente (.env, si define VOXDESK_MODELO o VOXDESK_ESFUERZO, manda).",
+        "# Modelo y esfuerzo si [motor] no los define (.env, si define VOXDESK_MODELO o",
+        "# VOXDESK_ESFUERZO, manda).",
         f"modelo = {_cadena(MODELO_POR_DEFECTO)}",
         f"esfuerzo = {_cadena(ESFUERZO_POR_DEFECTO)}",
+        "",
+        *motor,
         "",
     ])

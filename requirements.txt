@@ -1,6 +1,10 @@
 # Fase 1 (núcleo sin voz). Las dependencias de voz (faster-whisper, sounddevice, numpy,
 # pyttsx3) se añaden en la fase de voz.
-anthropic>=2.17
-claude-agent-sdk>=0.2.189
+#
+# Las mismas dependencias que pyproject.toml (pytest solo hace falta para las pruebas). openai es
+# el cliente del proveedor "compatible" de la sección [motor] de config.toml.
+openai>=3.68
 python-dotenv>=1.0
 pytest>=8.0
+# Extra opcional [sdk] de pyproject.toml, solo para el proveedor "sdk" (el motor original) y sus
+# pruebas: pip install -e .[sdk]  (instala anthropic>=2.17 y claude-agent-sdk>=0.2.189)

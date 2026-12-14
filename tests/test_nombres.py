@@ -1,4 +1,4 @@
-"""Nombres neutros: la V3 solo ofrece iniciar_asistente y el banner no nombra producto ni modelo.
+"""Nombres neutros: la V3 solo ofrece iniciar_asistente y el banner solo nombra el modelo configurado.
 Las versiones congeladas (versiones/v1, versiones/v2) se evalúan con el nombre de entonces."""
 
 from __future__ import annotations
@@ -31,7 +31,8 @@ from voxdesk.eval import (
 
 DIR_APP = Path(__file__).resolve().parent.parent
 NOMBRE_ANTIGUO = NOMBRES_V1_V2["iniciar_asistente"]
-# Nombres que el banner de la aplicación no debe mostrar.
+# Nombres que el banner de la aplicación no debe mostrar (salvo dentro del nombre del modelo
+# configurado, que el banner sí muestra desde la fase 1 de la V4).
 PROHIBIDOS_EN_BANNER = ("claude", "anthropic")
 
 
@@ -69,7 +70,7 @@ def test_eval_de_la_v3_no_ofrece_el_nombre_antiguo(conocimiento_tmp):
 # ---------------------------------------------------------------- banner
 
 @pytest.mark.parametrize("con_clave", [False, True])
-def test_banner_no_nombra_producto_ni_modelo(con_clave, tmp_path, monkeypatch, capsys):
+def test_banner_no_nombra_producto_mas_alla_del_modelo(con_clave, tmp_path, monkeypatch, capsys):
     (tmp_path / "conocimiento").mkdir()
     for nombre in ("PROMPT.md", "proyectos.md", "acciones.md"):
         (tmp_path / "conocimiento" / nombre).write_bytes(
@@ -97,9 +98,10 @@ def test_banner_no_nombra_producto_ni_modelo(con_clave, tmp_path, monkeypatch, c
     salida = capsys.readouterr().out
     banner = salida.split("Escribe una orden")[0]
     assert banner.startswith("VOX Desk · fase 1 (consola)\nBackend: ")
+    assert f"Modelo: {MODELO_POR_DEFECTO} · sdk · remoto" in banner
+    sin_modelo = salida.replace(MODELO_POR_DEFECTO, "")
     for nombre in PROHIBIDOS_EN_BANNER:
-        assert nombre not in salida.lower()
-    assert MODELO_POR_DEFECTO not in salida
+        assert nombre not in sin_modelo.lower()
 
 
 def test_mensajes_de_los_backends_son_neutros(tmp_path):

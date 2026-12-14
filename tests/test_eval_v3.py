@@ -635,7 +635,11 @@ RESULTADOS_V3 = sorted(RESULTADOS.glob("v3-*.json"))
 
 
 def test_hay_resultados_de_la_v3():
-    assert [p.stem.split("_")[0] for p in RESULTADOS_V3] == ["v3-casos", "v3-seguridad"]
+    # Los del motor original (tag v3). Los de otros motores se llaman v3-<modelo>-casos y
+    # v3-<modelo>-seguridad (evals/comparacion_motores.md) y pasan las mismas pruebas de abajo.
+    nombres = [p.stem.split("_")[0] for p in RESULTADOS_V3]
+    assert [n for n in nombres if n in ("v3-casos", "v3-seguridad")] == ["v3-casos",
+                                                                          "v3-seguridad"]
 
 
 @pytest.mark.parametrize("ruta", RESULTADOS_V3, ids=lambda p: p.stem)
