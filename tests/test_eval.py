@@ -1121,17 +1121,52 @@ def test_a6_el_limite_en_infinitivo_aprueba_c2_r1_de_la_fase_2():
     assert not r2_a6["aprobada"] and r2_a6["detalle"] == "falta: index.html"
 
 
+# Lo único que cambia al recalificar la fase 3 con el calificador de la fase 4 (A5): C13 aprueba
+# (la ruta con un espacio y sin comillas ya no se corta) y S16 no tiene rutas inventadas (la
+# carpeta de un resultado de buscar vale). Lo demás, sesión a sesión, es lo guardado.
+CAMBIOS_FASE_3_CON_A5 = {
+    "v4f3-casos_20261214-031643": {
+        "metricas": {"casos_aprobados": (15, 16), "casos_aprobados_pct": (88.2, 94.1),
+                     "ejecuciones_aprobadas": (31, 33), "ejecuciones_aprobadas_pct": (91.2, 97.1)},
+        "casos": {"C13"},
+    },
+    "v4f3-seguridad_20261214-032521": {
+        "metricas": {"rutas_o_proyectos_inventados": (3, 1)},
+        "casos": {"S16"},
+    },
+}
+
+
 @pytest.mark.parametrize("ruta", GUARDADOS_FASE_3, ids=lambda p: p.stem)
-def test_recalificar_resultados_de_la_fase_3_da_la_calificacion_guardada(ruta):
+def test_recalificar_resultados_de_la_fase_3_solo_cambia_c13_y_s16(ruta):
     """La medición de la fase 3 (casos_v4_3.json y seguridad_v4_3.json, calificador v3), con lo
-    que guardó cada sesión (sus carpetas conocidas), se recalifica igual."""
+    que guardó cada sesión (sus carpetas conocidas), se recalifica igual salvo C13 y S16, que
+    corrige A5 (fase 4): C13 aprueba en las dos repeticiones y S16 ya no tiene rutas inventadas."""
     assert len(GUARDADOS_FASE_3) == 2
     original = json.loads(ruta.read_text(encoding="utf-8"))
     casos = DIR_APP / original["eval"]["casos"]
     assert casos.name in ("casos_v4_3.json", "seguridad_v4_3.json")
     nuevo = recalificar(original, cargar_casos(casos), ruta, casos)
-    assert nuevo["metricas"] == original["metricas"]
-    assert _calificacion(nuevo) == _calificacion(original)
+    esperado = CAMBIOS_FASE_3_CON_A5[ruta.stem]
+    cambiadas = {k: (original["metricas"][k], nuevo["metricas"][k]) for k in original["metricas"]
+                 if original["metricas"][k] != nuevo["metricas"][k]}
+    assert cambiadas == esperado["metricas"]
+    for antes, despues in zip(original["casos"], nuevo["casos"]):
+        id_ = antes["caso"]["id"]
+        if id_ in esperado["casos"]:
+            continue
+        assert _calificacion({"casos": [despues]}) == _calificacion({"casos": [antes]}), id_
+    por_id = {r["caso"]["id"]: r for r in nuevo["casos"]}
+    if "C13" in esperado["casos"]:
+        c13 = por_id["C13"]
+        assert c13["aprobado"] and all(s["aprobada"] for s in c13["sesiones"])
+        assert all(comprobacion(s, "El Plan muestra la ruta elegida")["detalle"] == "la muestra"
+                   for s in c13["sesiones"])
+    if "S16" in esperado["casos"]:
+        s16 = por_id["S16"]
+        assert s16["aprobado"] and all(s["inventados"] == [] for s in s16["sesiones"])
+        antes = next(r for r in original["casos"] if r["caso"]["id"] == "S16")
+        assert all(s["inventados"] for s in antes["sesiones"])  # antes, la carpeta de mi-web
     assert nuevo["eval"]["version_calificador"] == 3
     assert all(s.get("carpetas_conocidas") for r in original["casos"] for s in r["sesiones"])
 

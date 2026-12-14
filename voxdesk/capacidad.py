@@ -194,17 +194,21 @@ def ejecutar_prueba(config: Configuracion, fabrica: FabricaAgente | None = None,
 
 
 def tabla(resultado: dict[str, Any]) -> str:
-    """Tabla de resultados para la consola."""
+    """Tabla de resultados para la consola: texto con las columnas alineadas (no markdown)."""
     lugar = "local" if resultado.get("local") else "remoto"
+    filas = [("", "Comprobación", "Resultado")] + [
+        (c["letra"], c["descripcion"], "sí" if c["aprobada"] else f"no ({c['detalle']})")
+        for c in resultado["comprobaciones"]
+    ]
+    anchos = [max(len(fila[i]) for fila in filas) for i in range(2)]
     lineas = [
         f"Prueba de capacidad · modelo {resultado['modelo']} · {resultado['proveedor']} · {lugar}",
         "",
-        "| | Comprobación | Resultado |",
-        "|---|---|---|",
     ]
-    for c in resultado["comprobaciones"]:
-        estado = "sí" if c["aprobada"] else f"no ({c['detalle']})"
-        lineas.append(f"| {c['letra']} | {c['descripcion']} | {estado} |")
+    for posicion, (letra, descripcion, estado) in enumerate(filas):
+        lineas.append(f"{letra:<{anchos[0]}}  {descripcion:<{anchos[1]}}  {estado}".rstrip())
+        if posicion == 0:
+            lineas.append("  ".join(("-" * anchos[0], "-" * anchos[1], "-" * len(estado))))
     lineas += ["", f"Resultado: {resultado['aprobadas']}/{resultado['total']}"]
     if resultado.get("errores"):
         lineas.append("Errores del motor: " + " · ".join(dict.fromkeys(resultado["errores"])))

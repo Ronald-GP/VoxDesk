@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from voxdesk import __main__ as modulo_main
+from voxdesk import __version__
 from voxdesk import agente as modulo_agente
 from voxdesk.acciones import HERRAMIENTAS, Acciones
 from voxdesk.agente import AgenteAPI, AgenteSDK
@@ -75,7 +76,8 @@ def test_banner_no_nombra_producto_mas_alla_del_modelo(con_clave, tmp_path, monk
     asyncio.run(modulo_main.bucle(Configuracion()))
     salida = capsys.readouterr().out
     banner = salida.split("Escribe una orden")[0]
-    assert banner.startswith("VOX Desk · fase 1 (consola)\nBackend: ")
+    assert banner.startswith(f"VOX Desk V4 · versión {__version__}\nBackend: ")
+    assert "fase 1" not in banner and "consola" not in banner.splitlines()[0]
     assert f"Modelo: {MODELO_POR_DEFECTO} · sdk · remoto" in banner
     sin_modelo = salida.replace(MODELO_POR_DEFECTO, "")
     for nombre in PROHIBIDOS_EN_BANNER:

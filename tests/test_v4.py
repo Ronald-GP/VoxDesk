@@ -46,7 +46,7 @@ solo_windows = pytest.mark.skipif(os.name != "nt", reason="rutas de Windows (C:/
 
 EVALS = DIR_APP / "evals"
 PROMPT = DIR_APP / "conocimiento" / "PROMPT.md"
-IDS_V4 = ["buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
+IDS_V4 = ["ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
           "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
           "info_equipo", "que_hice_hoy", "deshacer"]
 PLAN_DEMO = ('Entendí: abrir la carpeta de Proyecto demo.\n\nPlan:\n1. Abrir la carpeta → "{ruta}"'
@@ -68,7 +68,7 @@ def test_catalogo_de_la_app_y_sus_niveles(crear_acciones):
     acciones = crear_acciones()
     assert acciones.catalogo.ids() == IDS_V4
     niveles = {a.id: a.nivel for a in acciones.catalogo}
-    assert niveles == {"buscar": 0, "abrir_carpeta": 1, "abrir_archivo": 1,
+    assert niveles == {"ayuda": 0, "buscar": 0, "abrir_carpeta": 1, "abrir_archivo": 1,
                        "abrir_proyecto_editor": 1, "iniciar_asistente": 2,
                        "listar_aplicaciones": 0, "abrir_aplicacion": 1, "abrir_configuracion": 1,
                        "info_equipo": 0, "que_hice_hoy": 0, "deshacer": 0}

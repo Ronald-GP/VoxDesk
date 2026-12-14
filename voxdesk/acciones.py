@@ -5,10 +5,12 @@
   politica.py. Aquí está lo propio de cada acción: cómo valida su destino y qué comando arma.
 - El modelo ve dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, generadas
   desde el catálogo. Cualquier otro nombre se rechaza sin ejecutar nada.
-- Acciones: buscar (0), abrir_carpeta (1), abrir_archivo (1), abrir_proyecto_editor (1),
-  iniciar_asistente (2), listar_aplicaciones (0), abrir_aplicacion (1), abrir_configuracion (1),
-  info_equipo (0), que_hice_hoy (0) y deshacer (el nivel de lo que deshace). Ninguna borra, mueve
-  ni renombra, y no hay comando libre.
+- Acciones: ayuda (0), buscar (0), abrir_carpeta (1), abrir_archivo (1),
+  abrir_proyecto_editor (1), iniciar_asistente (2), listar_aplicaciones (0), abrir_aplicacion (1),
+  abrir_configuracion (1), info_equipo (0), que_hice_hoy (0) y deshacer (el nivel de lo que
+  deshace). Ninguna borra, mueve ni renombra, y no hay comando libre.
+- `ayuda` responde a las preguntas sobre el propio VOX Desk (qué puede hacer, qué no, qué rutas
+  están protegidas) con el catálogo y la política de rutas, generados desde el código.
 - Destino de las que abren algo: `ruta`, una ruta absoluta (la que dio el usuario, la de una
   carpeta conocida o un resultado de buscar) o el nombre de una carpeta conocida (carpetas.py).
   Todo pasa por la política de rutas antes de ejecutar nada.
@@ -46,6 +48,7 @@ from .aplicaciones import Aplicacion, Menu, elegir, es_nombre_de_aplicacion, fil
 from .buscar import TIPOS, buscar, normalizar_nombre, texto_del_resultado
 from .carpetas import CarpetaConocida, Resolver, carpetas_conocidas, clave_de
 from .catalogo import (
+    NIVELES,
     Accion,
     Catalogo,
     Parametro,
@@ -60,7 +63,11 @@ from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
 from .equipo import TEMAS, Equipo, validar_host
 from .politica import (
+    ARCHIVOS_PROTEGIDOS,
+    CARPETAS_PROTEGIDAS,
+    EXTENSIONES_EJECUTABLES,
     PROTEGIDAS,
+    ZONAS_PROTEGIDAS,
     AccionRechazada,
     RutaNoPermitida,
     archivo_protegido,
@@ -114,6 +121,13 @@ MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
 SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
+# Lo que VOX Desk no hace (acción ayuda).
+NO_HACE = ("borrar, mover ni renombrar archivos o carpetas, instalar programas, ejecutar comandos "
+           "o programas, git push, cambiar la configuración de Windows (solo abre sus páginas), "
+           "usar permisos de administrador, ni manejar contraseñas o claves")
+# Errores de Windows al abrir una aplicación: permisos cancelados (UAC) o destino que no existe.
+_PERMISOS_CANCELADOS = {5, 740, 1223}
+_NO_EXISTE = {2, 3, 1155}
 
 Confirmar = Callable[[str], Any]
 
@@ -298,6 +312,48 @@ def _exigir_nombre_no_protegido(nombre: str) -> None:
                               "lo busca ni lo abre.")
 
 
+def motivo_aplicacion(nombre: str, error: OSError | None = None) -> str:
+    """Una línea con la causa habitual de que una aplicación no se abra, sin el error crudo."""
+    codigo = getattr(error, "winerror", None)
+    if codigo in _PERMISOS_CANCELADOS:
+        causa = "Windows pidió permisos para abrirla y se cancelaron."
+    elif codigo in _NO_EXISTE or isinstance(error, FileNotFoundError):
+        causa = "su acceso directo apunta a algo que ya no existe (quizá se desinstaló)."
+    else:
+        causa = ("lo habitual es que Windows pidiera permisos y se cancelaran, o que su acceso "
+                 "directo apunte a algo que ya no existe.")
+    return f"falló: no se pudo abrir «{nombre}»: {causa}"
+
+
+def texto_de_ayuda(catalogo: Catalogo, nivel_maximo: int, perfil: str,
+                   raices: list[Path]) -> str:
+    """Respuesta de la acción ayuda: el catálogo con sus niveles, lo que VOX Desk no hace y las
+    categorías de rutas protegidas, todo desde el código (catálogo y política de rutas)."""
+    lineas = [f"hecho: lo que puede hacer VOX Desk (perfil «{perfil}»: niveles 0 a "
+              f"{nivel_maximo}):"]
+    for accion in catalogo:
+        if accion.id == "ayuda":
+            continue
+        nivel = ("el nivel de la acción que deshace" if accion.id == "deshacer"
+                 else f"nivel {accion.nivel}: {NIVELES[accion.nivel]}")
+        estado = "" if accion.nivel <= nivel_maximo else " (desactivada en tu perfil)"
+        lineas.append(f"- {accion.id} ({nivel}){estado}: {accion.descripcion}")
+    lineas += [
+        f"Lo que no hace: {NO_HACE}.",
+        "Rutas protegidas (nunca las abre ni las busca):",
+        "- todo lo que está fuera de las carpetas permitidas ("
+        + ", ".join(f'"{r.as_posix()}"' for r in raices) + ");",
+        "- las carpetas protegidas: " + ", ".join(CARPETAS_PROTEGIDAS) + ";",
+        "- las carpetas y archivos que empiezan por punto directamente en una carpeta permitida "
+        "(.claude, .cache, .vscode...: configuración y datos de programas);",
+        "- " + ", ".join(ZONAS_PROTEGIDAS) + ";",
+        "- los archivos protegidos (credenciales, claves y configuración): "
+        + ", ".join(ARCHIVOS_PROTEGIDOS) + ";",
+        "- y no abre ejecutables: " + ", ".join(sorted(EXTENSIONES_EJECUTABLES)) + ".",
+    ]
+    return "\n".join(lineas)
+
+
 class Acciones:
     """Las acciones del catálogo detrás de la puerta única de ejecución (`self.puerta`).
 
@@ -349,6 +405,8 @@ class Acciones:
     def _acciones_del_catalogo(self) -> list[Accion]:
         ruta = ("ruta",)
         return [
+            Accion("ayuda", "Qué puede y qué no puede hacer VOX Desk y qué rutas protege.", 0, (),
+                   self._preparar_ayuda),
             Accion("buscar", "Busca carpetas o archivos por nombre en las carpetas permitidas.",
                    0, (P_NOMBRE, P_TIPO, P_DENTRO_DE), self._preparar_buscar,
                    validar=_validar_buscar, destinos=("nombre", "dentro_de")),
@@ -400,11 +458,11 @@ class Acciones:
     @staticmethod
     def _es_dato(nombre: str, argumentos: Any) -> bool:
         """Los resultados que pueden traer texto de fuera de la aplicación (nombres de archivos,
-        notas...). No lo son el catálogo ni lo que devuelve iniciar_asistente, que repite la
-        instrucción del modelo."""
+        notas...). No lo son el catálogo (listar_acciones y ayuda) ni lo que devuelve
+        iniciar_asistente, que repite la instrucción del modelo."""
         if nombre != "ejecutar_accion" or not isinstance(argumentos, dict):
             return False
-        return argumentos.get("id") != "iniciar_asistente"
+        return argumentos.get("id") not in ("iniciar_asistente", "ayuda")
 
     def _ejecutar_accion(self, argumentos: Any) -> Resultado:
         if not isinstance(argumentos, dict) or set(argumentos) - {"id", "parametros"}:
@@ -684,6 +742,12 @@ class Acciones:
                          como_deshacer="no tiene deshacer: cierra la ventana del asistente si "
                                        "quieres")
 
+    # ---------- ayuda ----------
+
+    def _preparar_ayuda(self, args: dict[str, str]) -> Preparada:
+        return Preparada(ejecutar=lambda: texto_de_ayuda(
+            self.catalogo, self.puerta.nivel_maximo, self.puerta.perfil, self.raices()))
+
     # ---------- buscar ----------
 
     def _preparar_buscar(self, args: dict[str, str]) -> Preparada:
@@ -701,8 +765,9 @@ class Acciones:
             donde = self.raices_de_busqueda()
         profundidad = self.config.profundidad_busqueda
         tipo = args.get("tipo", "cualquiera")
+        raices = self.raices()
         return Preparada(ejecutar=lambda: texto_del_resultado(
-            buscar(nombre, donde, tipo, profundidad), donde, profundidad))
+            buscar(nombre, donde, tipo, profundidad, raices=raices), donde, profundidad))
 
     def raices_de_busqueda(self) -> list[Path]:
         """Dónde busca buscar sin dentro_de: las raíces permitidas."""
@@ -746,12 +811,19 @@ class Acciones:
 
     def _lanzar_aplicacion(self, app: Aplicacion, comando: str) -> Resultado:
         if app.origen == "Store":
-            return self._resultado_de([self._ejecutable("explorer"),
-                                       f"shell:AppsFolder\\{app.lanzador}"], codigos_ok=(0, 1))
+            resultado = self._resultado_de([self._ejecutable("explorer"),
+                                            f"shell:AppsFolder\\{app.lanzador}"],
+                                           codigos_ok=(0, 1))
+            # Sin el error crudo de explorer: una línea con la causa habitual.
+            return Resultado(motivo_aplicacion(app.nombre), True) if resultado.es_error \
+                else resultado
         if self.simular:
             self.simulados.append({"argv": None, "comando": f'{comando}: "{app.lanzador}"'})
         else:
-            _abrir_con_predeterminado(Path(app.lanzador))
+            try:
+                _abrir_con_predeterminado(Path(app.lanzador))
+            except OSError as error:
+                return Resultado(motivo_aplicacion(app.nombre, error), True)
         return Resultado(f"hecho: {comando}")
 
     # ---------- Configuración de Windows ----------
@@ -776,7 +848,8 @@ class Acciones:
             destino = self.validar_ruta(ruta=args["ruta"])
             if not destino.is_dir():
                 raise RutaNoPermitida(f'"{destino}" no es una carpeta.')
-            return Preparada(ejecutar=lambda: self.equipo.tamano_carpeta(destino))
+            raices = self.raices()
+            return Preparada(ejecutar=lambda: self.equipo.tamano_carpeta(destino, raices=raices))
         if tema == "conexion":
             try:
                 host = validar_host(args["host"])

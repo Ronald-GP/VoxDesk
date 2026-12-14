@@ -602,7 +602,7 @@ def accion_que_hice_hoy(registro_de: Callable[[], Any]) -> Accion:
 # Lo que «qué hice hoy» no resume: las consultas (nivel 0) y las órdenes sin acción.
 # listar_favoritos se retiró en la fase 3, pero puede seguir en registros anteriores.
 NO_SE_RESUMEN = ("que_hice_hoy", "sin acción", "buscar", "listar_aplicaciones", "info_equipo",
-                 "listar_favoritos")
+                 "listar_favoritos", "ayuda")
 
 
 def resumen_de_hoy(registro: Any, hoy: datetime | None = None) -> str:

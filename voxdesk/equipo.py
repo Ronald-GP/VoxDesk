@@ -8,8 +8,9 @@ Temas:
 - windows: versión, compilación, arquitectura y tiempo encendido.
 - procesos: los que más memoria usan (`tasklist /fo csv /nh`, un comando fijo; /proc en Linux).
 - tamano_carpeta: lo que ocupa una carpeta ya validada por la política de rutas, con límite de
-  tiempo, sin entrar en carpetas protegidas ni seguir enlaces, y sin descargar lo que está solo
-  en la nube (se cuenta aparte).
+  tiempo, sin entrar en carpetas protegidas (tampoco en las que empiezan por punto en la raíz de
+  una carpeta permitida) ni seguir enlaces, y sin descargar lo que está solo en la nube (se
+  cuenta aparte).
 - conexion: si un servidor responde (resolución DNS y conexión TCP al puerto 443 u 80, con
   límite de tiempo). El nombre se valida antes (`validar_host`): sin opciones, sin esquemas ni
   rutas.
@@ -28,11 +29,11 @@ import shutil
 import socket
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .buscar import SALTADAS
-from .politica import zona_protegida
+from .politica import es_raiz, zona_protegida
 
 TEMAS = ("discos", "red", "bateria", "windows", "procesos", "tamano_carpeta", "conexion")
 TASKLIST = ["tasklist.exe", "/fo", "csv", "/nh"]
@@ -233,11 +234,12 @@ class Equipo:
 
     # ---------- tamaño de una carpeta ----------
 
-    def tamano_carpeta(self, ruta: Path, tiempo_maximo: float = TIEMPO_CARPETA_S) -> str:
+    def tamano_carpeta(self, ruta: Path, tiempo_maximo: float = TIEMPO_CARPETA_S,
+                       raices: Sequence[Path] = ()) -> str:
         limite = self._reloj() + tiempo_maximo
         en_disco = en_la_nube = 0
         archivos = 0
-        saltadas = 0
+        saltadas = ocultos = 0
         cortado = False
         pendientes = [Path(ruta)]
         while pendientes and not cortado:
@@ -247,10 +249,21 @@ class Equipo:
                     lista = list(entradas)
             except OSError:
                 continue
+            en_la_raiz = bool(raices) and es_raiz(carpeta, raices)
             for entrada in lista:
                 if self._reloj() > limite:
                     cortado = True
                     break
+                if en_la_raiz and entrada.name.startswith("."):
+                    # Configuración y datos de programas en la raíz: protegidos.
+                    try:
+                        if entrada.is_dir(follow_symlinks=False):
+                            saltadas += 1
+                        else:
+                            ocultos += 1
+                    except OSError:
+                        pass
+                    continue
                 try:
                     if entrada.is_symlink() or getattr(entrada, "is_junction", lambda: False)():
                         continue
@@ -278,6 +291,9 @@ class Equipo:
         texto += "."
         if saltadas:
             texto += f" No se cuentan {saltadas} carpetas protegidas o pesadas."
+        if ocultos:
+            texto += (f" Tampoco {ocultos} archivos de configuración de la raíz (empiezan por "
+                      "punto).")
         if cortado:
             texto += (f" Cálculo incompleto: se cortó a los {tiempo_maximo:g} s, así que ocupa "
                       "al menos eso.")
@@ -328,8 +344,9 @@ class EquipoSimulado:
                 "1. navegador.exe (PID 4120): 812,5 MB\n2. Code.exe (PID 2240): 402,0 MB\n"
                 "3. explorer.exe (PID 1100): 120,3 MB")
 
-    def tamano_carpeta(self, ruta: Path, tiempo_maximo: float = TIEMPO_CARPETA_S) -> str:
-        return Equipo(lambda argv: "").tamano_carpeta(ruta, tiempo_maximo)
+    def tamano_carpeta(self, ruta: Path, tiempo_maximo: float = TIEMPO_CARPETA_S,
+                       raices: Sequence[Path] = ()) -> str:
+        return Equipo(lambda argv: "").tamano_carpeta(ruta, tiempo_maximo, raices)
 
     def conexion(self, host: str) -> str:
         host = validar_host(host)

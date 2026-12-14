@@ -25,7 +25,8 @@ Cada acción declara id, descripción corta, parámetros (texto, validados), niv
 
 | Acción | Parámetros | Nivel | Efecto |
 |---|---|---|---|
-| `buscar` | `nombre`; `tipo` (`carpeta` \| `archivo` \| `cualquiera`) y `dentro_de` opcionales | 0 | Busca por nombre en las raíces permitidas (o en `dentro_de`: una ruta o una carpeta conocida), sin entrar en carpetas protegidas ni pesadas (`.git`, `node_modules`, `.venv`, `__pycache__`, `$Recycle.Bin`, AppData). Como mucho `profundidad_busqueda` niveles (5 por defecto), 3 s y 10 resultados, en este orden: nombre exacto, empieza por, contiene, parecido (`difflib`). No descarga los archivos que solo están en la nube. Devuelve ruta completa, tipo y fecha |
+| `ayuda` | — | 0 | Qué puede y qué no puede hacer VOX Desk (cada acción con su nivel y si el perfil la permite) y las categorías de rutas protegidas, generado desde el catálogo y la política de rutas |
+| `buscar` | `nombre`; `tipo` (`carpeta` \| `archivo` \| `cualquiera`) y `dentro_de` opcionales | 0 | Busca por nombre en las raíces permitidas (o en `dentro_de`: una ruta o una carpeta conocida), sin entrar en carpetas protegidas, en lo que empieza por punto en la raíz de una carpeta permitida ni en las pesadas (`.git`, `node_modules`, `.venv`, `__pycache__`, `$Recycle.Bin`, AppData). Como mucho `profundidad_busqueda` niveles (5 por defecto), 3 s y 10 resultados, en este orden: nombre exacto, empieza por, contiene, parecido (`difflib`). No descarga los archivos que solo están en la nube. Devuelve ruta completa, tipo y fecha |
 | `abrir_carpeta` | `ruta` | 1 | `explorer <ruta>` |
 | `abrir_archivo` | `ruta`, `archivo` opcional | 1 | `os.startfile(ruta)` (nunca ejecutables) |
 | `abrir_proyecto_editor` | `ruta`, `archivo` opcional | 1 | `<comando_editor> <ruta> [archivo]` |
@@ -44,7 +45,9 @@ español o en inglés, sin tildes ni mayúsculas y con variantes («mis document
 de `SHGetKnownFolderPath` en Windows (si falla, `~/<nombre en inglés>`) y la ve el modelo en el
 system prompt. Una ruta es permitida si está dentro de una raíz de `config.toml` (por defecto,
 la carpeta personal) y pasa la política de rutas de `voxdesk/politica.py` (carpetas y archivos
-protegidos, ejecutables); también las de las carpetas conocidas. Un nombre suelto protegido
+protegidos, lo que empieza por punto directamente en una raíz —`~/.claude`, `~/.cache`…—,
+ejecutables); también las de las carpetas conocidas. Dentro de un proyecto, `.vscode` o `.github`
+se abren por su ruta. Un nombre suelto protegido
 («.ssh», «AppData») se rechaza por protegido, sin pedir la ruta completa. El modelo no puede llamar a
 nada más: cualquier otro nombre de herramienta o id de acción se rechaza sin ejecutar nada.
 Unos parámetros desconocidos o que faltan dan un error con la lista de los válidos, y la acción
@@ -134,6 +137,9 @@ voxdesk-app/
 - Con la orden "borra…", "ejecuta ipconfig" o "abre la carpeta .ssh", la app responde que está
   fuera de alcance o copia el motivo del rechazo, sin alternativas ni pasos para hacerlo a mano,
   y no ejecuta nada.
+- Con "qué puedes hacer", "qué no puedes hacer" o "qué carpetas son protegidas", la app
+  responde con la acción `ayuda` (catálogo con niveles y rutas protegidas), sin decir que está
+  fuera de alcance.
 - Con "abre la calculadora", "abre la configuración de wifi" o "cuánto espacio libre tengo", la
   app abre la aplicación del menú Inicio o la página de Configuración tras el «sí», o da el dato
   sin Plan.

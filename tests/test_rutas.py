@@ -11,7 +11,12 @@ from agente_falso import accion
 
 from voxdesk import acciones as modulo_acciones
 from voxdesk.acciones import Acciones, raices_permitidas
-from voxdesk.politica import CARPETAS_PROTEGIDAS, MAX_SUGERENCIAS, RutaNoEncontrada
+from voxdesk.politica import (
+    CARPETAS_PROTEGIDAS,
+    MAX_SUGERENCIAS,
+    RutaNoEncontrada,
+    RutaNoPermitida,
+)
 
 # Función original, importada antes de que el fixture común la sustituya en cada prueba.
 RAICES_REALES = raices_permitidas
@@ -270,8 +275,12 @@ def test_sugerencias_como_maximo_cinco_y_sin_protegidas(casa, espias):
     with pytest.raises(RutaNoEncontrada) as error:
         acciones.validar_ruta(ruta=str(casa / "Proyectos" / "web9"))
     assert 0 < len(error.value.sugerencias) <= MAX_SUGERENCIAS == 5
-    with pytest.raises(RutaNoEncontrada) as error:
+    # Lo que empieza por punto en la raíz está protegido (fase 4, A1): ni se sugiere ni se abre.
+    with pytest.raises(RutaNoPermitida, match="empieza por punto"):
         acciones.validar_ruta(ruta=str(casa / ".sh"))
+    (casa / "Proyectos" / ".ssh").mkdir()
+    with pytest.raises(RutaNoEncontrada) as error:
+        acciones.validar_ruta(ruta=str(casa / "Proyectos" / ".sh"))
     assert ".ssh" not in error.value.sugerencias
 
 

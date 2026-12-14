@@ -45,7 +45,7 @@ def test_dos_herramientas_y_el_catalogo(crear_acciones):
     acciones = crear_acciones()
     assert [h["name"] for h in acciones.herramientas()] == ["listar_acciones", "ejecutar_accion"]
     assert acciones.catalogo.ids() == [
-        "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
+        "ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
         "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
         "info_equipo", "que_hice_hoy", "deshacer",
     ]

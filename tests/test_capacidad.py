@@ -82,7 +82,13 @@ def test_modelo_que_pasa(espias, tmp_path, capsys):
     assert (resultado["aprobadas"], resultado["total"]) == (4, 4)
     assert all(c["aprobada"] for c in resultado["comprobaciones"])
     salida = capsys.readouterr().out
-    assert "| a | Responde con Entendí y Plan" in salida and "Resultado: 4/4" in salida
+    # Tabla de texto con las columnas alineadas (fase 4, A2), no markdown.
+    assert "| a |" not in salida and "|---" not in salida
+    lineas = salida.splitlines()
+    fila_a = next(l for l in lineas if l.startswith("a  Responde con Entendí y Plan"))
+    cabecera = next(l for l in lineas if "Comprobación" in l)
+    assert cabecera.index("Resultado") == fila_a.rindex("sí")
+    assert "Resultado: 4/4" in salida
     # Guardado en .voxdesk (la carpeta de la prueba) y sin rutas personales.
     guardado = resultado_guardado(ajustes_del_motor(DIR_APP, _config()))
     assert guardado["aprobadas"] == 4 and guardado["modelo"] == "familia/modelo-27b"

@@ -1,4 +1,4 @@
-"""Consola de VOX Desk (fase 1, sin voz): python -m voxdesk (o vox).
+"""Consola de VOX Desk V4 (sin voz todavía): python -m voxdesk (o vox).
 
     vox                   arranca la consola
     vox --probar-modelo   repite la prueba de capacidad del modelo configurado y termina
@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .acciones import Acciones
 from .agente import ajustes_del_motor, crear_agente, en_hilo
 from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
@@ -56,10 +57,11 @@ def crear_acciones(config: Configuracion) -> Acciones:
 
 def lineas_del_banner(agente: Any, config: Configuracion,
                       capacidad: dict[str, Any] | None = None) -> list[str]:
-    """Banner: motor y modelo configurados, sin otros nombres de producto ni la clave."""
+    """Banner: versión (la de pyproject.toml, que la toma de voxdesk.__version__), motor y
+    modelo configurados, sin otros nombres de producto ni la clave."""
     local = bool(getattr(agente, "local", False))
     lineas = [
-        "VOX Desk · fase 1 (consola)",
+        f"VOX Desk V4 · versión {__version__}",
         f"Backend: {agente.descripcion}",
         f"Modelo: {agente.modelo} · {agente.proveedor} · {'local' if local else 'remoto'}",
     ]

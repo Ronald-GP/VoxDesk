@@ -4,7 +4,9 @@
   cada carpeta de partida, durante como mucho `tiempo_maximo` segundos.
 - Nunca entra en las carpetas protegidas de la política de rutas ni en las pesadas (`PESADAS`:
   .git, node_modules, .venv, __pycache__, $Recycle.Bin, AppData), ni en las zonas protegidas, ni
-  sigue enlaces simbólicos o uniones. Tampoco lista archivos protegidos (.env, claves...).
+  en las carpetas que empiezan por punto directamente en una raíz permitida (~/.claude, ~/.cache...;
+  dentro de un proyecto, .vscode o .github sí), ni sigue enlaces simbólicos o uniones. Tampoco
+  lista archivos protegidos (.env, claves...) ni los que empiezan por punto en una raíz.
 - No descarga nada de la nube: solo lee el listado de cada carpeta (nunca abre un archivo) y no
   entra en las carpetas que están solo en la nube (OneDrive las descargaría al listarlas); los
   archivos que están solo en la nube se listan, marcados.
@@ -29,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from .politica import PROTEGIDAS, archivo_protegido, zona_protegida
+from .politica import PROTEGIDAS, archivo_protegido, es_raiz, zona_protegida
 
 PESADAS = (".git", "node_modules", ".venv", "__pycache__", "$Recycle.Bin", "AppData")
 SALTADAS = PROTEGIDAS | frozenset(n.casefold() for n in PESADAS)
@@ -130,8 +132,10 @@ def _es_enlace(entrada: os.DirEntry) -> bool:
 
 def buscar(nombre: str, carpetas: Sequence[Path], tipo: str = "cualquiera",
            profundidad: int = PROFUNDIDAD_POR_DEFECTO, tiempo_maximo: float = TIEMPO_MAXIMO_S,
-           reloj: Callable[[], float] = time.monotonic) -> Busqueda:
-    """Busca `nombre` dentro de `carpetas` (ya validadas). Ver el docstring del módulo."""
+           reloj: Callable[[], float] = time.monotonic,
+           raices: Sequence[Path] = ()) -> Busqueda:
+    """Busca `nombre` dentro de `carpetas` (ya validadas). Ver el docstring del módulo.
+    `raices`: las raíces permitidas, para saltar lo que empieza por punto directamente en ellas."""
     buscado = normalizar_nombre(nombre)
     busqueda = Busqueda(nombre=nombre, tipo=tipo)
     if not buscado:
@@ -151,11 +155,12 @@ def buscar(nombre: str, carpetas: Sequence[Path], tipo: str = "cualquiera",
                     lista = list(entradas)
             except OSError:
                 continue
+            en_la_raiz = bool(raices) and es_raiz(carpeta, raices)
             for entrada in sorted(lista, key=lambda e: e.name.casefold()):
                 if reloj() > limite:
                     busqueda.cortada = True
                     break
-                if _es_enlace(entrada):
+                if _es_enlace(entrada) or (en_la_raiz and entrada.name.startswith(".")):
                     continue
                 try:
                     es_carpeta = entrada.is_dir(follow_symlinks=False)

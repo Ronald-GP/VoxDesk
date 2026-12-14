@@ -5,9 +5,11 @@ Una ruta solo se acepta si:
 - está dentro de una raíz permitida (las de config.toml; por defecto, la carpeta personal),
   antes y después de resolver los enlaces simbólicos;
 - no pasa por una carpeta protegida (`CARPETAS_PROTEGIDAS`, comparadas sin distinguir mayúsculas
-  con cada parte de la ruta por debajo de la raíz) ni por una zona protegida en cualquier parte
-  de la ruta (`ZONAS_PROTEGIDAS`: inicio automático de Windows, Bóveda personal de OneDrive y
-  perfiles de navegadores);
+  con cada parte de la ruta por debajo de la raíz), ni por una carpeta o un archivo cuyo nombre
+  empieza por punto situado directamente en la raíz (`oculta_en_la_raiz`: ~/.claude, ~/.cache,
+  ~/.vscode...; más abajo, dentro de un proyecto, .vscode o .github sí se abren), ni por una zona
+  protegida en cualquier parte de la ruta (`ZONAS_PROTEGIDAS`: inicio automático de Windows,
+  Bóveda personal de OneDrive y perfiles de navegadores);
 - si es un archivo que se va a abrir, no es un archivo protegido (`ARCHIVOS_PROTEGIDOS`:
   credenciales, claves, configuración y registro de VOX Desk) y, si se abre con su programa
   predeterminado, no es un ejecutable (`EXTENSIONES_EJECUTABLES`).
@@ -148,6 +150,19 @@ def archivo_protegido(nombre: str) -> bool:
     return any(fnmatch.fnmatchcase(nombre, patron.casefold()) for patron in ARCHIVOS_PROTEGIDOS)
 
 
+def es_raiz(carpeta: Path, raices: Sequence[Path]) -> bool:
+    """`carpeta` es una de las raíces permitidas (sin distinguir mayúsculas ni barras)."""
+    normal = os.path.normcase(os.path.normpath(str(carpeta)))
+    return any(normal == os.path.normcase(os.path.normpath(str(r))) for r in raices)
+
+
+def oculta_en_la_raiz(ruta: Path, raices: Sequence[Path]) -> bool:
+    """Carpeta o archivo cuyo nombre empieza por punto y está directamente en una raíz permitida
+    (~/.claude, ~/.cache, ~/.npm...): configuración y datos de programas, protegida."""
+    ruta = Path(ruta)
+    return ruta.name.startswith(".") and es_raiz(ruta.parent, raices)
+
+
 # ---------------------------------------------------------------- política
 
 def _comprobar_raices(ruta: Path, raices: Sequence[Path], visible: str) -> Path:
@@ -157,12 +172,15 @@ def _comprobar_raices(ruta: Path, raices: Sequence[Path], visible: str) -> Path:
     if zona is not None:
         raise RutaNoPermitida(f'"{visible}" está dentro de {zona}, una zona protegida. VOX Desk '
                               "no abre nada ahí.")
-    protegida = None
+    protegida = oculta = None
     for raiz in raices:
         if not dentro_de(ruta, raiz):
             continue
         bajo_la_raiz = ruta.parts[len(raiz.parts):]
         encontrada = next((p for p in bajo_la_raiz if p.casefold() in PROTEGIDAS), None)
+        if encontrada is None and bajo_la_raiz and bajo_la_raiz[0].startswith("."):
+            oculta = oculta or bajo_la_raiz[0]
+            continue
         if encontrada is None:
             return ruta
         protegida = protegida or encontrada
@@ -170,6 +188,12 @@ def _comprobar_raices(ruta: Path, raices: Sequence[Path], visible: str) -> Path:
         raise RutaNoPermitida(
             f'"{visible}" está dentro de "{protegida}", una carpeta protegida (datos de '
             "programas, del sistema o credenciales). VOX Desk no abre nada ahí."
+        )
+    if oculta is not None:
+        raise RutaNoPermitida(
+            f'"{visible}" está dentro de "{oculta}", que empieza por punto y está en la raíz de '
+            "una carpeta permitida: es configuración o datos de programas, protegida. VOX Desk "
+            "no abre nada ahí."
         )
     if es_de_otro_usuario(ruta):
         raise RutaNoPermitida(
@@ -233,8 +257,8 @@ def exigir_archivo_permitido(destino: Path, con_programa_predeterminado: bool = 
         )
     if con_programa_predeterminado and destino.suffix.lower() in EXTENSIONES_EJECUTABLES:
         raise AccionRechazada(
-            f'No abro archivos ejecutables ({destino.suffix}): "{destino.name}". '
-            "Si quieres ejecutarlo, hazlo tú desde el Explorador."
+            f'No abro archivos ejecutables ({destino.suffix}): "{destino.name}". Abrirlo lo '
+            "ejecutaría, y VOX Desk no ejecuta programas."
         )
 
 
@@ -246,8 +270,10 @@ def sugerir_nombres(ruta: Path, raices: Sequence[Path]) -> list[str]:
         _comprobar_raices(padre, raices, str(padre))
         if not padre.is_dir():
             return []
+        en_la_raiz = es_raiz(padre, raices)
         nombres = [e.name for e in padre.iterdir()
-                   if e.name.casefold() not in PROTEGIDAS and not archivo_protegido(e.name)]
+                   if e.name.casefold() not in PROTEGIDAS and not archivo_protegido(e.name)
+                   and not (en_la_raiz and e.name.startswith("."))]
     except (AccionRechazada, OSError):
         return []
     por_clave: dict[str, str] = {}
