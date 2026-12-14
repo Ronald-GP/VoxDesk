@@ -48,7 +48,7 @@ LARGO_MAXIMO_NOMBRE = 255
 # crear_archivo_texto solo crea archivos de estas extensiones (sin extensión: .txt).
 EXTENSIONES_DE_TEXTO = (".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".css",
                         ".yaml", ".yml", ".log")
-MAXIMO_CONTENIDO = 10_000
+MAXIMO_CONTENIDO = 2_000  # crear_archivo_texto: lo que dicta el usuario
 ACCESOS_DIRECTOS = frozenset({".lnk", ".url"})
 # Ordenar más archivos que estos pide además «confirmo».
 MAXIMO_SIN_CONFIRMO = 50

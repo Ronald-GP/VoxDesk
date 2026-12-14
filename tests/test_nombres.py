@@ -39,10 +39,20 @@ def test_el_modelo_solo_ve_las_dos_herramientas(tmp_path):
     assert [h["name"] for h in AccionesEval().herramientas()] == nombres
 
 
-@pytest.mark.parametrize("nombre", ["abrir_carpeta", "ejecutar_comando", "borrar"])
+@pytest.mark.parametrize("nombre", ["ejecutar_comando", "borrar", "abrir"])
 def test_cualquier_otro_nombre_se_rechaza(crear_acciones, espias, nombre):
     resultado = crear_acciones().ejecutar(nombre, {"ruta": "C:/"})
     assert resultado.es_error and "no está en el catálogo" in resultado.texto
+    assert resultado.accion_normalizada is None
+    assert espias["run"] == [] and espias["startfile"] == []
+
+
+def test_el_nombre_de_una_accion_pasa_por_la_puerta(crear_acciones, espias):
+    """Fase 4, bloque C: una herramienta con el nombre de una acción se normaliza a
+    ejecutar_accion y pasa por la misma puerta (aquí, la política rechaza la ruta)."""
+    resultado = crear_acciones().ejecutar("abrir_carpeta", {"ruta": "C:/"})
+    assert resultado.es_error and resultado.accion_normalizada == "abrir_carpeta"
+    assert "Llamada normalizada" in resultado.texto
     assert espias["run"] == [] and espias["startfile"] == []
 
 

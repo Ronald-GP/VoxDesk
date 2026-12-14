@@ -102,7 +102,7 @@ def test_el_reintento_no_salta_el_plan(carpetas, espias):
     ruta = carpetas["demo"].as_posix()
     assert accion(acciones, "abrir_carpeta", {"ruta": ruta, "x": "1"}).es_error
     sin_si = accion(acciones, "abrir_carpeta", {"ruta": ruta})
-    assert sin_si.es_error and "falta tu «sí»" in sin_si.texto and espias["run"] == []
+    assert sin_si.es_error and "Primero muestra el Plan" in sin_si.texto and espias["run"] == []
 
 
 # ---------------------------------------------------------------- A5: claves

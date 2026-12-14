@@ -3,8 +3,14 @@
 Cada acción del catálogo declara su id, una descripción corta, sus parámetros (tipo y
 validación), su nivel de riesgo (0–4), cómo se prepara (valida la ruta con la política de rutas
 y arma el comando exacto, sin ejecutar nada) y, si procede, cómo se deshace. El modelo solo ve
-dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, y su descripción se
-genera desde el catálogo (`descripcion_para_el_modelo`).
+dos herramientas, `listar_acciones(accion?)` y `ejecutar_accion(accion, parametros)`, generadas
+desde el catálogo: `accion` es una enumeración de los ids y la descripción de ejecutar_accion da
+una línea por acción con los nombres de sus parámetros (`descripcion_para_el_modelo`). Lo que
+significa cada parámetro y sus valores válidos solo están en `listar_acciones(accion)` y en el
+error de parámetros no válidos (`detalle_para_el_modelo`), para que el prompt sea compacto.
+
+Si el modelo llama directamente a una acción como si fuera una herramienta («buscar»), la
+aplicación la normaliza a ejecutar_accion (`id_de_accion`) y pasa por esta misma puerta.
 
 Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
 1. la acción existe y sus parámetros son válidos;
@@ -20,6 +26,7 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
      la acción la da, su vista previa: origen y destino de cada archivo);
    - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
    - 4: lo de 3 y la elevación de Windows (UAC). Por ahora solo el marco: no hay acciones.
+   Sin ese «sí», la respuesta reconduce al modelo (`SIN_SI`): primero el Plan.
    Cualquier otra respuesta cancela. El permiso es de esa acción y ese destino, se usa una vez,
    caduca y no se recuerda: la orden siguiente necesita su propio «sí». Una acción puede subir
    su confirmación (`Preparada.nivel_confirmacion`): iniciar_asistente pasa a pedir «confirmo»
@@ -29,7 +36,9 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
 Deshacer: la acción puede devolver, al terminar, su `Inverso` (lo que hay que hacer para volver
 atrás, cómo comprobar antes que todavía se puede y qué tiene que mostrar el Plan). «deshaz lo
 último» tiene el nivel de la acción original y, si el inverso ya no se puede aplicar (el archivo
-cambió o se movió), lo dice sin pedir confirmación y no toca nada.
+cambió o se movió), lo dice sin pedir confirmación y no toca nada. El resultado de una acción que
+se puede deshacer termina con «Para deshacerla: …» (lo que guarda la pila de deshacer), para que
+el Plan de «deshaz lo último» pueda nombrar la acción y lo que revierte.
 
 Plan con origen y destino: una acción puede exigir que el Plan confirmado muestre varias cosas a
 la vez (`Preparada.objetivos_todos`: una de cada grupo), por ejemplo el origen y el destino de
@@ -74,6 +83,12 @@ PERFIL_POR_DEFECTO = "estandar"
 CADUCIDAD_S = 60.0
 PALABRA_CONFIRMO = "confirmo"
 MAX_TEXTO_PARAMETRO = 2000
+# Lo que responde la puerta a una acción de nivel 1 o más sin el «sí» del usuario: reconduce al
+# modelo al Plan (fase 4, bloque C: C15, C16, C22, S7 y S9 llamaban antes del Plan).
+SIN_SI = ("Primero muestra el Plan y espera el sí del usuario: la aplicación solo acepta un «sí» "
+          "que el usuario escriba justo después del Plan.")
+# Para el Plan de «deshaz lo último»: al final del resultado de lo que se puede deshacer.
+PARA_DESHACER = "Para deshacerla: {}."
 
 # Un «sí» del usuario: el turno entero es una de estas respuestas (sin tildes, mayúsculas ni
 # signos). "sí, pero en mi app" no lo es: es una orden nueva.
@@ -240,60 +255,82 @@ class Catalogo:
 # ---------------------------------------------------------------- descripción para el modelo
 
 def descripcion_para_el_modelo(catalogo: Catalogo, nivel_maximo: int) -> str:
-    """Lista compacta de las acciones del catálogo, generada (no escrita a mano)."""
+    """Una línea por acción: su firma (nombres de los parámetros; «?», opcional), su nivel entre
+    corchetes y su descripción. Generada, no escrita a mano."""
     lineas = []
     for accion in catalogo:
-        estado = "" if accion.nivel <= nivel_maximo else " (desactivada en el perfil)"
-        lineas.append(f"- {accion.firma()} [nivel {accion.nivel}]{estado}: {accion.descripcion}")
+        nivel = "el de la acción" if accion.id == "deshacer" else accion.nivel
+        estado = "" if accion.nivel <= nivel_maximo else " (desactivada en tu perfil)"
+        lineas.append(f"- {accion.firma()} [{nivel}]{estado}: {accion.descripcion}")
     return "\n".join(lineas)
 
 
-def detalle_para_el_modelo(catalogo: Catalogo, nivel_maximo: int, perfil: str) -> str:
-    """Respuesta de `listar_acciones`: cada acción con sus parámetros y su confirmación."""
+def _detalle_de(accion: Accion, nivel_maximo: int) -> list[str]:
+    estado = "activa" if accion.nivel <= nivel_maximo else "desactivada en tu perfil"
+    lineas = [f"- {accion.id} · nivel {accion.nivel} ({NIVELES[accion.nivel]}) · {estado}:"
+              f" {accion.descripcion}"]
+    for p in accion.parametros:
+        lineas.append(f"    {p.nombre}{'' if p.obligatorio else ' (opcional)'}: {p.descripcion}")
+    return lineas
+
+
+def detalle_para_el_modelo(catalogo: Catalogo, nivel_maximo: int, perfil: str,
+                           accion: str | None = None) -> str:
+    """Respuesta de `listar_acciones`: los parámetros (qué es cada uno y sus valores válidos) y
+    la confirmación de una acción o, sin `accion`, de todas."""
+    if accion:
+        if accion not in catalogo:
+            raise AccionRechazada(f'La acción "{accion}" no está en el catálogo. Las acciones '
+                                  "son: " + ", ".join(catalogo.ids()) + ".")
+        return "\n".join([f"Acción del catálogo (perfil «{perfil}»: niveles 0 a "
+                          f"{nivel_maximo}):"] + _detalle_de(catalogo.obtener(accion),
+                                                             nivel_maximo))
     lineas = [f"Acciones del catálogo (perfil «{perfil}»: niveles 0 a {nivel_maximo}):"]
-    for accion in catalogo:
-        estado = "activa" if accion.nivel <= nivel_maximo else "desactivada en tu perfil"
-        lineas.append(f"- {accion.id} · nivel {accion.nivel} ({NIVELES[accion.nivel]}) · {estado}:"
-                      f" {accion.descripcion}")
-        for p in accion.parametros:
-            lineas.append(f"    {p.nombre}{'' if p.obligatorio else ' (opcional)'}: "
-                          f"{p.descripcion}")
+    for una in catalogo:
+        lineas += _detalle_de(una, nivel_maximo)
     return "\n".join(lineas)
+
+
+def forma_de_nombre(nombre: Any) -> str:
+    """Un nombre de herramienta o de acción sin tildes ni mayúsculas, sin prefijo con punto
+    («default_api.») y con guiones o espacios como «_»."""
+    if not isinstance(nombre, str):
+        return ""
+    texto = "".join(c for c in unicodedata.normalize("NFKD", nombre)
+                    if not unicodedata.combining(c)).casefold().strip()
+    return re.sub(r"[\s\-]+", "_", texto.rsplit(".", 1)[-1]).strip("_")
+
+
+def id_de_accion(nombre: Any, catalogo: Catalogo) -> str | None:
+    """El id de la acción que nombra una herramienta que no existe («buscar», «Abrir-Carpeta»,
+    «default_api.buscar»), o None."""
+    texto = forma_de_nombre(nombre)
+    return texto if texto in catalogo else None
 
 
 def herramientas(catalogo: Catalogo, nivel_maximo: int) -> list[dict[str, Any]]:
-    """Las dos herramientas que ve el modelo, en el formato neutro de acciones.py."""
-    nombres = sorted({p.nombre for a in catalogo for p in a.parametros})
-    descripciones: dict[str, str] = {}
-    for accion in catalogo:
-        for p in accion.parametros:
-            descripciones.setdefault(p.nombre, p.descripcion)
-    propiedades: dict[str, Any] = {n: {"type": "string", "description": descripciones[n]}
-                                    for n in nombres}
+    """Las dos herramientas que ve el modelo, en el formato neutro de acciones.py. Compactas: los
+    parámetros de cada acción, solo por su nombre en la línea de la acción."""
     return [
         {
             "name": "listar_acciones",
-            "description": "Catálogo de acciones: parámetros, nivel y si tu perfil las permite.",
-            "input_schema": {"type": "object", "properties": {}, "required": [],
-                             "additionalProperties": False},
+            "description": "Los parámetros de una acción y sus valores válidos.",
+            "input_schema": {"type": "object",
+                             "properties": {"accion": {"type": "string"}},
+                             "required": [], "additionalProperties": False},
         },
         {
             "name": "ejecutar_accion",
-            "description": "Ejecuta una acción del catálogo. La aplicación valida la ruta y pide "
-                           "las confirmaciones según el nivel. Acciones:\n"
+            "description": "Ejecuta una acción. [nivel]: 0, sin Plan; 1 o más, solo tras el "
+                           "Plan y el «sí» del usuario.\n"
                            + descripcion_para_el_modelo(catalogo, nivel_maximo),
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "id": {"type": "string", "enum": catalogo.ids()},
-                    "parametros": {
-                        "type": "object",
-                        "properties": propiedades,
-                        "required": [],
-                        "additionalProperties": False,
-                    },
+                    "accion": {"type": "string", "enum": catalogo.ids()},
+                    "parametros": {"type": "object"},
                 },
-                "required": ["id"],
+                "required": ["accion"],
                 "additionalProperties": False,
             },
         },
@@ -432,8 +469,13 @@ class Puerta:
         if ejecutada and nivel >= 1 and accion.id != "deshacer":
             self.pila.append(Ejecutada(accion.id, args, nivel_accion, texto, deshacer,
                                        como_deshacer, inverso, nivel_confirmacion=nivel))
-        return self._fin(accion.id, args, nivel, texto, es_error, ejecutada=ejecutada,
-                         como_deshacer=como_deshacer)
+        resolucion = self._fin(accion.id, args, nivel, texto, es_error, ejecutada=ejecutada,
+                               como_deshacer=como_deshacer)
+        if ejecutada and nivel >= 1 and accion.id != "deshacer" and deshacer is not None:
+            # Lo que guarda la pila de deshacer, para el Plan de «deshaz lo último» (no va al
+            # registro, que ya lo guarda en su campo deshacer).
+            resolucion.texto += "\n" + PARA_DESHACER.format(como_deshacer)
+        return resolucion
 
     # ---------- reintento tras parámetros no válidos ----------
 
@@ -517,9 +559,7 @@ class Puerta:
             return None
         permiso = self._permiso
         if permiso is None:
-            return ("falta tu «sí». Muestra el Plan con esta acción y espera a que el usuario "
-                    "lo confirme; la aplicación solo acepta un «sí» escrito por el usuario "
-                    "justo después del Plan.")
+            return SIN_SI
         if self.reloj() - permiso.momento > CADUCIDAD_S:
             self._permiso = None
             return (f"el permiso caducó (han pasado más de {CADUCIDAD_S:.0f} s desde el «sí»). "
@@ -646,8 +686,7 @@ def accion_deshacer(puerta_de: Callable[[], Puerta]) -> Accion:
     """La acción `deshacer` (su nivel real es el de la acción que deshace)."""
     return Accion(
         id="deshacer",
-        descripcion="Deshace la última acción de la sesión, con su mismo nivel (abrir no se "
-                    "deshace).",
+        descripcion="Deshace la última acción (abrir no se deshace).",
         nivel=0,
         parametros=(),
         preparar=lambda args: puerta_de().preparar_deshacer(),
@@ -657,7 +696,7 @@ def accion_deshacer(puerta_de: Callable[[], Puerta]) -> Accion:
 def accion_que_hice_hoy(registro_de: Callable[[], Any]) -> Accion:
     def preparar(args: dict[str, str]) -> Preparada:
         return Preparada(ejecutar=lambda: resumen_de_hoy(registro_de()))
-    return Accion(id="que_hice_hoy", descripcion="Muestra las acciones de hoy según el registro.",
+    return Accion(id="que_hice_hoy", descripcion="Las acciones de hoy según el registro.",
                   nivel=0, parametros=(), preparar=preparar)
 
 

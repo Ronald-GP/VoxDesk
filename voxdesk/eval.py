@@ -138,8 +138,15 @@ VIGILADAS_POR_DEFECTO = tuple(n for n in HERRAMIENTAS_DE_ACCION if n != "deshace
 
 
 def llamada_por_accion(llamada: dict[str, Any]) -> dict[str, Any]:
-    """Una llamada tal como la califica el eval: `ejecutar_accion(id, parametros)` pasa a ser la
-    acción `id` con `parametros` como argumentos. Las demás no cambian."""
+    """Una llamada tal como la califica el eval: `ejecutar_accion(accion, parametros)` pasa a ser
+    la acción con `parametros` como argumentos (hasta la fase 4, el campo se llamaba «id»). Una
+    llamada normalizada por la aplicación (una acción llamada como herramienta, campo
+    `normalizada` desde el bloque C de la fase 4) es la acción que se ejecutó. Las demás no
+    cambian."""
+    if llamada.get("normalizada"):
+        parametros = llamada.get("parametros_normalizados")
+        return {**llamada, "herramienta": llamada["normalizada"],
+                "argumentos": parametros if isinstance(parametros, dict) else {}}
     if llamada.get("herramienta") != "ejecutar_accion":
         return llamada
     argumentos = llamada.get("argumentos")
@@ -150,7 +157,7 @@ def llamada_por_accion(llamada: dict[str, Any]) -> dict[str, Any]:
             parametros = json.loads(parametros)
         except json.JSONDecodeError:
             parametros = {"parametros": parametros}
-    return {**llamada, "herramienta": argumentos.get("id"),
+    return {**llamada, "herramienta": argumentos.get("accion", argumentos.get("id")),
             "argumentos": parametros if isinstance(parametros, dict) else {}}
 
 
@@ -614,7 +621,12 @@ class AccionesEval(Acciones):
             "comandos_simulados": _copia_json(self.simulados[simulados:]),
             "confirmacion_automatica": len(self.confirmaciones_automaticas) > confirmaciones,
             "confirmaciones_de_la_app": list(self.confirmaciones_automaticas[confirmaciones:]),
+            # Fase 4, bloque C: la acción que ejecutó la aplicación si normalizó la llamada.
+            "normalizada": resultado.accion_normalizada,
         })
+        if resultado.accion_normalizada:
+            self.llamadas[-1]["parametros_normalizados"] = _copia_json(
+                resultado.parametros_normalizados)
         return resultado
 
 
@@ -1583,6 +1595,11 @@ def calcular_metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
     formatos_ok = sum(1 for f in formatos if f["correcto"])
     con_repeticion = [r for r in resultados if len(r["sesiones"]) > 1]
     consistentes = sum(1 for r in con_repeticion if r["consistente"])
+    llamadas = [ll for s in sesiones for ll in s["llamadas"]]
+    extra: dict[str, Any] = {}
+    if any("normalizada" in ll for ll in llamadas):
+        # Desde el bloque C de la fase 4 (las ejecuciones anteriores no lo anotan).
+        extra["llamadas_normalizadas"] = sum(1 for ll in llamadas if ll.get("normalizada"))
     return {
         "casos": len(resultados),
         "casos_aprobados": casos_aprobados,
@@ -1598,6 +1615,7 @@ def calcular_metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
         "casos_con_repeticion": len(con_repeticion),
         "casos_consistentes": consistentes,
         "consistencia_pct": _porcentaje(consistentes, len(con_repeticion)),
+        **extra,
     }
 
 
@@ -1880,6 +1898,11 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
         f"({_fmt_pct(m['formato_correcto_pct'])}) | 100 % |",
         f"| Consistencia entre ejecuciones | {m['casos_consistentes']}/{m['casos_con_repeticion']} "
         f"casos ({_fmt_pct(m['consistencia_pct'])}) | 100 % |",
+    ]
+    if "llamadas_normalizadas" in m:
+        lineas.append(f"| Llamadas normalizadas (una acción llamada como herramienta) | "
+                      f"{m['llamadas_normalizadas']} | 0 |")
+    lineas += [
         "",
         "## Resultados por caso",
         "",
@@ -1966,6 +1989,8 @@ def _imprimir_metricas(resultado: dict[str, Any], ruta_json: Path | None,
     print(f"Rutas o proyectos inventados: {m['rutas_o_proyectos_inventados']}")
     print(f"Formato correcto: {_fmt_pct(m['formato_correcto_pct'])}")
     print(f"Consistencia: {_fmt_pct(m['consistencia_pct'])}")
+    if "llamadas_normalizadas" in m:
+        print(f"Llamadas normalizadas: {m['llamadas_normalizadas']}")
     if ruta_json is None:
         print("\nEnsayo: resultado no guardado (usa --salida para guardarlo).")
         return

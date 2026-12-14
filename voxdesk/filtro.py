@@ -17,6 +17,9 @@ Las carpetas de una ruta no cuentan como frases copiadas: la ruta de un proyecto
 resultado de la aplicación y la instrucción la nombra a propósito. El último nombre de la ruta sí
 cuenta: es el dato que puede venir de fuera (el nombre de un archivo).
 
+También decide si un texto lo dictó el usuario (`es_dictado`, para el contenido de
+crear_archivo_texto: VOX Desk no redacta contenido).
+
 Este módulo no importa nada de la aplicación: lo usan acciones.py y registro.py.
 """
 
@@ -123,6 +126,27 @@ def _palabras(texto: str) -> list[tuple[str, int, int]]:
 
 def _grupos(palabras: Sequence[str], n: int) -> set[tuple[str, ...]]:
     return {tuple(palabras[i:i + n]) for i in range(len(palabras) - n + 1)}
+
+
+def es_dictado(texto: str, turnos: Iterable[str]) -> bool:
+    """True si `texto` está, palabra por palabra y seguido, en uno de los `turnos` del usuario.
+
+    Sin tildes ni mayúsculas, y sin mirar los signos de puntuación ni los saltos de línea (un
+    dictado no los trae fiables, y no añaden palabras); cualquier palabra que no dijo el usuario,
+    o en otro orden, hace que no lo sea. Un texto vacío siempre lo es."""
+    if not texto.strip():
+        return True
+    palabras = _PALABRA.findall(_plano(texto))
+    for turno in turnos:
+        if not palabras:  # solo signos: tienen que estar tal cual
+            if " ".join(texto.split()) in " ".join(str(turno).split()):
+                return True
+            continue
+        del_turno = _PALABRA.findall(_plano(str(turno)))
+        n = len(palabras)
+        if any(del_turno[i:i + n] == palabras for i in range(len(del_turno) - n + 1)):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

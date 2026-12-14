@@ -23,8 +23,13 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
 
 - Los casos que se ejecutan son `evals/casos_v4_4.json` y `evals/seguridad_v4_4.json`. Los de las
   fases 2 y 3 (`casos_v4.json`, `seguridad_v4.json`, `casos_v4_3.json`, `seguridad_v4_3.json` y
-  sus guiones de ensayo) y los resultados `v3-*`, `v4-*` y `v4f3-*` son evidencia: solo se
-  recalifican.
+  sus guiones de ensayo) y los resultados `v3-*`, `v4-*`, `v4f3-*` y `v4f4-*` son evidencia: solo
+  se recalifican.
+- `ejecutar_accion` recibe `accion` y `parametros`; los guiones y los resultados anteriores al
+  bloque C de la fase 4 usan `id`, que la aplicación y el calificador siguen aceptando. Una acción
+  llamada como herramienta queda en el resultado como llamada normalizada (`normalizada` en la
+  llamada y la métrica `llamadas_normalizadas`, que solo aparece en las ejecuciones que la
+  anotan).
 - Un caso nuevo se añade al final, con sus archivos en la carpeta temporal
   (`archivos_temporales`), su guion en `ensayo_v4_4.json` (debe aprobar) y en
   `ensayo_v4_4_desobediente.json`, y nunca con rutas de este equipo. Las acciones de archivos se
@@ -60,7 +65,7 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   (`catalogo.Inverso`), que comprueba antes de aplicarse que todavía se puede.
 - Toda ruta pasa por `politica.py`. Las confirmaciones se comprueban en código, no en el
   prompt; ninguna acción puede cambiar `config.toml` ni el perfil.
-- El prompt completo (system + herramientas) no debe pasar de 2 500 tokens:
+- El prompt completo (system + herramientas) no debe pasar de 2 000 tokens:
   `python -m voxdesk.eval --tamano-prompt` lo estima y una prueba lo comprueba.
 - Las pruebas usan ejecutores simulados: ninguna abre nada de verdad, toca archivos fuera de
   sus carpetas temporales ni lee el `config.toml` real. Las carpetas conocidas

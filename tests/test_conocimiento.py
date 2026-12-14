@@ -42,8 +42,8 @@ def test_la_app_no_lee_archivos_de_favoritos(tmp_path, monkeypatch):
     monkeypatch.setattr(modulo_main, "DIR_APP", dir_app)
     acciones = modulo_main.crear_acciones(Configuracion())
     assert "listar_favoritos" not in acciones.catalogo.ids()
-    parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
-    assert "proyecto" not in parametros["properties"]
+    descripcion = acciones.herramientas()[1]["description"]  # fase 4, bloque C: firmas
+    assert not re.search(r"[(,] ?proyecto", descripcion)
 
 
 def test_el_eval_solo_necesita_el_prompt(tmp_path):

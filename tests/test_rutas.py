@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -117,9 +118,8 @@ def test_carpeta_conocida_por_nombre(acciones, espias, casa):
 def test_sin_favoritos_se_puede_abrir_por_ruta(casa, espias):
     acciones = Acciones(confirmar=lambda mensaje: "sí", confirmacion_previa=True)
     # Fase 3: no hay favoritos ni parámetro proyecto; la ruta es el destino.
-    parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
-    assert "proyecto" not in parametros["properties"]
-    assert "ruta" in parametros["properties"]
+    descripcion = acciones.herramientas()[1]["description"]  # fase 4, bloque C: firmas
+    assert not re.search(r"[(,] ?proyecto", descripcion) and "abrir_carpeta(ruta)" in descripcion
     assert "no está en el catálogo" in accion(acciones, "listar_favoritos", {}).texto
     resultado = accion(acciones, "abrir_carpeta", {"ruta": str(casa / "Documentos")})
     assert not resultado.es_error, resultado.texto

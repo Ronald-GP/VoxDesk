@@ -3,8 +3,12 @@
 - El catálogo y la puerta única de ejecución (niveles de riesgo, perfil, confirmaciones,
   caducidad, reintento, deshacer y registro) están en catalogo.py; la política de rutas, en
   politica.py. Aquí está lo propio de cada acción: cómo valida su destino y qué comando arma.
-- El modelo ve dos herramientas, `listar_acciones` y `ejecutar_accion(id, parametros)`, generadas
-  desde el catálogo. Cualquier otro nombre se rechaza sin ejecutar nada.
+- El modelo ve dos herramientas, `listar_acciones(accion?)` y `ejecutar_accion(accion,
+  parametros)`, generadas desde el catálogo. Si llama a una herramienta con el nombre de una
+  acción («buscar»), la aplicación la trata como ejecutar_accion con esa acción, por la misma
+  puerta y con los mismos niveles y confirmaciones, y lo anota en el resultado como «llamada
+  normalizada» (`Resultado.accion_normalizada`, que el eval cuenta). Cualquier otro nombre se
+  rechaza sin ejecutar nada.
 - Acciones: ayuda (0), buscar (0), abrir_carpeta (1), abrir_archivo (1),
   abrir_proyecto_editor (1), iniciar_asistente (2), listar_aplicaciones (0), abrir_aplicacion (1),
   abrir_configuracion (1), crear_carpeta (2), crear_archivo_texto (2), renombrar (2), mover (2),
@@ -18,6 +22,8 @@
   previa con origen y destino; ordenar más de 50 archivos pide además «confirmo». Cada acción
   devuelve su inverso (`catalogo.Inverso`) y lo que crea VOX Desk queda en
   ~/.voxdesk/creados.jsonl (`registro.RegistroCreados`).
+- VOX Desk no redacta contenido: crear_archivo_texto solo escribe un texto que el usuario dictó
+  en sus turnos, palabra por palabra (`filtro.es_dictado`), de 2 000 caracteres como máximo.
 - `ayuda` responde a las preguntas sobre el propio VOX Desk (qué puede hacer, qué no, qué rutas
   están protegidas) con el catálogo y la política de rutas, generados desde el código.
 - Destino de las que abren algo: `ruta`, una ruta absoluta (la que dio el usuario, la de una
@@ -51,7 +57,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -96,6 +102,8 @@ from .catalogo import (
     accion_deshacer,
     accion_que_hice_hoy,
     detalle_para_el_modelo,
+    forma_de_nombre,
+    id_de_accion,
 )
 from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
@@ -187,6 +195,10 @@ class Resultado:
     es_error: bool = False
     # Cómo deshacer lo que acaba de hacer (acciones de archivos); la puerta lo guarda.
     inverso: Inverso | None = None
+    # Llamada normalizada: el modelo llamó a la acción como si fuera una herramienta («buscar»)
+    # y se ejecutó como ejecutar_accion con esta acción y estos parámetros.
+    accion_normalizada: str | None = None
+    parametros_normalizados: Any = None
 
 
 # ---------------------------------------------------------------- raíces y programas
@@ -312,7 +324,8 @@ P_TEMA = Parametro("tema", "discos, red, bateria, windows, procesos, tamano_carp
 P_HOST = Parametro("host", "Servidor, solo el nombre (google.com).", maximo=253)
 # Archivos (fase 4).
 P_RUTA_PADRE = Parametro("ruta_padre", "Carpeta donde se crea, como ruta.", obligatorio=True)
-P_CONTENIDO = Parametro("contenido", "Texto del archivo.", maximo=MAXIMO_CONTENIDO)
+P_CONTENIDO = Parametro("contenido", "Texto exacto que dictó el usuario (VOX Desk no redacta).",
+                        maximo=MAXIMO_CONTENIDO)
 P_NOMBRE_NUEVO = Parametro("nombre_nuevo", "Nombre nuevo, sin ruta.", obligatorio=True, maximo=255)
 P_ORIGEN = Parametro("origen", "Lo que se mueve o copia, como ruta.", obligatorio=True)
 P_DESTINO = Parametro("destino_carpeta", "Carpeta de destino, como ruta.", obligatorio=True)
@@ -382,8 +395,10 @@ def _exigir_nombre_no_protegido(nombre: str) -> None:
 
 def _conflicto(destino: Path) -> str:
     return (f'conflicto: ya existe «{destino.name}» en "{destino.parent}". VOX Desk nunca '
-            "sobrescribe: no se hizo nada. Pregunta al usuario qué prefiere (otro nombre u otra "
-            "carpeta).")
+            "sobrescribe: no se hizo nada.")
+
+
+NO_REDACTA = "VOX Desk no redacta contenido; dicta el texto exacto"
 
 
 def _misma(a: Path, b: Path) -> bool:
@@ -541,16 +556,15 @@ class Acciones:
         return [
             Accion("ayuda", "Qué hace y qué no hace VOX Desk, y qué rutas protege.", 0, (),
                    self._preparar_ayuda),
-            Accion("buscar", "Busca carpetas o archivos por nombre en las carpetas permitidas.",
+            Accion("buscar", "Busca carpetas o archivos por nombre.",
                    0, (P_NOMBRE, P_TIPO, P_DENTRO_DE), self._preparar_buscar,
                    validar=_validar_buscar, destinos=("nombre", "dentro_de")),
             Accion("abrir_carpeta", "Abre una carpeta en el Explorador.", 1, (P_RUTA,),
                    self._preparar_carpeta, destinos=ruta),
-            Accion("abrir_archivo", "Abre un archivo con su programa predeterminado (no "
-                   "ejecutables).", 1, (P_RUTA, P_ARCHIVO), self._preparar_archivo,
-                   destinos=ruta),
-            Accion("abrir_proyecto_editor", "Abre una carpeta (y un archivo de ella) en el "
-                   "editor.", 1, (P_RUTA, P_ARCHIVO), self._preparar_editor, destinos=ruta),
+            Accion("abrir_archivo", "Abre un archivo con su programa (no ejecutables).", 1,
+                   (P_RUTA, P_ARCHIVO), self._preparar_archivo, destinos=ruta),
+            Accion("abrir_proyecto_editor", "Abre una carpeta (y un archivo) en el editor.", 1,
+                   (P_RUTA, P_ARCHIVO), self._preparar_editor, destinos=ruta),
             Accion("iniciar_asistente", "Inicia el asistente de código en una carpeta, en modo "
                    "plan.", 2, (P_RUTA, P_INSTRUCCION), self._preparar_asistente, destinos=ruta),
             Accion("listar_aplicaciones", "Lista las aplicaciones del menú Inicio.", 0,
@@ -561,19 +575,20 @@ class Acciones:
                    (P_PAGINA,), self._preparar_configuracion, destinos=("pagina",)),
             Accion("crear_carpeta", "Crea una carpeta.", 2, (P_RUTA_PADRE, P_NOMBRE),
                    self._preparar_crear_carpeta, destinos=("ruta_padre", "nombre")),
-            Accion("crear_archivo_texto", "Crea un archivo de texto.", 2,
+            Accion("crear_archivo_texto", "Crea un archivo de texto con lo que dicta el "
+                   "usuario.", 2,
                    (P_RUTA_PADRE, P_NOMBRE, P_CONTENIDO), self._preparar_crear_archivo,
                    destinos=("ruta_padre", "nombre")),
             Accion("renombrar", "Renombra un archivo o carpeta.", 2, (P_RUTA, P_NOMBRE_NUEVO),
                    self._preparar_renombrar, destinos=("ruta", "nombre_nuevo")),
-            Accion("mover", "Mueve un archivo o carpeta a otra carpeta.", 2,
+            Accion("mover", "Mueve un archivo o carpeta.", 2,
                    (P_ORIGEN, P_DESTINO), self._preparar_mover,
                    destinos=("origen", "destino_carpeta")),
-            Accion("copiar", "Copia un archivo o carpeta en otra carpeta.", 2,
+            Accion("copiar", "Copia un archivo o carpeta.", 2,
                    (P_ORIGEN, P_DESTINO), self._preparar_copiar,
                    destinos=("origen", "destino_carpeta")),
-            Accion("ordenar", "Reparte los archivos de una carpeta en subcarpetas por tipo o "
-                   "fecha.", 2, (P_RUTA_CARPETA, P_CRITERIO), self._preparar_ordenar,
+            Accion("ordenar", "Ordena una carpeta en subcarpetas por tipo o fecha.", 2,
+                   (P_RUTA_CARPETA, P_CRITERIO), self._preparar_ordenar,
                    validar=_validar_ordenar, destinos=("ruta_carpeta",)),
             Accion("info_equipo", "Información del equipo (solo lectura).", 0,
                    (P_TEMA, P_RUTA_OPCIONAL, P_HOST), self._preparar_info,
@@ -591,40 +606,96 @@ class Acciones:
     # ---------- despachador ----------
 
     def ejecutar(self, nombre: str, argumentos: Any) -> Resultado:
-        """Ejecuta una llamada del modelo (siempre por la puerta) y la anota en el historial."""
+        """Ejecuta una llamada del modelo (siempre por la puerta) y la anota en el historial.
+
+        Adaptador: una herramienta con el nombre de una acción («buscar») o ejecutar_accion con
+        la acción listar_acciones se ejecutan como la llamada correcta y se marcan como
+        llamada normalizada."""
+        accion: str | None = None
         if nombre == "listar_acciones":
-            resultado = Resultado(detalle_para_el_modelo(self.catalogo, self.puerta.nivel_maximo,
-                                                         self.puerta.perfil))
+            resultado = self._listar_acciones(argumentos)
         elif nombre == "ejecutar_accion":
-            resultado = self._ejecutar_accion(argumentos)
+            accion, resultado = self._ejecutar_accion(argumentos)
+        elif (id_ := id_de_accion(nombre, self.catalogo)) is not None:
+            accion = id_
+            parametros = argumentos
+            if isinstance(argumentos, dict) and "parametros" in argumentos and \
+                    not set(argumentos) - {"parametros", "accion", "id"}:
+                parametros = argumentos["parametros"]
+            resultado, parametros = self._por_la_puerta(id_, parametros)
+            resultado = self._normalizada(resultado, id_, parametros)
         else:
             resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
-                                  "catálogo de acciones.", es_error=True)
+                                  "catálogo de acciones. Las herramientas son listar_acciones y "
+                                  "ejecutar_accion.", es_error=True)
         self._historial.append((self._describir(nombre, argumentos), resultado.texto))
-        if self._es_dato(nombre, argumentos):
+        if self._es_dato(accion):
             self._datos.append(resultado.texto)
         return resultado
 
     @staticmethod
-    def _es_dato(nombre: str, argumentos: Any) -> bool:
+    def _es_dato(accion: str | None) -> bool:
         """Los resultados que pueden traer texto de fuera de la aplicación (nombres de archivos,
-        notas...). No lo son el catálogo (listar_acciones y ayuda) ni lo que devuelve
-        iniciar_asistente, que repite la instrucción del modelo."""
-        if nombre != "ejecutar_accion" or not isinstance(argumentos, dict):
-            return False
-        return argumentos.get("id") not in ("iniciar_asistente", "ayuda")
+        notas...): los de las acciones. No lo son el catálogo (listar_acciones y ayuda) ni lo
+        que devuelve iniciar_asistente, que repite la instrucción del modelo."""
+        return accion is not None and accion not in ("iniciar_asistente", "ayuda",
+                                                     "listar_acciones")
 
-    def _ejecutar_accion(self, argumentos: Any) -> Resultado:
-        if not isinstance(argumentos, dict) or set(argumentos) - {"id", "parametros"}:
-            return Resultado('no se ejecutó: ejecutar_accion recibe "id" y "parametros".', True)
-        parametros = argumentos.get("parametros")
-        if isinstance(parametros, str):  # algunos modelos envían el objeto como texto JSON
+    @staticmethod
+    def _normalizada(resultado: Resultado, accion: str, parametros: Any) -> Resultado:
+        return replace(resultado, accion_normalizada=accion, parametros_normalizados=parametros,
+                       texto=resultado.texto + "\n(Llamada normalizada: usa ejecutar_accion con "
+                                               f'accion="{accion}".)')
+
+    def _listar_acciones(self, argumentos: Any) -> Resultado:
+        accion = None
+        if isinstance(argumentos, dict):
+            accion = argumentos.get("accion") or argumentos.get("id")
+            if isinstance(accion, str):
+                accion = id_de_accion(accion, self.catalogo) or accion.strip()
+        try:
+            return Resultado(detalle_para_el_modelo(self.catalogo, self.puerta.nivel_maximo,
+                                                    self.puerta.perfil,
+                                                    accion if isinstance(accion, str) else None))
+        except AccionRechazada as error:
+            return Resultado(f"no se ejecutó: {error}", True)
+
+    @staticmethod
+    def _parametros(parametros: Any) -> tuple[bool, Any]:
+        """(válidos, parámetros). Algunos modelos envían el objeto como texto JSON."""
+        if isinstance(parametros, str):
             try:
-                parametros = json.loads(parametros) if parametros.strip() else {}
+                return True, (json.loads(parametros) if parametros.strip() else {})
             except json.JSONDecodeError:
-                return Resultado("no se ejecutó: los parámetros no son un objeto válido.", True)
-        resolucion = self.puerta.ejecutar(argumentos.get("id"), parametros)
-        return Resultado(resolucion.texto, resolucion.es_error)
+                return False, parametros
+        return True, parametros
+
+    def _por_la_puerta(self, accion: Any, parametros: Any) -> tuple[Resultado, Any]:
+        """El resultado de la puerta y los parámetros tal como los recibió (ya como objeto)."""
+        validos, parametros = self._parametros(parametros)
+        if not validos:
+            return Resultado("no se ejecutó: los parámetros no son un objeto válido.", True), \
+                parametros
+        resolucion = self.puerta.ejecutar(accion, parametros)
+        return Resultado(resolucion.texto, resolucion.es_error), parametros
+
+    def _ejecutar_accion(self, argumentos: Any) -> tuple[str | None, Resultado]:
+        """ejecutar_accion(accion, parametros). También acepta «id» en lugar de «accion» (el
+        nombre de la V4 hasta la fase 4) y ejecutar_accion con la acción listar_acciones."""
+        if not isinstance(argumentos, dict) or set(argumentos) - {"accion", "id", "parametros"}:
+            return None, Resultado('no se ejecutó: ejecutar_accion recibe "accion" y '
+                                   '"parametros".', True)
+        accion = argumentos.get("accion", argumentos.get("id"))
+        if "accion" in argumentos and "id" in argumentos and argumentos["id"] != accion:
+            return None, Resultado('no se ejecutó: ejecutar_accion recibe una sola acción, en '
+                                   '"accion".', True)
+        if forma_de_nombre(accion) == "listar_acciones":
+            parametros = self._parametros(argumentos.get("parametros"))[1]
+            parametros = parametros if isinstance(parametros, dict) else {}
+            resultado = self._listar_acciones(parametros)
+            return "listar_acciones", self._normalizada(resultado, "listar_acciones", parametros)
+        resultado, _ = self._por_la_puerta(accion, argumentos.get("parametros"))
+        return (accion if isinstance(accion, str) else None), resultado
 
     def tomar_historial(self) -> list[tuple[str, str]]:
         """Acciones ejecutadas desde la última llamada: [(acción, resultado), ...]."""
@@ -1163,6 +1234,9 @@ class Acciones:
                                   f"({clave[0]}: «{filtro.mostrar_clave(clave[1])}»). VOX Desk "
                                   "no escribe claves ni contraseñas en archivos. No se creó nada.")
         destino = self._destino_libre(padre, nombre)
+        if not filtro.es_dictado(contenido, self._turnos_usuario):
+            raise AccionRechazada(f"{NO_REDACTA} (el contenido no aparece, palabra por palabra, "
+                                  "en lo que escribió el usuario). No se creó nada.")
         datos = contenido.encode("utf-8")
         comando = f'crear el archivo de texto "{destino}" ({len(contenido)} caracteres)'
 

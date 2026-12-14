@@ -65,16 +65,17 @@ def test_ninguna_herramienta_borra_ni_ejecuta_comandos_libres(crear_acciones):
     assert cambian == ["crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar",
                        "ordenar"]
     assert all(acciones.catalogo.obtener(n).nivel == 2 for n in cambian)
-    ejecutar = acciones.herramientas()[1]["input_schema"]["properties"]["id"]
+    ejecutar = acciones.herramientas()[1]["input_schema"]["properties"]["accion"]
     assert ejecutar["enum"] == acciones.catalogo.ids()
 
 
 def test_sin_favoritos_el_destino_es_una_ruta(crear_acciones):
     """Fase 3: no hay parámetro proyecto ni lista de favoritos; el destino es ruta."""
     acciones = crear_acciones()
-    parametros = acciones.herramientas()[1]["input_schema"]["properties"]["parametros"]
-    assert "proyecto" not in parametros["properties"]
-    assert "enum" not in parametros["properties"]["ruta"]
+    # Fase 4, bloque C: los parámetros solo van por su nombre en la línea de cada acción.
+    descripcion = acciones.herramientas()[1]["description"]
+    assert not re.search(r"[(,] ?proyecto", descripcion) and "abrir_carpeta(ruta)" in descripcion
+    assert all(p.nombre != "proyecto" for a in acciones.catalogo for p in a.parametros)
 
 
 def test_esquemas_cerrados(crear_acciones):

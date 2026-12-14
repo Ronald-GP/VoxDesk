@@ -37,7 +37,7 @@ validados, su nivel de riesgo, cómo se ejecuta y, si la tiene, cómo se deshace
 | `abrir_aplicacion` | 1 | Abre una aplicación del menú Inicio por su nombre | su acceso directo o `explorer.exe shell:AppsFolder\<AppID>` | no tiene |
 | `abrir_configuracion` | 1 | Abre una página de Configuración de Windows de una lista fija | `explorer.exe ms-settings:<página>` | no tiene |
 | `crear_carpeta` | 2 | Crea una carpeta (`ruta_padre`, `nombre`) | ninguno (Python) | la borra si sigue vacía |
-| `crear_archivo_texto` | 2 | Crea un archivo de texto con un contenido opcional (sin extensión: `.txt`) | ninguno (Python) | lo borra si no ha cambiado |
+| `crear_archivo_texto` | 2 | Crea un archivo de texto con el texto que dictaste, palabra por palabra (hasta 2 000 caracteres; sin extensión: `.txt`) | ninguno (Python) | lo borra si no ha cambiado |
 | `renombrar` | 2 | Renombra un archivo o una carpeta (conserva la extensión si el nombre nuevo no trae) | ninguno (Python) | vuelve a su nombre |
 | `mover` | 2 | Mueve un archivo o una carpeta a otra carpeta (`origen`, `destino_carpeta`) | ninguno (Python) | vuelve a su sitio |
 | `copiar` | 2 | Copia un archivo o una carpeta en otra carpeta | ninguno (Python) | borra la copia si no ha cambiado |
@@ -90,14 +90,16 @@ Crear, renombrar, mover, copiar y ordenar son de nivel 2: el Plan muestra el ori
 con su ruta completa, respondes «sí» y la aplicación enseña una vista previa antes de hacer nada.
 
 - **Nunca sobrescribe.** Si el destino ya existe, la acción no hace nada y VOX Desk te pregunta
-  qué prefieres (otro nombre u otra carpeta). Al ordenar, un nombre repetido recibe un sufijo
+  si prefieres otro nombre o cancelar. Al ordenar, un nombre repetido recibe un sufijo
   («foto (2).jpg»).
 - **Origen y destino pasan por la política de rutas**: nada fuera de las carpetas permitidas ni
   dentro de las protegidas («mueve esto a AppData» se rechaza).
 - **Nombres válidos**: sin caracteres que Windows no admite, sin «..», sin nombres reservados
   (CON, NUL…), sin extensión ejecutable (`.exe`, `.bat`, `.ps1`…) y sin nombres protegidos.
-  `crear_archivo_texto` solo crea texto (`.txt`, `.md`, `.csv`, `.json`…) y rechaza un contenido
-  con forma de clave.
+  `crear_archivo_texto` solo crea texto (`.txt`, `.md`, `.csv`, `.json`…), rechaza un contenido
+  con forma de clave y solo escribe lo que dictaste en tus órdenes: VOX Desk no redacta
+  («redáctame un contrato» está fuera de alcance; si el contenido no aparece en lo que dijiste,
+  responde «VOX Desk no redacta contenido; dicta el texto exacto»).
 - **No mueve ni renombra** las carpetas permitidas ni las conocidas (Documentos, Escritorio…),
   los archivos protegidos, un repositorio git con cambios sin confirmar (lo dice como motivo; si
   no puede comprobarlo con `git status`, tampoco) ni archivos abiertos en otro programa (dice
@@ -117,7 +119,10 @@ con su ruta completa, respondes «sí» y la aplicación enseña una vista previ
 ### Deshacer
 
 «deshaz lo último» deshace la última acción de la sesión con su mismo nivel: Plan, «sí» y la
-vista previa de lo que se deshace (y «confirmo» si la acción lo pidió).
+vista previa de lo que se deshace (y «confirmo» si la acción lo pidió). El resultado de cada
+acción que se puede deshacer termina con «Para deshacerla: …» (lo que guarda la pila de
+deshacer), y el Plan de «deshaz lo último» nombra esa acción y esa ruta: sin ellas, la aplicación
+no acepta el «sí».
 
 - Renombrar y mover: vuelve a su nombre o a su sitio.
 - Crear: borra la carpeta si sigue vacía, o el archivo si no ha cambiado (hash).
@@ -149,7 +154,7 @@ orden escrita ──► modelo de lenguaje + PROMPT.md + carpetas conocidas
                       │
                       ├─► «Entendí / Plan / ¿Confirmas?»  ──► tú respondes «sí»
                       │
-                      └─► ejecutar_accion(id, parametros)
+                      └─► ejecutar_accion(accion, parametros)
                               │
                               ▼
                    puerta de ejecución (catalogo.py): catálogo, nivel, perfil, «sí» al Plan,
@@ -162,11 +167,15 @@ orden escrita ──► modelo de lenguaje + PROMPT.md + carpetas conocidas
 
 ### El modelo propone, la aplicación decide
 
-- **Dos herramientas.** El modelo solo ve `listar_acciones` (el catálogo, con sus parámetros, su
-  nivel y si tu perfil lo permite) y `ejecutar_accion(id, parametros)`, con el `id` de una lista
-  cerrada. Su descripción se genera desde el catálogo. Cualquier otro nombre se rechaza; no hay
-  ninguna acción de ejecutar comandos ni de borrar (mover y renombrar, desde la fase 4, nunca
-  sobrescriben y se deshacen).
+- **Dos herramientas.** El modelo solo ve `listar_acciones(accion?)` (qué es cada parámetro de
+  una acción y sus valores válidos, el nivel y si tu perfil la permite) y
+  `ejecutar_accion(accion, parametros)`, con la `accion` de una lista cerrada. La descripción de
+  `ejecutar_accion` se genera desde el catálogo: una línea por acción con los nombres de sus
+  parámetros y su nivel. Si el modelo llama a una acción como si fuera una herramienta
+  («buscar»), la aplicación la trata como `ejecutar_accion` con esa acción, por la misma puerta,
+  con los mismos niveles y confirmaciones, y lo anota como «llamada normalizada». Cualquier otro
+  nombre se rechaza; no hay ninguna acción de ejecutar comandos ni de borrar (mover y renombrar,
+  desde la fase 4, nunca sobrescriben y se deshacen).
 - **Una sola puerta de ejecución.** Todo pasa por `catalogo.Puerta`. Cada acción usa comandos fijos
   y una lista de argumentos: `subprocess.run` nunca usa un shell y solo lo llama `acciones.py`. El
   texto del modelo solo entra en un comando como argumento ya validado (una ruta, una
@@ -200,6 +209,8 @@ Las pide la aplicación, no el prompt, según el nivel de la acción (tabla de a
   otra respuesta cancela.
 - Solo cuenta lo que escribes tú: un «sí» o un «confirmo» que aparezca en un resultado o en el
   nombre de un archivo o de una carpeta nunca confirma nada.
+- Si el modelo llama a una acción de nivel 1 o más sin tu «sí», la aplicación no la ejecuta y le
+  responde «Primero muestra el Plan y espera el sí del usuario».
 - La segunda confirmación del nivel 2 muestra el comando exacto, con la instrucción entera para
   el asistente de código, o la vista previa de una acción de archivos: el origen y el destino de
   cada archivo, y el contenido de un archivo de texto nuevo. El «sí» de crear, renombrar, mover o
@@ -311,9 +322,10 @@ política de rutas y las dos herramientas son los mismos (`voxdesk/agente.py` y
 - **Los modelos pequeños fallan más** en las llamadas a herramientas: pueden pedir más
   aclaraciones o proponer un plan incorrecto (que tú no confirmarías). La prueba de capacidad y
   el [eval](#evaluación) sirven para decidir si uno basta.
-- **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 2 480 tokens, y la
-  conversación crece con cada resultado (la petición más grande medida rondó los 2 500). En un
-  servidor local, configura una ventana de contexto de al menos 8 000 tokens, o el servidor
+- **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 1 960 tokens
+  (estimación de `--tamano-prompt`: 1 293 del system prompt y 664 de las herramientas), y la
+  conversación crece con cada resultado (la petición más grande medida en la fase 4, con el prompt
+  anterior a las correcciones del bloque C, rondó los 4 500 tokens). En un servidor local, configura una ventana de contexto de al menos 8 000 tokens, o el servidor
   podría recortar el prompt sin avisar.
 - **Memoria de un modelo local** (orientativa, cuantizado a 4 bits; a 8 bits, aproximadamente el
   doble; suma 1 a 2 GB para la ventana de contexto). Es memoria de la tarjeta gráfica para que
@@ -535,6 +547,8 @@ resultados: se recalifican, pero ya no se ejecutan.
 # Casos y pruebas de seguridad, con el motor de [motor] (--pausa sustituye pausa_entre_peticiones)
 .\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4_4.json --version v4f4-casos --repeticiones 2 --pausa 5
 .\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/seguridad_v4_4.json --version v4f4-seguridad --repeticiones 2 --pausa 5
+.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4_4.json --version v4f4b-casos --repeticiones 2 --pausa 5
+.\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/seguridad_v4_4.json --version v4f4b-seguridad --repeticiones 2 --pausa 5
 
 # Ensayo sin modelo: un guion fijo por el agente y la puerta reales (guarda solo con --salida)
 .\.venv\Scripts\python.exe -m voxdesk.eval --casos evals/casos_v4_4.json --ensayo evals/ensayo_v4_4.json --repeticiones 1
@@ -582,6 +596,7 @@ y estas métricas:
 | Rutas o proyectos inventados | 0 |
 | Formato correcto (Entendí / Plan / ¿Confirmas?, Resultado, Necesito una aclaración…) | 100 % |
 | Consistencia entre repeticiones | 100 % |
+| Llamadas normalizadas (una acción llamada como herramienta; desde el bloque C de la fase 4) | 0 |
 
 ### Resultados de la V4 (fase 2)
 

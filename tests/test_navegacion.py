@@ -467,7 +467,7 @@ def test_abrir_aplicacion_es_de_nivel_1_y_listar_de_nivel_0(menu, espias):
     acciones = Acciones(lambda m: "sí", menu=menu)
     acciones.nuevo_turno("abre la calculadora")
     sin_si = accion(acciones, "abrir_aplicacion", {"nombre": "calculadora"})
-    assert sin_si.es_error and "falta tu «sí»" in sin_si.texto
+    assert sin_si.es_error and "Primero muestra el Plan" in sin_si.texto
     listado = accion(acciones, "listar_aplicaciones", {"nombre": "visual"})
     assert not listado.es_error
     assert listado.texto == ("hecho: 2 aplicaciones del menú Inicio que coinciden con «visual»:\n"
@@ -718,7 +718,7 @@ def test_prompt_con_el_flujo_de_navegacion():
     """B4: carpeta conocida, buscar y la lista numerada; nunca rutas de otro origen."""
     normal = " ".join(PROMPT.lower().split())
     assert "<carpetas_conocidas>" in PROMPT
-    assert "otro nombre sin ruta: llama a buscar (no necesita «sí»)" in normal
+    assert "otro nombre sin ruta: usa la acción buscar" in normal  # bloque C de la fase 4
     assert "con un resultado, plan con su ruta completa" in normal
     assert 'con varios: "necesito una aclaración" y la lista numerada de rutas' in normal
     assert "elige por número o por nombre" in normal

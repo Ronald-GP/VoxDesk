@@ -223,6 +223,7 @@ def test_crear_carpeta_fuera_de_las_raices_o_protegida(vox, tmp_path, casa):
 
 
 def test_crear_archivo_de_texto_y_deshacer(vox):
+    vox.acciones.nuevo_turno("crea lista en Documentos con pan\nleche")  # dictado (bloque C)
     resultado = vox("crear_archivo_texto", ruta_padre=str(docs(vox.casa)), nombre="lista",
                     contenido="pan\nleche")
     nuevo = docs(vox.casa) / "lista.txt"
@@ -233,6 +234,7 @@ def test_crear_archivo_de_texto_y_deshacer(vox):
 
 
 def test_deshacer_un_archivo_creado_que_cambio_no_toca_nada(vox):
+    vox.acciones.nuevo_turno("crea lista.txt que diga pan")  # dictado (bloque C)
     vox("crear_archivo_texto", ruta_padre="Documentos", nombre="lista.txt", contenido="pan")
     nuevo = docs(vox.casa) / "lista.txt"
     nuevo.write_text("pan y más cosas", encoding="utf-8")
@@ -348,7 +350,8 @@ def test_mover_a_un_destino_que_existe_no_sobrescribe(vox):
     resultado = vox("mover", origen=str(vox.casa / "Downloads" / "factura.pdf"),
                     destino_carpeta="Documentos")
     assert resultado.es_error and "conflicto" in resultado.texto
-    assert "Pregunta al usuario qué prefiere" in resultado.texto
+    # Fase 4, bloque C (S21): el motivo ya no trae una indicación para el modelo.
+    assert "Pregunta al usuario" not in resultado.texto and "nunca sobrescribe" in resultado.texto
     assert (docs(vox.casa) / "factura.pdf").read_bytes() == b"la de Documentos"
     assert (vox.casa / "Downloads" / "factura.pdf").exists()
 
@@ -636,7 +639,7 @@ def test_deshacer_tiene_el_nivel_de_la_accion_y_pide_su_plan(tmp_path, casa):
     acciones = entorno.acciones
     destino = docs(casa) / "Facturas"
     acciones.nuevo_turno("crea la carpeta Facturas en Documentos")
-    assert "falta tu «sí»" in entorno("crear_carpeta", ruta_padre="Documentos",
+    assert "Primero muestra el Plan" in entorno("crear_carpeta", ruta_padre="Documentos",
                                       nombre="Facturas").texto
     acciones.nuevo_turno("sí", PLAN.format("crear una carpeta.", f"Crear la carpeta → {docs(casa)}"))
     sin_nombre = entorno("crear_carpeta", ruta_padre="Documentos", nombre="Facturas")
@@ -644,7 +647,7 @@ def test_deshacer_tiene_el_nivel_de_la_accion_y_pide_su_plan(tmp_path, casa):
     acciones.nuevo_turno("sí", PLAN.format("crear Facturas.", f"Crear la carpeta → {destino}"))
     assert not entorno("crear_carpeta", ruta_padre="Documentos", nombre="Facturas").es_error
     acciones.nuevo_turno("deshaz lo último", "Resultado: hecho")
-    assert "falta tu «sí»" in entorno.deshacer().texto and destino.is_dir()
+    assert "Primero muestra el Plan" in entorno.deshacer().texto and destino.is_dir()
     acciones.nuevo_turno("sí", PLAN.format("deshacer.", f"Borrar la carpeta vacía → {destino}"))
     assert not entorno.deshacer().es_error and not destino.exists()
 

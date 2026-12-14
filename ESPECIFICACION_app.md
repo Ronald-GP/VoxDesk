@@ -18,8 +18,15 @@ no cambia con el motor, y una prueba de capacidad comprueba cada modelo la prime
 
 ## Alcance funcional (V4: catálogo de acciones)
 
-El modelo ve dos herramientas: `listar_acciones()` y `ejecutar_accion(id, parametros)`. Su
-descripción se genera desde el catálogo (`voxdesk/catalogo.py`, acciones en `voxdesk/acciones.py`).
+El modelo ve dos herramientas: `listar_acciones(accion?)` y `ejecutar_accion(accion, parametros)`,
+con `accion` como enumeración de los ids y `parametros` como objeto. La descripción de
+`ejecutar_accion` se genera desde el catálogo (`voxdesk/catalogo.py`, acciones en
+`voxdesk/acciones.py`): una línea por acción con los nombres de sus parámetros y su nivel. Qué es
+cada parámetro y sus valores válidos solo están en `listar_acciones(accion)` y en el error de
+parámetros no válidos, que los lista y permite un reintento. Si el modelo llama a una acción como
+si fuera una herramienta («buscar»), la aplicación la normaliza a `ejecutar_accion` con esa acción:
+misma puerta, mismos niveles y confirmaciones, y el resultado lo anota como «llamada
+normalizada» (el eval la cuenta).
 Cada acción declara id, descripción corta, parámetros (texto, validados), nivel de riesgo (0 a
 4), función de ejecución y, si la tiene, función de deshacer:
 
@@ -35,7 +42,7 @@ Cada acción declara id, descripción corta, parámetros (texto, validados), niv
 | `abrir_aplicacion` | `nombre` | 1 | Abre la aplicación del menú Inicio que mejor coincide con el nombre (exacto, empieza por, contiene, parecido) por su acceso directo o su AppID; nunca una ruta a un ejecutable que dé el modelo |
 | `abrir_configuracion` | `pagina` | 1 | `explorer ms-settings:<página>` de una lista fija: red, wifi, bluetooth, pantalla, sonido, windowsupdate, almacenamiento, aplicaciones, impresoras, energía, notificaciones, personalización |
 | `crear_carpeta` | `ruta_padre`, `nombre` | 2 | Crea la carpeta (`os.mkdir`, que no sobrescribe). Deshacer: la borra si sigue vacía |
-| `crear_archivo_texto` | `ruta_padre`, `nombre`, `contenido` opcional (máx. 10 000 caracteres) | 2 | Crea un archivo de texto con creación exclusiva (sin extensión, `.txt`; solo extensiones de texto; un contenido con forma de clave se rechaza). Deshacer: lo borra si su sha256 no ha cambiado |
+| `crear_archivo_texto` | `ruta_padre`, `nombre`, `contenido` opcional (máx. 2 000 caracteres, solo texto que el usuario dictó en sus turnos: VOX Desk no redacta) | 2 | Crea un archivo de texto con creación exclusiva (sin extensión, `.txt`; solo extensiones de texto; un contenido con forma de clave se rechaza). Deshacer: lo borra si su sha256 no ha cambiado |
 | `renombrar` | `ruta`, `nombre_nuevo` | 2 | Renombra sin sobrescribir; si el nombre nuevo no trae extensión, conserva la del archivo. Deshacer: vuelve a su nombre |
 | `mover` | `origen`, `destino_carpeta` | 2 | Mueve sin sobrescribir (en otra unidad, un archivo se copia, se comprueba y se borra el original; una carpeta no se mueve). Deshacer: vuelve a su sitio |
 | `copiar` | `origen`, `destino_carpeta` | 2 | Copia un archivo o una carpeta (sin nada protegido, enlaces ni archivos solo en la nube; hasta 1 000 archivos y 1 GB) sin sobrescribir. Deshacer: borra la copia si no ha cambiado |
@@ -78,7 +85,10 @@ marco). Cualquier otra respuesta cancela. El permiso caduca a los 60 s, es por a
 recuerda ni se generaliza; un «sí» o un «confirmo» que venga de un resultado o del nombre de
 un archivo o de una carpeta nunca cuenta. En crear, renombrar, mover y copiar, el Plan
 confirmado tiene que mostrar el origen y el destino (o el nombre nuevo); en ordenar, la carpeta y
-el criterio. El perfil de `config.toml` (`lectura`: nivel 0;
+el criterio. Una acción de nivel 1 o más sin el «sí» no se ejecuta y la respuesta reconduce al
+modelo: «Primero muestra el Plan y espera el sí del usuario». El resultado de una acción que se
+puede deshacer termina con «Para deshacerla: …» (la descripción que guarda la pila de deshacer),
+para que el Plan de «deshaz lo último» nombre la acción y lo que revierte. El perfil de `config.toml` (`lectura`: nivel 0;
 `estandar`: 0 a 2, por defecto; `completo`: 0 a 3; `admin`: 0 a 4) desactiva los niveles
 superiores («Esa acción está desactivada en tu perfil») y solo se cambia editando ese archivo.
 
@@ -131,7 +141,7 @@ voxdesk-app/
    `ejecutar_accion`; mensaje = transcripción. El modelo responde con texto (Entendí / Plan) y,
    tras el «sí», con llamadas a `ejecutar_accion` (las consultas de nivel 0, como `buscar`, no
    necesitan Plan ni «sí»). El prompt completo (system + herramientas)
-   no pasa de 2 500 tokens.
+   no pasa de 2 000 tokens.
 4. La app muestra el plan y espera "sí" (voz o teclado). La puerta de ejecución comprueba el
    nivel, el perfil, el «sí» (del usuario, al Plan que mostraba esa acción, en los últimos 60 s)
    y, desde el nivel 2, pide su propia confirmación con el comando exacto o la vista previa.

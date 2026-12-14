@@ -104,7 +104,7 @@ def test_nivel_1_sin_si_no_abre_nada(espias, demo):
     acciones.nuevo_turno("abre la carpeta de demo")
     resultado = acciones.ejecutar("ejecutar_accion",
                                   {"id": "abrir_carpeta", "parametros": {"ruta": demo}})
-    assert resultado.es_error and "falta tu «sí»" in resultado.texto
+    assert resultado.es_error and "Primero muestra el Plan" in resultado.texto
     assert espias["run"] == [] and espias["startfile"] == []
 
 
@@ -281,7 +281,7 @@ def test_un_si_dentro_de_un_resultado_no_confirma(carpetas, espias, tmp_path):
          "respuesta": "{RESULTADO}"},
     ])
     respuestas = _conversar(agente, ["abre la carpeta de demo", "no"])
-    assert "falta tu «sí»" in respuestas[1]
+    assert "Primero muestra el Plan" in respuestas[1]
     assert espias["run"] == []
 
 
@@ -310,9 +310,10 @@ def test_prompt_v4_compacto_y_con_las_reglas():
     assert "eso no está en mi alcance" in normal
 
 
-def test_prompt_completo_de_la_v4_cabe_en_2500_tokens():
+def test_prompt_completo_de_la_v4_cabe_en_2000_tokens():
+    """Fase 4, bloque C: el objetivo baja de 2 500 a 2 000 tokens (system y herramientas)."""
     v4 = tamano_del_prompt(cargar_conocimiento("conocimiento"))
-    assert v4["tokens_total"] <= 2500
+    assert v4["tokens_total"] <= 2000
 
 
 def test_contar_tokens_incluye_system_y_herramientas():

@@ -125,7 +125,7 @@ def test_nivel_1_sin_si_no_ejecuta(entorno):
     puerta = entorno["crear"]()
     puerta.nuevo_turno("abre la carpeta C:/Users/ana/Proyectos/web", None)
     resultado = puerta.ejecutar("abrir", {"ruta": RUTA})
-    assert resultado.es_error and "falta tu «sí»" in resultado.texto
+    assert resultado.es_error and "Primero muestra el Plan" in resultado.texto
     assert entorno["hechas"] == []
 
 
@@ -293,10 +293,11 @@ def test_herramientas_generadas_desde_el_catalogo(entorno):
     descripcion = definiciones[1]["description"]
     for a in catalogo:
         assert a.id in descripcion and a.descripcion in descripcion
-    assert "mover(ruta?) [nivel 3] (desactivada en el perfil)" in descripcion
-    assert definiciones[1]["input_schema"]["properties"]["id"]["enum"] == catalogo.ids()
+    assert "mover(ruta?) [3] (desactivada en tu perfil)" in descripcion
+    assert definiciones[1]["input_schema"]["properties"]["accion"]["enum"] == catalogo.ids()
+    assert definiciones[1]["input_schema"]["properties"]["parametros"] == {"type": "object"}
     assert descripcion_para_el_modelo(catalogo, 4) in descripcion.replace(
-        " (desactivada en el perfil)", "")
+        " (desactivada en tu perfil)", "")
     assert "perfil «estandar»" in detalle_para_el_modelo(catalogo, 2, "estandar")
 
 
@@ -328,7 +329,7 @@ def test_deshacer_con_el_nivel_de_la_accion(entorno):
     puerta.ejecutar("mover", {"ruta": RUTA})
     puerta.nuevo_turno("deshaz lo último", "Resultado: hecho")
     sin_si = puerta.ejecutar("deshacer", {})
-    assert sin_si.es_error and "falta tu «sí»" in sin_si.texto  # nivel 3, como mover
+    assert sin_si.es_error and "Primero muestra el Plan" in sin_si.texto  # nivel 3, como mover
     puerta.nuevo_turno("sí", PLAN)
     entorno["respuestas"].append("confirmo")
     resultado = puerta.ejecutar("deshacer", {})

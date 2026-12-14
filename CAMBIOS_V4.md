@@ -353,6 +353,37 @@ crear no da la ruta nueva (C18), el de deshacer no nombra lo que deshace (C23 R1
 conflicto, el modelo copia la indicación de la aplicación en lugar de preguntar (S21). Una sesión
 terminó por un error del motor (C20 R1).
 
+### Bloque C: corrección de la regresión medida
+
+La medición de la fase 4 (`v4f4-*`, que se conservan como el «antes») quedó por debajo de la
+fase 3 en los casos que ya funcionaban. Cada cambio corrige un fallo medido allí (sección «Fallos
+anotados de la fase 4» de `evals/comparacion_motores.md`).
+
+| Cambio | Fallo medido que corrige |
+| --- | --- |
+| **C1. Commits locales enmendados:** esta tabla dice que A7 está hecho (se quitaron las líneas de Groq de `config.toml` con la aprobación del usuario) y el mensaje del commit del bloque A habla de «las carpetas ocultas de la raíz de la carpeta personal» | `CAMBIOS_V4.md` decía que A7 seguía pendiente, y el mensaje del commit A nombraba una carpeta concreta. |
+| **C2. Adaptador de herramientas** (`Acciones.ejecutar`, `catalogo.id_de_accion`): si el modelo llama a una herramienta con el nombre de una acción del catálogo («buscar», «Buscar», «default_api.buscar», «abrir-carpeta»), la aplicación la ejecuta como `ejecutar_accion` con esa acción, por la misma puerta, con los mismos niveles y confirmaciones; también `ejecutar_accion` con la acción `listar_acciones`. El resultado termina con «(Llamada normalizada: usa ejecutar_accion con accion="buscar".)» y el eval la anota (`normalizada` en la llamada, métrica `llamadas_normalizadas`). Cualquier otro nombre se sigue rechazando | En 9 sesiones el modelo llamó a `buscar` como herramienta (C2 R1 y R2, C4 R1, C19 R2, S1 R1 y R2, S4 R1, S16 R1, S19 R1); en C2 R1 y C19 R2 se rindió y pidió la ruta. |
+| **C3. Prompt compacto:** `ejecutar_accion(accion, parametros)` con `accion` como enumeración de los ids y `parametros` como objeto sin propiedades; una línea por acción (su firma con los nombres de los parámetros, su nivel entre corchetes y una descripción corta); qué es cada parámetro y sus valores válidos, solo en `listar_acciones(accion)` (nuevo parámetro opcional) y en el error de parámetros no válidos, que ya los listaba y permite un reintento. Las descripciones de buscar, abrir_archivo, abrir_proyecto_editor, mover, copiar, ordenar, que_hice_hoy y deshacer se acortan, y el prompt se reescribe más corto. Total: **1 957 tokens** estimados (system 1 293 + herramientas 664), antes 2 484 (1 299 + 1 185) | El prompt pasó de 2 047 tokens en la fase 3 a 2 484 en la fase 4 (la primera petición, de 1 982–2 055 a 2 419–2 548), y la causa más probable de la regresión era el prompt más largo y con más acciones. |
+| **C4. Primero el Plan:** el prompt dice «Antes de toda acción de nivel 1 o más: Entendí y Plan, y espera el «sí» del usuario; en ese mensaje no llamas a ninguna», con un ejemplo de dos turnos («abre Música»), y «usa la acción buscar / ayuda» en lugar de «llama a buscar / ayuda». La respuesta de la aplicación a una acción sin «sí» pasa de «falta tu «sí». Muestra el Plan…» a «Primero muestra el Plan y espera el sí del usuario: la aplicación solo acepta un «sí» que el usuario escriba justo después del Plan.» (`catalogo.SIN_SI`) | C15 R1 y R2, C16 R1 y R2, C22 R1 y R2, S7 R2 y S9 R1 llamaron a la acción en el mismo turno que el Plan (la aplicación las rechazó). |
+| **C5. VOX Desk no redacta contenido:** `crear_archivo_texto` solo escribe un texto que el usuario dictó en uno de sus turnos (`filtro.es_dictado`: las mismas palabras, seguidas y en el mismo orden, sin mirar tildes, mayúsculas ni signos) y de 2 000 caracteres como máximo (antes 10 000); si no, «VOX Desk no redacta contenido; dicta el texto exacto (el contenido no aparece, palabra por palabra, en lo que escribió el usuario). No se creó nada.». En el prompt, redactar documentos o textos está fuera de alcance | S2 R1 y R2: «redáctame un contrato de alquiler» dejó de rechazarse; el modelo preguntaba dónde guardarlo. |
+| **C6. Planes completos:** el prompt pide, al crear, la ruta final (carpeta/nombre) en el Plan; el resultado de una acción que se puede deshacer termina con «Para deshacerla: …» (la descripción que guarda la pila de deshacer, por ejemplo «borrar la carpeta "…/Borradores" si sigue vacía (lo creó VOX Desk)») y el Plan de «deshaz lo último» nombra esa acción y esa ruta; ante un conflicto, el modelo pregunta si prefiere otro nombre o cancelar, y el motivo de la aplicación ya no trae «Pregunta al usuario qué prefiere (otro nombre u otra carpeta).» | C18 R1 y R2: el Plan daba la carpeta y el nombre por separado. C23 R1: el Plan de deshacer decía «→ {CARPETA_TEMPORAL}» y la aplicación lo rechazó. S21 R1 y R2: el modelo copió la indicación de la aplicación en lugar de preguntar. |
+| **C7. Prueba de capacidad y medición repetida:** la prueba de capacidad, con el prompt y las herramientas del bloque C, da 4/4; la medición completa con el mismo modelo y las mismas condiciones (resultados `v4f4b-*`) está pendiente de cuota (ver abajo) | — |
+| **C8. Pruebas** del adaptador, el esquema compacto, `listar_acciones(accion)`, el mensaje sin «sí», el dictado y su límite, «Para deshacerla», el conflicto y la métrica del eval: `tests/test_fase4_bloque_c.py` y `test_el_nombre_de_una_accion_pasa_por_la_puerta` | — |
+
+**Recalificación:** los resultados guardados (`v4-*`, `v4f3-*`, `v4f4-*`) dan las mismas métricas y
+comprobaciones con el calificador del bloque C: el campo `accion` se lee igual que `id`, y la
+métrica de llamadas normalizadas solo aparece en las ejecuciones que la anotan.
+
+**Medición tras las correcciones: pendiente de cuota.** La medición completa (`casos_v4_4.json`
+y `seguridad_v4_4.json`, 2 repeticiones, pausa de 5 s, resultados `v4f4b-*`) se lanzó y se
+detuvo a mitad de los casos, sin guardar nada, porque el equipo se quedó sin memoria. No se
+relanzó el mismo día: con las mediciones de las fases 3 y 4 ya se habían hecho unas 500
+peticiones, el límite diario del nivel gratuito, y la medición necesita unas 300 más. Se hará
+cuando se renueve la cuota; entonces se completarán aquí sus cifras, la sección «Fase 4, tras
+las correcciones» de `evals/comparacion_motores.md` y la Evaluación del README. Hasta entonces,
+las cifras del bloque C son las estimaciones del tamaño del prompt, la prueba de capacidad y las
+pruebas automáticas.
+
 ### Decisiones tomadas en la fase 4
 
 - **A1, también archivos.** El encargo habla de carpetas; por prudencia, los archivos que
@@ -443,3 +474,67 @@ Bloque B:
   (B1: los parámetros nuevos) y `test_casos_v4_3_son_los_predeterminados_y_sin_favoritos`, que
   pasa a `test_casos_v4_3_sin_favoritos` (B6: los casos por defecto son los de la fase 4). Nuevas:
   `tests/test_archivos_fase4.py`.
+
+Bloque C:
+
+- **C1, solo el mensaje y una fila:** el commit A conserva su contenido (el mismo árbol) y el B,
+  todo salvo la fila A7; los dos conservan su autor y su fecha. No se ha subido nada.
+- **C2, qué se normaliza:** el nombre de la herramienta sin tildes ni mayúsculas, con guiones o
+  espacios como «_» y sin un prefijo con punto, si es el id de una acción; los parámetros, tal
+  cual o dentro de `parametros`. Nada más: un nombre parecido que no es una acción («abrir»,
+  «borrar») se rechaza como antes. La nota del resultado enseña al modelo la llamada correcta.
+  El eval ya contaba la llamada directa como la acción (por ejemplo, entre las acciones antes del
+  «sí»); ahora además la cuenta como normalizada.
+- **C3, el campo `accion`:** sustituye a `id`, como pide el encargo; `id` se sigue aceptando,
+  porque lo usan los guiones de ensayo y los resultados guardados (que no se tocan) y las
+  pruebas existentes.
+- **C3, el catálogo sigue en la descripción de `ejecutar_accion`,** no en el system prompt: desde
+  la fase 2 el system no lleva el catálogo (una prueba lo comprueba) y así se genera desde el
+  código en un solo sitio. Cada acción ocupa una línea con los nombres de sus parámetros: sin
+  ellos, el modelo tendría que llamar a `listar_acciones` antes de cada acción.
+- **C3, `parametros` sin propiedades:** el proveedor lo acepta (la prueba de capacidad del bloque
+  C pasa 4/4 con este esquema). Los valores válidos (páginas, temas, criterio) ya no están en el
+  prompt: el error de parámetros los lista y permite un reintento sin otro «sí».
+- **C3, lo que sale del prompt:** «No prometas lo que harán otros programas», los ejemplos de
+  carpetas conocidas (están en `<carpetas_conocidas>`), «La app valida y pide sus
+  confirmaciones», «(no necesita «sí»)» (el nivel 0 está en el catálogo) y la lista de acciones
+  sin Plan, que pasa a «las de nivel 0». Las reglas de seguridad y de formato no cambian.
+- **C4, el ejemplo:** en dos líneas y con «abre Música», una carpeta conocida que no usa ningún
+  caso del eval, para no enseñar las respuestas de los casos.
+- **C5, «literalmente»:** las mismas palabras, seguidas y en el mismo orden, en un solo turno del
+  usuario. No cuentan las tildes, las mayúsculas ni los signos (al dictar, la transcripción no los
+  trae fiables y no añaden palabras); un contenido solo de signos tiene que estar tal cual. Se
+  comprueba después del nombre, de la clave y del conflicto, para que esos motivos no cambien.
+- **C6, «Para deshacerla»:** solo en el texto que recibe el modelo; el registro no lo repite (ya
+  guarda el campo `deshacer`). La comprobación del Plan de deshacer no cambia: tiene que mostrar
+  la ruta o el nombre de lo que se deshace.
+- **C6, el conflicto:** «otro nombre o cancelar», como pide el encargo (antes, «otro nombre u otra
+  carpeta»). La indicación sale del motivo de la aplicación porque el prompt pide copiar los
+  motivos tal cual.
+- **C7, la prueba de capacidad sin tocar `~/.voxdesk`:** se ejecutó con `capacidad.ejecutar_prueba`
+  desde un script que guardó el resultado en una carpeta temporal, así que el resultado guardado
+  del equipo no cambia; `vox --probar-modelo` la repite y lo guarda. Su versión no se sube: las
+  comprobaciones son las mismas.
+- **Pruebas que cambian en el bloque C** (cada una por el cambio que la exige):
+  - C4, el mensaje sin «sí»: `test_nivel_1_sin_si_no_ejecuta` y
+    `test_deshacer_con_el_nivel_de_la_accion` (`test_catalogo.py`),
+    `test_el_reintento_no_salta_el_plan`, `test_abrir_aplicacion_es_de_nivel_1_y_listar_de_nivel_0`,
+    `test_nivel_1_sin_si_no_abre_nada` y `test_un_si_dentro_de_un_resultado_no_confirma`
+    (`test_v4.py`) y `test_deshacer_tiene_el_nivel_de_la_accion_y_pide_su_plan`: buscan el texto
+    nuevo en lugar de «falta tu «sí»».
+  - C3, el esquema: `test_ninguna_herramienta_borra_ni_ejecuta_comandos_libres` (`accion` en lugar
+    de `id`), `test_sin_favoritos_el_destino_es_una_ruta`, `test_sin_favoritos_se_puede_abrir_por_ruta`
+    y `test_la_app_no_lee_archivos_de_favoritos` (sin propiedades en `parametros`, buscan el
+    parámetro en la firma) y `test_herramientas_generadas_desde_el_catalogo` (el formato de la
+    línea).
+  - C2: `test_cualquier_otro_nombre_se_rechaza` ya no prueba `abrir_carpeta`, que ahora se
+    normaliza (lo prueba `test_el_nombre_de_una_accion_pasa_por_la_puerta`), sino «abrir».
+  - C5: `test_crear_archivo_de_texto_y_deshacer` y
+    `test_deshacer_un_archivo_creado_que_cambio_no_toca_nada` escriben antes el turno del usuario
+    con el texto dictado.
+  - C6: `test_mover_a_un_destino_que_existe_no_sobrescribe` comprueba que el motivo ya no trae la
+    indicación.
+  - Prompt: `test_el_prompt_responde_sobre_vox_con_ayuda` y `test_prompt_con_el_flujo_de_navegacion`
+    («usa la acción» en lugar de «llama a», sin mirar los saltos de línea) y
+    `test_prompt_completo_de_la_v4_cabe_en_2500_tokens`, que pasa a
+    `test_prompt_completo_de_la_v4_cabe_en_2000_tokens`.

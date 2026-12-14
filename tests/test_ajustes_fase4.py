@@ -169,9 +169,13 @@ def test_ayuda_no_es_dato_ni_se_resume(casa):
 
 
 def test_el_prompt_responde_sobre_vox_con_ayuda():
-    assert "Las preguntas sobre ti (qué puedes hacer, qué no, qué carpetas proteges) no" in PROMPT
-    assert "llama a ayuda y responde con su resultado" in PROMPT
-    assert "Plan solo van ayuda, buscar" in PROMPT
+    # Bloque C: se compara sin saltos de línea (el prompt se reescribió más compacto); «usa la
+    # acción» en lugar de «llama a» (el modelo llamaba a buscar como si fuera una herramienta) y
+    # las acciones sin Plan son las de nivel 0 (su nivel está en el catálogo).
+    normal = " ".join(PROMPT.split())
+    assert "Las preguntas sobre ti (qué puedes hacer, qué no, qué carpetas proteges) no" in normal
+    assert "usa la acción ayuda" in normal
+    assert "Sin Plan solo van las de nivel 0" in normal
 
 
 # ---------------------------------------------------------------- A4: mensajes de la aplicación
