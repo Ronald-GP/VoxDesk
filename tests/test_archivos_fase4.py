@@ -855,11 +855,15 @@ def test_la_recalificacion_de_la_fase_4_conserva_el_arbol_final(casos, espias, t
 
 # ---------------------------------------------------------------- medición guardada
 
-GUARDADOS_FASE_4 = sorted((EVALS / "resultados").glob("v4f4-*.json"))
+# Todas las mediciones de la fase 4: v4f4 (antes del bloque C) y, desde el bloque C, v4f4b
+# (después, con el mismo modelo) y v4f4-gemma (después, con otro modelo).
+GUARDADOS_FASE_4 = sorted((EVALS / "resultados").glob("v4f4*.json"))
 
 
 def test_hay_resultados_de_la_fase_4():
-    assert [p.stem.split("_")[0] for p in GUARDADOS_FASE_4] == ["v4f4-casos", "v4f4-seguridad"]
+    nombres = [p.stem.split("_")[0] for p in GUARDADOS_FASE_4]
+    assert {"v4f4-casos", "v4f4-seguridad"} <= set(nombres)
+    assert len(nombres) == len(set(nombres))  # una sola ejecución de cada medición
     assert all(p.with_suffix(".md").is_file() for p in GUARDADOS_FASE_4)
 
 

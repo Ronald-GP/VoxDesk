@@ -232,9 +232,10 @@ def sdk_instalado() -> bool:
 # ---------------------------------------------------------------------------
 
 # Razonamiento que algunos modelos devuelven en el texto: se descarta y nunca se muestra.
-_PENSAMIENTO = re.compile(r"<(think|thinking)>.*?</\1>", re.DOTALL | re.IGNORECASE)
-_APERTURA = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
-_CIERRE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
+# <thought> es el de los modelos abiertos de Google en su API compatible (fase 4, bloque C).
+_PENSAMIENTO = re.compile(r"<(think|thinking|thought)>.*?</\1>", re.DOTALL | re.IGNORECASE)
+_APERTURA = re.compile(r"<(?:think(?:ing)?|thought)>", re.IGNORECASE)
+_CIERRE = re.compile(r"</(?:think(?:ing)?|thought)>", re.IGNORECASE)
 
 
 def sin_razonamiento(texto: str | None) -> str:
@@ -574,8 +575,10 @@ class MotorCompatible:
     @staticmethod
     def _rechaza_esfuerzo(error: Any, detalle: str) -> bool:
         texto = detalle.lower()
+        # «Thinking level is not supported for this model»: los modelos abiertos de Google.
         return (getattr(error, "param", None) == "reasoning_effort" or "reasoning_effort" in texto
-                or ("reasoning" in texto and "effort" in texto))
+                or ("reasoning" in texto and "effort" in texto)
+                or ("thinking" in texto and "not supported" in texto))
 
     @staticmethod
     def _modelo_inexistente(error: Any, detalle: str) -> bool:

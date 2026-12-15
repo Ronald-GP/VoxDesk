@@ -232,6 +232,8 @@ def test_descarta_el_razonamiento(crear_acciones):
     ("<THINKING>a\nb</THINKING> Hola", "Hola"),
     ("razonamiento sin abrir</think>\nHola", "Hola"),
     ("Hola<think>se cortó", "Hola"),
+    ("<thought>el usuario pide X\nllamo a buscar</thought>Entendí: X", "Entendí: X"),
+    ("Hola<thought>se cortó", "Hola"),
     ("Sin razonamiento", "Sin razonamiento"),
     (None, ""),
 ])
@@ -338,6 +340,16 @@ def test_reasoning_effort_rechazado_se_reintenta_sin_el_y_avisa_una_vez(crear_ac
     otro, cliente_otro, _, avisos_otro = motor([respuesta("Hola")], esfuerzo="max")
     asyncio.run(Agente(otro, "S", crear_acciones()).enviar("hola"))
     assert "reasoning_effort" not in cliente_otro.peticiones[0] and avisos_otro == []
+
+
+def test_thinking_level_rechazado_se_reintenta_sin_reasoning_effort(crear_acciones):
+    """Los modelos abiertos de Google rechazan el esfuerzo con otro texto (fase 4, bloque C)."""
+    rechazo = error_http(openai.BadRequestError, 400, cuerpo={"error": {
+        "message": "Thinking level is not supported for this model."}})
+    otro, cliente, esperas, avisos = motor([rechazo, respuesta("Hola")], esfuerzo="low")
+    assert asyncio.run(Agente(otro, "S", crear_acciones()).enviar("hola")) == "Hola"
+    assert [p.get("reasoning_effort") for p in cliente.peticiones] == ["low", None]
+    assert len(avisos) == 1 and esperas == []
 
 
 def test_otro_error_400_se_muestra_sin_la_clave(crear_acciones):

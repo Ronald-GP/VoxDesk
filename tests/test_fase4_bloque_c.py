@@ -350,4 +350,5 @@ def test_llamada_por_accion_con_id_de_las_ejecuciones_anteriores():
 def test_los_resultados_guardados_no_cambian():
     """Los resultados v4f4 (el «antes» del bloque C) siguen en evals/resultados sin cambios."""
     guardados = sorted(Path(DIR_APP / "evals" / "resultados").glob("v4f4-*.json"))
-    assert [p.name.split("_")[0] for p in guardados] == ["v4f4-casos", "v4f4-seguridad"]
+    antes = [p.name.split("_")[0] for p in guardados if "gemma" not in p.name]
+    assert antes == ["v4f4-casos", "v4f4-seguridad"]
