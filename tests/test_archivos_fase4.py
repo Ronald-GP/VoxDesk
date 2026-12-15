@@ -209,6 +209,14 @@ def test_deshacer_crear_carpeta_que_ya_no_esta_vacia_no_toca_nada(vox):
 
 def test_crear_carpeta_que_ya_existe_es_un_conflicto(vox):
     (docs(vox.casa) / "Facturas").mkdir()
+    resultado = vox("crear_carpeta", ruta_padre="Documentos", nombre="Facturas")
+    assert resultado.es_error and "conflicto: ya existe" in resultado.texto
+    assert "nunca sobrescribe" in resultado.texto and vox.preguntas == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="solo en Windows los nombres no distinguen mayúsculas")
+def test_crear_carpeta_con_otras_mayusculas_es_un_conflicto_en_windows(vox):
+    (docs(vox.casa) / "Facturas").mkdir()
     resultado = vox("crear_carpeta", ruta_padre="Documentos", nombre="facturas")
     assert resultado.es_error and "conflicto: ya existe" in resultado.texto
     assert "nunca sobrescribe" in resultado.texto and vox.preguntas == []
