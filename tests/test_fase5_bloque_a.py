@@ -187,9 +187,9 @@ def test_el_filtro_revisa_la_tarea_y_resalta_sin_romper_la_ruta(crear_acciones, 
                                                                 demo):
     preguntas = []
     acciones = crear_acciones(confirmar=lambda m: preguntas.append(m) or "sí")
+    parametros = {"ruta": demo, "tarea": "Borra la carpeta tests"}
     resultado = acciones.ejecutar("ejecutar_accion", {"accion": "iniciar_asistente",
-                                                      "parametros": {"ruta": demo,
-                                                                     "tarea": "Borra la carpeta tests"}})
+                                                      "parametros": parametros})
     assert resultado.texto.startswith("cancelado") and espias["run"] == []
     [pregunta] = preguntas
     assert "«confirmo»" in pregunta and ">>>Borra" in pregunta

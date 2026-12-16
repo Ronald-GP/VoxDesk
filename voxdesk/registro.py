@@ -55,6 +55,11 @@ def carpeta_de_registro() -> Path:
     return carpeta_de_datos() / "registro"
 
 
+def carpeta_de_respaldos() -> Path:
+    """Copias de seguridad de editar_texto (fase 5): ~/.voxdesk/respaldos/<fecha>/<ruta>."""
+    return carpeta_de_datos() / "respaldos"
+
+
 def _limpiar_valor(valor: Any) -> Any:
     if isinstance(valor, str):
         return _limpiar(valor)
@@ -133,7 +138,8 @@ class RegistroCreados:
     borrado de la fase 5: solo se podrá enviar a la Papelera lo que VOX Desk creó y no cambió.
 
     Eventos: «creado»; «movido» (renombrar, mover u ordenar algo que VOX Desk creó: la ruta nueva
-    y `ruta_anterior`); «deshecho» (deshacer lo borró). Sin archivo (`None`), solo en memoria: lo
+    y `ruta_anterior`); «deshecho» (deshacer lo borró); «papelera» (fase 5: se envió a la
+    Papelera de reciclaje). Sin archivo (`None`), solo en memoria: lo
     usan el eval y la simulación.
     """
 
@@ -185,7 +191,7 @@ class RegistroCreados:
                 anterior = vigentes.pop(_clave_de_ruta(entrada.get("ruta_anterior", "")), None)
                 if anterior is not None:
                     vigentes[clave] = {**anterior, **entrada}
-            elif evento == "deshecho":
+            elif evento in ("deshecho", "papelera"):
                 vigentes.pop(clave, None)
         return vigentes
 

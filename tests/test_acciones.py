@@ -48,14 +48,16 @@ def en_bin(espias, nombre):
 # ---------------------------------------------------------------- catálogo
 
 def test_dos_herramientas_y_el_catalogo(crear_acciones):
-    """El modelo ve dos herramientas; las acciones son las del catálogo."""
+    """El modelo ve dos herramientas; las acciones son las del catálogo (desde la fase 5, con
+    las de archivos de riesgo alto)."""
     acciones = crear_acciones()
     assert [h["name"] for h in acciones.herramientas()] == ["listar_acciones", "ejecutar_accion"]
     assert acciones.catalogo.ids() == [
         "ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
         "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
         "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar", "ordenar",
-        "info_equipo", "que_hice_hoy", "deshacer",
+        "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera", "que_hice_hoy",
+        "deshacer",
     ]
 
 

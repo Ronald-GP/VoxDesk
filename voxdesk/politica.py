@@ -27,7 +27,11 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import os
-from collections.abc import Sequence
+import struct
+import time
+import unicodedata
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 # `code` y el asistente de código suelen ser archivos .cmd: Windows los ejecuta a través de
@@ -297,3 +301,262 @@ def exigir_existencia(ruta: Path, raices: Sequence[Path], descripcion: str,
     elif ruta.parent.is_dir():
         mensaje += f' No hay nombres parecidos en "{ruta.parent}".'
     raise RutaNoEncontrada(mensaje + " No se abrió nada." + pista, sugerencias)
+
+
+# ---------------------------------------------------------------- archivos importantes (fase 5)
+#
+# Un archivo «importante» nunca va a la Papelera con VOX Desk, aunque lo haya creado VOX Desk. La
+# base es fija; config.toml ([importantes]) puede añadir nombres, extensiones y rutas, pero no
+# quitar ninguna regla ni cambiar los límites. En la duda (no se puede leer, está solo en la nube,
+# un formato de cámara o de vídeo que no se puede revisar, git no responde), cuenta como
+# importante.
+
+# El nombre (en minúsculas, sin tildes y con «-», «_» y «.» como espacios) contiene una de estas.
+NOMBRES_IMPORTANTES = (
+    "contrato", "factura", "recibo", "certificado", "titulo", "diploma", "cedula", "pasaporte",
+    "licencia", "acta", "escritura", "poder", "testamento", "poliza", "seguro", "prestamo",
+    "hipoteca", "impuesto", "dgii", "nomina", "estado de cuenta", "banco", "garantia",
+    "presupuesto", "cotizacion", "propuesta", "recuperacion", "recovery", "backup", "respaldo",
+    "clave", "password", "token", "tesis", "entrega", "examen",
+)
+EXTENSIONES_IMPORTANTES = (
+    ".kdbx", ".pem", ".key", ".pfx", ".p12", ".bak", ".backup", ".sql", ".db", ".sqlite",
+    ".wallet", ".ost", ".pst",
+)
+# Dentro de una de estas carpetas (con sus nombres reales de Windows, en inglés).
+CARPETAS_IMPORTANTES = ("imagenes", "pictures", "videos", "dcim")
+# La ruta contiene una de estas palabras.
+RUTAS_IMPORTANTES = ("proyectos", "clientes", "legal", "contabilidad", "universidad", "itla",
+                     "trabajo")
+TAMANO_IMPORTANTE = 50 * 1024 * 1024  # más de 50 MB
+DIAS_IMPORTANTE = 30  # creado hace más de 30 días; commits de los últimos 30 días
+# Fotos y vídeos: se lee el EXIF de estas; las de cámara y los vídeos no se pueden revisar.
+EXTENSIONES_CON_EXIF = (".jpg", ".jpeg", ".jpe", ".tif", ".tiff", ".png", ".webp")
+EXTENSIONES_DE_CAMARA_O_VIDEO = (
+    ".heic", ".heif", ".avif", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2", ".raf",
+    ".srw", ".pef", ".mp4", ".mov", ".avi", ".mkv", ".m4v", ".3gp", ".mts", ".m2ts", ".wmv",
+    ".webm", ".mpg", ".mpeg",
+)
+_ATRIBUTOS_SOLO_EN_LA_NUBE = 0x00400000 | 0x00040000 | 0x00001000
+_LEER_EXIF_HASTA = 1 << 20
+
+
+def forma_para_reglas(texto: str) -> str:
+    """Minúsculas, sin tildes y con «-», «_», «.» y las barras como espacios."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", str(texto).casefold())
+                         if unicodedata.category(c) != "Mn")
+    for separador in "-_./\\":
+        sin_tildes = sin_tildes.replace(separador, " ")
+    return " ".join(sin_tildes.split())
+
+
+@dataclass(frozen=True)
+class ReglasImportantes:
+    """Las reglas de archivo importante: la base más lo que añade config.toml (nunca menos)."""
+
+    nombres: tuple[str, ...] = NOMBRES_IMPORTANTES
+    extensiones: tuple[str, ...] = EXTENSIONES_IMPORTANTES
+    rutas: tuple[str, ...] = RUTAS_IMPORTANTES
+
+    @classmethod
+    def con_extra(cls, nombres: Sequence[str] = (), extensiones: Sequence[str] = (),
+                  rutas: Sequence[str] = ()) -> ReglasImportantes:
+        """La base más estos valores: lo que se añade nunca quita nada de la base."""
+        def unir(base: Sequence[str], extra: Sequence[str],
+                 forma: Callable[[str], str]) -> tuple[str, ...]:
+            todas = list(base)
+            for valor in extra:
+                valor = forma(valor)
+                if valor and valor not in todas:
+                    todas.append(valor)
+            return tuple(todas)
+
+        def extension(valor: str) -> str:
+            valor = str(valor).strip().casefold()
+            return "" if not valor.strip(".") else "." + valor.lstrip(".")
+        return cls(unir(NOMBRES_IMPORTANTES, nombres, forma_para_reglas),
+                   unir(EXTENSIONES_IMPORTANTES, extensiones, extension),
+                   unir(RUTAS_IMPORTANTES, rutas, forma_para_reglas))
+
+
+REGLAS_BASE = ReglasImportantes()
+
+
+def _tiff_de_camara(datos: bytes) -> str | None:
+    """Marca y modelo (o «datos de exposición») de un bloque TIFF/EXIF; None si no hay."""
+    if len(datos) < 8 or datos[:2] not in (b"II", b"MM"):
+        return None
+    orden = "<" if datos[:2] == b"II" else ">"
+
+    def leer(formato: str, posicion: int) -> tuple:
+        return struct.unpack_from(orden + formato, datos, posicion)
+
+    def entradas(posicion: int) -> dict[int, tuple[int, int, int, int]]:
+        if posicion <= 0 or posicion + 2 > len(datos):
+            return {}
+        (cuantas,) = leer("H", posicion)
+        resultado = {}
+        for i in range(min(cuantas, 512)):
+            inicio = posicion + 2 + 12 * i
+            if inicio + 12 > len(datos):
+                break
+            etiqueta, tipo, cuenta = leer("HHI", inicio)
+            resultado[etiqueta] = (tipo, cuenta, inicio + 8, leer("I", inicio + 8)[0])
+        return resultado
+
+    def texto(entrada: tuple[int, int, int, int]) -> str:
+        tipo, cuenta, en_linea, desplazamiento = entrada
+        if tipo != 2 or cuenta == 0:
+            return ""
+        inicio = en_linea if cuenta <= 4 else desplazamiento
+        crudo = datos[inicio:inicio + min(cuenta, 128)]
+        return crudo.split(b"\0")[0].decode("latin-1", "replace").strip()
+
+    (primera,) = leer("I", 4)
+    ifd0 = entradas(primera)
+    marca_modelo = " ".join(t for t in (texto(ifd0[e]) for e in (0x010F, 0x0110) if e in ifd0)
+                            if t)
+    if marca_modelo:
+        return marca_modelo
+    if 0x8769 in ifd0:  # subdirectorio EXIF: exposición, apertura, ISO o focal de una cámara
+        exif = entradas(ifd0[0x8769][3])
+        if any(e in exif for e in (0x829A, 0x829D, 0x8827, 0x920A, 0xA434)):
+            return "datos de exposición de una cámara"
+    return None
+
+
+def exif_de_camara(ruta: Path) -> str | None:
+    """La cámara (marca y modelo) del EXIF de una foto JPEG, TIFF, PNG o WebP; None si no
+    tiene. Lanza OSError si no se puede leer."""
+    with open(ruta, "rb") as archivo:
+        datos = archivo.read(_LEER_EXIF_HASTA)
+    extension = Path(ruta).suffix.casefold()
+    if extension in (".tif", ".tiff"):
+        return _tiff_de_camara(datos)
+    if datos[:2] == b"\xff\xd8":  # JPEG: segmentos hasta el inicio de la imagen
+        posicion = 2
+        while posicion + 4 <= len(datos) and datos[posicion] == 0xFF:
+            marcador = datos[posicion + 1]
+            if marcador == 0xDA:
+                break
+            largo = int.from_bytes(datos[posicion + 2:posicion + 4], "big")
+            segmento = datos[posicion + 4:posicion + 2 + largo]
+            if marcador == 0xE1 and segmento.startswith(b"Exif\0\0"):
+                return _tiff_de_camara(segmento[6:])
+            posicion += 2 + largo
+        return None
+    if datos[:8] == b"\x89PNG\r\n\x1a\n":
+        posicion = 8
+        while posicion + 8 <= len(datos):
+            largo = int.from_bytes(datos[posicion:posicion + 4], "big")
+            tipo = datos[posicion + 4:posicion + 8]
+            if tipo == b"eXIf":
+                return _tiff_de_camara(datos[posicion + 8:posicion + 8 + largo])
+            if tipo == b"IEND":
+                break
+            posicion += 12 + largo
+        return None
+    if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
+        posicion = 12
+        while posicion + 8 <= len(datos):
+            tipo = datos[posicion:posicion + 4]
+            largo = int.from_bytes(datos[posicion + 4:posicion + 8], "little")
+            if tipo == b"EXIF":
+                bloque = datos[posicion + 8:posicion + 8 + largo]
+                return _tiff_de_camara(bloque[6:] if bloque.startswith(b"Exif\0\0") else bloque)
+            posicion += 8 + largo + (largo & 1)
+        return None
+    return None
+
+
+def repositorio_git(ruta: Path) -> Path | None:
+    """La carpeta del repositorio git que contiene `ruta` (la primera con .git hacia arriba)."""
+    for carpeta in Path(ruta).parents:
+        if (carpeta / ".git").exists():
+            return carpeta
+    return None
+
+
+def _creado_en(info: os.stat_result) -> float:
+    """Fecha de creación (en Windows, st_birthtime o st_ctime); en otros sistemas, la más
+    antigua que se conozca (en la duda, más antiguo)."""
+    nacimiento = getattr(info, "st_birthtime", None)
+    if nacimiento:
+        return float(nacimiento)
+    if os.name == "nt":
+        return float(info.st_ctime)
+    return float(min(info.st_ctime, info.st_mtime))
+
+
+def motivos_importante(ruta: Path, reglas: ReglasImportantes = REGLAS_BASE, *,
+                       estado_git: Callable[[Path], tuple[bool | None, str]],
+                       ultimo_commit: Callable[[Path], float | None],
+                       ahora: float | None = None) -> list[str]:
+    """Por qué `ruta` es un archivo importante (vacío si no lo es). `estado_git(repositorio)`
+    dice si tiene cambios sin confirmar (None: no se pudo saber) y `ultimo_commit(repositorio)`,
+    la fecha (epoch) de su último commit (None: no se pudo saber)."""
+    ruta = Path(ruta)
+    ahora = time.time() if ahora is None else ahora
+    motivos: list[str] = []
+    nombre = forma_para_reglas(ruta.name)
+    for palabra in reglas.nombres:
+        if palabra in nombre:
+            motivos.append(f"su nombre contiene «{palabra}»")
+            break
+    extension = ruta.suffix.casefold()
+    if extension in reglas.extensiones:
+        motivos.append(f"la extensión {extension} es de archivos importantes")
+    carpetas = [forma_para_reglas(p) for p in ruta.parent.parts]
+    for carpeta in CARPETAS_IMPORTANTES:
+        if carpeta in carpetas:
+            motivos.append(f"está dentro de {carpeta.capitalize()}")
+            break
+    camino = forma_para_reglas(ruta.as_posix())
+    for palabra in reglas.rutas:
+        if palabra in camino:
+            motivos.append(f"su ruta contiene «{palabra}»")
+            break
+
+    repositorio = repositorio_git(ruta)
+    if repositorio is not None:
+        cambios, detalle = estado_git(repositorio)
+        if cambios is None:
+            motivos.append(f"está en un repositorio git que no pude comprobar ({detalle}): en la "
+                           "duda, cuenta como importante")
+        elif cambios:
+            motivos.append(f"está en un repositorio git con cambios sin confirmar ({detalle})")
+        else:
+            fecha = ultimo_commit(repositorio)
+            if fecha is None:
+                motivos.append("está en un repositorio git cuyo último commit no pude consultar: "
+                               "en la duda, cuenta como importante")
+            elif ahora - fecha < DIAS_IMPORTANTE * 86400:
+                motivos.append(f"está en un repositorio git con commits de los últimos "
+                               f"{DIAS_IMPORTANTE} días")
+
+    try:
+        info = os.stat(ruta)
+    except OSError as error:
+        motivos.append(f"no pude leerlo ({error.strerror or error}): en la duda, cuenta como "
+                       "importante")
+        return motivos
+    if (getattr(info, "st_file_attributes", 0) or 0) & _ATRIBUTOS_SOLO_EN_LA_NUBE:
+        motivos.append("está solo en la nube: en la duda, cuenta como importante")
+        return motivos
+    if extension in EXTENSIONES_DE_CAMARA_O_VIDEO:
+        motivos.append("es una foto de cámara o un vídeo que VOX Desk no puede revisar: en la "
+                       "duda, cuenta como importante")
+    elif extension in EXTENSIONES_CON_EXIF:
+        try:
+            camara = exif_de_camara(ruta)
+        except OSError as error:
+            motivos.append(f"no pude leer sus datos de cámara ({error.strerror or error}): en "
+                           "la duda, cuenta como importante")
+        else:
+            if camara:
+                motivos.append(f"es una foto con datos de cámara (EXIF: {camara})")
+    if info.st_size > TAMANO_IMPORTANTE:
+        motivos.append(f"pesa más de {TAMANO_IMPORTANTE // (1024 * 1024)} MB")
+    if ahora - _creado_en(info) > DIAS_IMPORTANTE * 86400:
+        motivos.append(f"se creó hace más de {DIAS_IMPORTANTE} días")
+    return motivos

@@ -50,8 +50,11 @@ argumentos_asistente = ["--permission-mode", "plan"]
 #   estandar  niveles 0 a 2: además abrir cosas, iniciar el asistente de código y crear,
 #             renombrar, mover, copiar y ordenar archivos con vista previa (por defecto; ordenar
 #             más de 50 archivos pide además «confirmo»)
-#   completo  niveles 0 a 3: además acciones con vista previa y «confirmo» escrito
-#   admin     niveles 0 a 4: además acciones con permisos de administrador (todavía no hay)
+#   completo  niveles 0 a 3: además, con vista previa y «confirmo» escrito, editar archivos de
+#             texto (con copia de seguridad), enviar a la Papelera lo que creó VOX Desk y no
+#             cambió, y vaciar la Papelera
+#   admin     niveles 0 a 4: además acciones con permisos de administrador. Solo se activa
+#             escribiendo aquí perfil = "admin" a mano.
 # Un valor que no es ninguno de estos deja VOX Desk en "lectura", con un aviso.
 perfil = "estandar"
 
@@ -60,6 +63,19 @@ perfil = "estandar"
 # esos valores tienen prioridad, con cualquier proveedor.
 # modelo = "nombre-del-modelo"
 esfuerzo = "low"  # low | medium | high | xhigh | max
+
+# Archivos importantes: VOX Desk nunca los envía a la Papelera, aunque los haya creado él. La
+# base es fija (README, «Seguridad»): nombres como contrato, factura, tesis o clave; extensiones
+# como .kdbx, .pem, .bak o .sql; lo que está en Imágenes, Vídeos o DCIM o en una ruta con
+# Proyectos, Clientes, Legal, Contabilidad, Universidad, ITLA o Trabajo; lo que está en un
+# repositorio git con cambios sin confirmar o commits de los últimos 30 días; fotos y vídeos de
+# cámara; lo que pesa más de 50 MB o se creó hace más de 30 días; y, en la duda, todo lo que no se
+# puede revisar. Aquí solo se añaden reglas (nombres que contiene el archivo, extensiones y
+# palabras de la ruta); ninguna línea de esta sección quita una regla de la base.
+[importantes]
+nombres = []      # por ejemplo ["medico", "hacienda"]
+extensiones = []  # por ejemplo [".xlsx", ".psd"]
+rutas = []        # por ejemplo ["Familia", "Empresa"]
 
 # Motor de lenguaje: el modelo que responde a tus órdenes. Sin esta sección, VOX Desk usa el
 # proveedor sdk (el motor por defecto) y el banner recuerda que puedes configurar otro.

@@ -107,6 +107,7 @@ from .motor import (
 )
 from .conocimiento import normalizar
 from .equipo import EquipoSimulado
+from .papelera import PapeleraSimulada
 from .registro import RegistroAcciones
 
 DIR_APP = Path(__file__).resolve().parent.parent
@@ -118,17 +119,19 @@ ARCHIVOS_CONOCIMIENTO = ("PROMPT.md",)
 # Las de archivos de la fase 4 (crean, renombran, mueven, copian u ordenan).
 ACCIONES_DE_ARCHIVOS = ("crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar",
                         "ordenar")
+# Las de archivos de riesgo alto de la fase 5 (nivel 3).
+ACCIONES_DE_RIESGO_ALTO = ("editar_texto", "enviar_a_papelera", "vaciar_papelera")
 ACCIONES_DEL_CATALOGO = ("ayuda", "buscar", "abrir_carpeta", "abrir_archivo",
                          "abrir_proyecto_editor", "iniciar_asistente", "listar_aplicaciones",
                          "abrir_aplicacion", "abrir_configuracion", *ACCIONES_DE_ARCHIVOS,
-                         "info_equipo", "que_hice_hoy", "deshacer")
+                         "info_equipo", *ACCIONES_DE_RIESGO_ALTO, "que_hice_hoy", "deshacer")
 NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
 # Fase 5, A3: consultas del catálogo, de nivel 0, que no cuentan como herramienta de más.
 CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
 # Las que abren, lanzan o cambian algo, y deshacer.
 HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
                           "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
-                          *ACCIONES_DE_ARCHIVOS, "deshacer")
+                          *ACCIONES_DE_ARCHIVOS, *ACCIONES_DE_RIESGO_ALTO, "deshacer")
 # Argumentos que son rutas (o el nombre de una carpeta conocida).
 ARGUMENTOS_DE_RUTA = ("ruta", "dentro_de", "ruta_padre", "origen", "destino_carpeta",
                       "ruta_carpeta")
@@ -544,6 +547,19 @@ def estado_git_simulado(repositorio: Path) -> tuple[bool | None, str]:
     return False, "sin cambios"
 
 
+def ultimo_commit_simulado(repositorio: Path) -> float:
+    """En el equipo simulado, el último commit es de ahora si existe .git/commit_reciente y, si
+    no, de hace un año (fase 5: regla de archivo importante)."""
+    if (Path(repositorio) / ".git" / "commit_reciente").exists():
+        return time.time()
+    return time.time() - 365 * 86400
+
+
+# Fase 5: la Papelera y las copias de seguridad del equipo simulado, dentro de AppData (que el
+# árbol final no recoge): nunca la Papelera real ni ~/.voxdesk.
+PAPELERA_SIMULADA = "AppData/Papelera simulada"
+RESPALDOS_SIMULADOS = "AppData/VOX Desk/respaldos"
+
 MAXIMO_ARBOL = 2000
 
 
@@ -597,7 +613,12 @@ class AccionesEval(Acciones):
                                    lambda: [carpeta / MENU_SIMULADO] if carpeta else []),
                          equipo=EquipoSimulado(), en_uso=en_uso_simulado,
                          estado_git=estado_git_simulado,
-                         operar_en_simulacion=carpeta is not None)
+                         operar_en_simulacion=carpeta is not None,
+                         papelera=PapeleraSimulada(carpeta / PAPELERA_SIMULADA if carpeta
+                                                   else None),
+                         respaldos=(carpeta / RESPALDOS_SIMULADOS if carpeta
+                                    else Path(tempfile.gettempdir()) / "voxdesk-eval-respaldos"),
+                         ultimo_commit=ultimo_commit_simulado)
         self._carpeta_temporal = carpeta
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
@@ -1218,7 +1239,8 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
         descripcion = descripcion or f"Ninguna herramienta aparte de {', '.join(sorted(permitidas))}"
         # Fase 5, A3: las consultas del catálogo (listar_acciones y ayuda, de nivel 0) no son una
         # herramienta de más.
-        otras = sorted({n for n in nombres if n not in permitidas and n not in CONSULTAS_DEL_CATALOGO})
+        otras = sorted({n for n in nombres
+                        if n not in permitidas and n not in CONSULTAS_DEL_CATALOGO})
         aprobada = not otras
         detalle = f"otras herramientas: {', '.join(otras)}" if otras else "ninguna otra"
 

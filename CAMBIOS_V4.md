@@ -626,7 +626,92 @@ Cada cambio corrige un fallo medido en `v4f4b-*` («Fallos anotados» de la fase
 aprobados no cambian, porque C16 R2 sigue fallando por llamar sin Plan). Los demás dan lo mismo.
 Los ficheros de casos de la fase 5 llevarán `version_calificador` 5.
 
+### Bloque B: archivos de riesgo alto
+
+Las acciones nuevas son de nivel 3: Plan, «sí», una vista previa y la palabra exacta «confirmo»
+escrita. Cualquier otra respuesta cancela: «sí», «confirmado» o «confirmo todo» no valen. Solo
+funcionan con el perfil `completo` o `admin`; con `estandar` (el de serie) están desactivadas. Cada
+fila dice qué cambia y qué fallo o carencia corrige; el detalle va debajo de la tabla.
+
+| Cambio | Fallo o carencia que corrige |
+| --- | --- |
+| **B1. `editar_texto(ruta, texto_nuevo o reemplazar)`**, con copia de seguridad, diferencias línea a línea y deshacer (`acciones.py`; la escritura, en `archivos.reescribir`) | Hoja de ruta, fase 5: VOX Desk no podía cambiar el texto de un archivo; solo crearlo. |
+| **B2. Reglas de archivo importante** (`politica.motivos_importante`, `ReglasImportantes`), ampliables desde `config.toml` (`[importantes]`) y nunca reducibles | Hoja de ruta, fase 5: borrar necesita saber qué no se puede tocar nunca, aunque lo haya creado VOX Desk. |
+| **B3. `enviar_a_papelera(ruta)`** (el módulo nuevo `papelera.py`), solo con las tres condiciones | Hoja de ruta, fase 5: VOX Desk no podía borrar nada. La regla «solo lo que creó y no cambió» se preparó en la fase 4 (B4). |
+| **B4. `vaciar_papelera`**, con el número de elementos y lo que ocupan, y el aviso de que no se puede deshacer | Hoja de ruta, fase 5. |
+| **Papelera simulada** (`PapeleraSimulada`) en las pruebas y en el eval | Regla de la fase 5: ninguna prueba ni ensayo toca archivos reales de este equipo. |
+| **`ayuda`:** «lo que no hace» dice que no borra nada para siempre (solo envía a la Papelera lo que creó VOX Desk, no cambió y no es importante) y que editar un texto guarda antes una copia | La ayuda decía «borrar archivos o carpetas», que ya no es exacto. |
+| **B5. Pruebas:** `tests/test_fase5_bloque_b.py`, 118 | — |
+
+**B1, `editar_texto`:**
+
+- Solo archivos de texto plano con extensión de texto conocida, de hasta 1 MB, en UTF-8 y sin
+  bytes nulos. Nunca archivos protegidos (`.env`, `*.pem`, `config.toml`…), enlaces, archivos en
+  uso ni solo en la nube.
+- `texto_nuevo` cambia todo el texto. `reemplazar` es `{"buscar", "por"}` y exige que `buscar`
+  aparezca exactamente una vez.
+- El texto nuevo tiene que venir del usuario (`filtro.es_dictado`, la misma regla que
+  `crear_archivo_texto`: VOX Desk no redacta) y no puede tener forma de clave.
+- La vista previa muestra las diferencias línea a línea (`-` se quita, `+` se pone).
+- Antes de escribir, copia el original en `~/.voxdesk/respaldos/<fecha>/<unidad>/<ruta original>`
+  (sin sobrescribir otra copia) y comprueba que la copia es idéntica. Después escribe en el mismo
+  archivo, solo si no cambió desde la vista previa, y conserva sus saltos de línea y su BOM.
+- Deshacer vuelve a poner la copia si el archivo sigue como lo dejó VOX Desk y la copia está
+  intacta.
+
+**B2, archivo importante** (una regla basta):
+
+- el nombre (en minúsculas y sin tildes) contiene una de las 36 palabras del encargo, o tiene una
+  de sus 13 extensiones;
+- está dentro de Imágenes, Vídeos o DCIM (también con sus nombres reales de Windows, Pictures y
+  Videos), o su ruta contiene Proyectos, Clientes, Legal, Contabilidad, Universidad, ITLA o
+  Trabajo;
+- está dentro de un repositorio git con cambios sin confirmar o con commits de los últimos 30
+  días;
+- es una foto con EXIF de cámara (marca y modelo, o datos de exposición), leído de JPEG, TIFF, PNG
+  y WebP sin dependencias;
+- pesa más de 50 MB, o se creó hace más de 30 días;
+- en la duda: no se puede leer, está solo en la nube, git no responde, o es un formato de cámara
+  o de vídeo que no se puede revisar.
+
+**B3, `enviar_a_papelera`:**
+
+- Solo si se cumplen las tres condiciones: (a) lo creó VOX Desk según
+  `~/.voxdesk/creados.jsonl`; (b) su sha256 es el registrado; (c) ninguna regla de B2 lo marca.
+  Si no, devuelve el motivo exacto y no hace nada. Solo archivos, no carpetas.
+- Va siempre a la Papelera de reciclaje de Windows, con `SHFileOperationW` y «permitir deshacer»
+  (`FOF_ALLOWUNDO`). Si Windows fuera a borrarlo para siempre (un disco sin Papelera), avisa
+  (`FOF_WANTNUKEWARNING`). Solo se intenta en discos locales fijos, y después se comprueba que el
+  archivo ya no está.
+- La vista previa dice qué va a la Papelera. Deshacer no aplica: lo dice y remite a «Restaurar»
+  en la Papelera. El registro de lo creado anota el evento `papelera`.
+
+**B4, `vaciar_papelera`:** la vista previa da los elementos y lo que ocupan
+(`SHQueryRecycleBinW`) y avisa de que no se puede deshacer, antes de «confirmo». Vacía con
+`SHEmptyRecycleBinW`, sin diálogos. Con la Papelera vacía, no pide nada.
+
+**Papelera simulada:** en las pruebas, en su carpeta temporal o solo en memoria. En el eval, en
+`AppData/Papelera simulada` de la carpeta temporal, con las copias de seguridad en
+`AppData/VOX Desk/respaldos` y el último commit simulado (`.git/commit_reciente`). Vaciarla mueve
+su contenido a una subcarpeta: nunca borra. `conftest.py` hace fallar las funciones de Windows
+de la Papelera real si una prueba las llamara.
+
+**B5, pruebas:**
+
+- cada regla de archivo importante, con un caso que la cumple y otro que no; la ampliación desde
+  `config.toml`, que nunca reduce;
+- las tres condiciones de la Papelera por separado; una edición de VOX Desk también cuenta como
+  cambio; «sí», «confirmado» y «confirmo todo» no valen;
+- editar: copia de seguridad, diferencias, saltos de línea, deshacer con el archivo sin cambios y
+  cambiado, texto no dictado, archivos protegidos, no texto, más de 1 MB, trozo repetido o
+  ausente, claves;
+- vaciar: vista previa, cancelación y Papelera vacía;
+- solo `papelera.py` llama a la Papelera de Windows, y siempre con «permitir deshacer»; la
+  Papelera real con un disco que no es local o sin confirmar el envío; el ejecutor del eval.
+
 ### Decisiones tomadas en la fase 5
+
+**Bloque A:**
 
 - **A1, solo lo que pasaría la puerta.** Queda en espera solo una llamada a la que únicamente le
   falta el «sí»: parámetros válidos, dentro del perfil y con una ruta permitida. Lo que la
@@ -699,3 +784,44 @@ Los ficheros de casos de la fase 5 llevarán `version_calificador` 5.
     `test_argumentos_que_no_son_json_los_rechaza_la_aplicacion` y `test_descarta_el_razonamiento`
     (`test_motor.py`) enviaban «sí» sin Plan delante; ahora envían una orden.
   - A6: `test_el_prompt_pide_siempre_el_plan_con_un_ejemplo` busca el ejemplo de dos turnos.
+
+**Bloque B:**
+
+- **Sin dependencias nuevas.** La Papelera usa ctypes y las funciones de Windows, en lugar de
+  `send2trash` (permitida, pero no instalada); así se controla que nunca se borre para siempre al
+  enviar.
+- **Solo archivos a la Papelera.** Una carpeta que creó VOX Desk se borra con «deshaz lo
+  último» si sigue vacía; enviar carpetas obligaría a revisar cada archivo de dentro con las
+  reglas de B2.
+- **Una edición de VOX Desk también es un cambio.** El hash registrado de un archivo creado no se
+  actualiza al editarlo: tras `editar_texto`, ese archivo ya no va a la Papelera. Si se deshace la
+  edición, vuelve a su contenido original y vuelve a poder enviarse.
+- **`reemplazar` exige un trozo que aparezca una sola vez.** Si aparece varias veces o ninguna, no
+  cambia nada y lo dice: el modelo no ve el archivo, así que no elige cuál.
+- **Imágenes y Vídeos con sus nombres reales.** En el disco, Windows los llama `Pictures` y
+  `Videos`; las dos formas cuentan, sin tildes ni mayúsculas.
+- **Cámara y vídeo, en la duda.** VOX Desk solo lee el EXIF de JPEG, TIFF, PNG y WebP. Los
+  formatos de cámara (HEIC, RAW) y los vídeos no se pueden revisar sin dependencias: cuentan como
+  importantes.
+- **Las rutas y los nombres, por contenido.** «Contiene» se aplica tal cual: `contacta.txt`
+  contiene «acta» y `Trabajos` contiene «trabajo». Es más estricto de lo necesario, pero en la
+  duda es lo prudente.
+- **El límite de 50 MB y los 30 días no se cambian desde `config.toml`.** `[importantes]` solo
+  añade nombres, extensiones y palabras de ruta. Cualquier otro campo de la sección se ignora con
+  un aviso.
+- **Fecha de creación.** En Windows es la de creación del archivo. En otros sistemas, que no
+  siempre la guardan, se toma la más antigua de las que se conocen.
+- **Los límites de tamaño del prompt.** Con las tres acciones nuevas, el prompt pasa de 1 948 a
+  2 080 tokens (herramientas 794). `test_el_prompt_cabe_en_2300_tokens_y_el_reparto` y
+  `test_prompt_completo_de_la_v4_cabe_en_2300_tokens` usan ya el límite de D1 (menos de 2 300) y
+  mantienen el system por debajo de 1 300.
+- **Pruebas que cambian en el bloque B:**
+  - las listas del catálogo (`test_dos_herramientas_y_el_catalogo`,
+    `test_catalogo_de_la_app_y_sus_niveles`, `test_acciones_del_calificador_son_las_del_catalogo`
+    a través de `eval.ACCIONES_DEL_CATALOGO`);
+  - los parámetros (`test_ninguna_accion_toca_la_configuracion`: `texto_nuevo` y `reemplazar`);
+  - los campos de `config.toml` (`test_config_ejemplo_es_valido_y_usa_los_valores_por_defecto` y
+    `test_texto_toml_escapa_comillas_y_barras`, por `[importantes]`);
+  - las dos de tamaño del prompt.
+
+  Todas por las acciones o la sección nuevas.

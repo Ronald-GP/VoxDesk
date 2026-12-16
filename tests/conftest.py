@@ -18,6 +18,7 @@ from voxdesk import capacidad as modulo_capacidad
 from voxdesk import carpetas as modulo_carpetas
 from voxdesk import config as modulo_config
 from voxdesk import eval as modulo_eval
+from voxdesk import papelera as modulo_papelera
 from voxdesk import registro as modulo_registro
 from voxdesk.acciones import Acciones
 
@@ -59,6 +60,12 @@ def raices_de_prueba(monkeypatch, tmp_path):
     # Ni el registro de acciones (~/.voxdesk/registro).
     monkeypatch.setattr(modulo_registro, "carpeta_de_datos", lambda: tmp_path / ".voxdesk")
     monkeypatch.setattr(modulo_main, "prueba_automatica", lambda config: None)
+    # Ni la Papelera de reciclaje real (fase 5): sus funciones de Windows fallan si se llaman;
+    # las pruebas usan PapeleraSimulada.
+    def papelera_prohibida(*args, **kwargs):
+        raise AssertionError("las pruebas no tocan la Papelera de reciclaje real")
+    for nombre in ("_shfileop_enviar", "_shquery_contenido", "_shempty_vaciar"):
+        monkeypatch.setattr(modulo_papelera, nombre, papelera_prohibida)
     return raices
 
 

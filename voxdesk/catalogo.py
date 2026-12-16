@@ -32,8 +32,9 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
    el agente muestra al usuario. Si el usuario responde «sí» a ese Plan, la aplicación ejecuta la
    llamada en espera (`pendientes_confirmados`), con la misma acción y los mismos parámetros y
    por esta misma puerta; cualquier otra respuesta la descarta (fase 5, bloque A1).
-   Cualquier otra respuesta a una confirmación de la aplicación cancela. El permiso es de esa acción y ese destino, se usa una vez,
-   caduca y no se recuerda: la orden siguiente necesita su propio «sí». Una acción puede subir
+   Cualquier otra respuesta a una confirmación de la aplicación cancela. El permiso es de esa
+   acción y ese destino, se usa una vez, caduca y no se recuerda: la orden siguiente necesita su
+   propio «sí». Una acción puede subir
    su confirmación (`Preparada.nivel_confirmacion`): iniciar_asistente pasa a pedir «confirmo»
    si su instrucción tiene una parte sospechosa (filtro.py);
 5. la ejecución (o la simulación), la pila de deshacer de la sesión y el registro.
@@ -61,6 +62,7 @@ usuario responde a sus propias preguntas.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import unicodedata
@@ -162,6 +164,24 @@ class Parametro:
     maximo: int = MAX_TEXTO_PARAMETRO
 
     def validar(self, valor: Any) -> str:
+        if self.tipo == "reemplazo":
+            # Fase 5 (editar_texto): un objeto {"buscar": ..., "por": ...} (o ese objeto como
+            # JSON). Se guarda como JSON para que los parámetros sigan siendo texto.
+            if isinstance(valor, str):
+                try:
+                    valor = json.loads(valor)
+                except ValueError:
+                    valor = None
+            if (not isinstance(valor, dict) or set(valor) != {"buscar", "por"}
+                    or not all(isinstance(v, str) for v in valor.values())):
+                raise ParametrosInvalidos(f'El parámetro "{self.nombre}" debe ser un objeto '
+                                          'con "buscar" y "por" (los dos, texto).')
+            texto = json.dumps({"buscar": valor["buscar"], "por": valor["por"]},
+                               ensure_ascii=False)
+            if len(texto) > self.maximo:
+                raise AccionRechazada(f'El parámetro "{self.nombre}" es demasiado largo '
+                                      f"({len(texto)} caracteres; máximo {self.maximo}).")
+            return texto
         if self.tipo == "texto":
             if not isinstance(valor, str):
                 raise ParametrosInvalidos(f'El parámetro "{self.nombre}" debe ser texto.')

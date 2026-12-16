@@ -177,10 +177,12 @@ def test_el_error_de_parametros_lista_los_validos_y_permite_reintentar(crear_acc
     assert "repítela una vez" in resultado.texto
 
 
-def test_el_prompt_cabe_en_2000_tokens_y_el_reparto():
+def test_el_prompt_cabe_en_2300_tokens_y_el_reparto():
+    """Fase 4: 2 000 tokens (herramientas < 700). Fase 5 (D1): las acciones nuevas añaden una
+    línea cada una a las herramientas; el total, por debajo de 2 300, y el system, igual."""
     tamano = tamano_del_prompt(cargar_conocimiento("conocimiento"))
-    assert tamano["tokens_total"] <= 2000
-    assert tamano["tokens_herramientas"] < 700 and tamano["tokens_system"] < 1300
+    assert tamano["tokens_total"] < 2300
+    assert tamano["tokens_system"] < 1300
 
 
 # ================================================================ C4: primero el Plan

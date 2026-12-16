@@ -11,6 +11,13 @@ Campo perfil: el nivel de riesgo máximo de las acciones (lectura, estandar, com
 voxdesk/catalogo.py). Solo se cambia editando este archivo: ninguna acción puede tocarlo. Un perfil
 que no existe deja VOX Desk en "lectura" (el más restrictivo), con un aviso.
 
+Sección [importantes] (fase 5): nombres, extensiones y palabras de ruta que se añaden a las reglas
+de archivo importante de politica.py (lo importante nunca va a la Papelera con VOX Desk). Solo
+añade: la base no se puede reducir, y cualquier otro campo de la sección se ignora con un aviso.
+
+Perfil admin (fase 5): permite las acciones de nivel 4 (sfc y DISM, con la elevación de Windows).
+Solo se activa escribiendo `perfil = "admin"` a mano en este archivo.
+
 Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
 Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
 `ErrorConfiguracion` con el campo que hay que revisar, en lugar de cambiar de proveedor solo: otro
@@ -44,7 +51,7 @@ ARGUMENTOS_ASISTENTE = ("--permission-mode", "plan")
 
 # Caracteres especiales de cmd.exe y carpetas protegidas: los define la política de rutas
 # (politica.py) y se usan aquí también para validar raíces, comandos y argumentos.
-from .politica import CARACTERES_PROHIBIDOS, PROTEGIDAS  # noqa: E402
+from .politica import CARACTERES_PROHIBIDOS, PROTEGIDAS, ReglasImportantes  # noqa: E402
 
 # Perfiles: nivel de riesgo máximo de las acciones (catalogo.PERFILES).
 PERFILES = ("lectura", "estandar", "completo", "admin")
@@ -52,7 +59,10 @@ PERFIL_POR_DEFECTO = "estandar"
 PERFIL_SI_NO_ES_VALIDO = "lectura"
 
 CAMPOS = ("nombre_usuario", "raices_permitidas", "comando_editor", "comando_asistente",
-          "argumentos_asistente", "modelo", "esfuerzo", "perfil", "profundidad_busqueda", "motor")
+          "argumentos_asistente", "modelo", "esfuerzo", "perfil", "profundidad_busqueda", "motor",
+          "importantes")
+# [importantes]: listas que se añaden a las reglas de archivo importante (nunca las reducen).
+CAMPOS_IMPORTANTES = ("nombres", "extensiones", "rutas")
 
 # Acción buscar: niveles de carpetas por debajo de cada carpeta de partida.
 PROFUNDIDAD_BUSQUEDA = 5
@@ -101,6 +111,8 @@ class Configuracion:
     motor: ConfigMotor = ConfigMotor()
     perfil: str = PERFIL_POR_DEFECTO
     profundidad_busqueda: int = PROFUNDIDAD_BUSQUEDA
+    # Reglas de archivo importante: la base de politica.py más lo que añade [importantes].
+    importantes: ReglasImportantes = ReglasImportantes()
     archivo: Path | None = None  # de dónde se leyó; None si son los valores por defecto
     avisos: tuple[str, ...] = ()
 
@@ -229,6 +241,29 @@ def _segundos(datos: dict[str, Any], campo: str, defecto: float, cero_vale: bool
                       f"se usa {defecto:g}.")
         return defecto
     return float(valor)
+
+
+def _importantes(seccion: Any, avisos: list[str]) -> ReglasImportantes:
+    """[importantes]: solo listas de textos que se añaden a la base; nada la reduce."""
+    if not isinstance(seccion, dict):
+        avisos.append("[importantes] debe ser una sección con listas (nombres, extensiones, "
+                      "rutas); se usan solo las reglas base.")
+        return ReglasImportantes()
+    listas: dict[str, list[str]] = {}
+    for campo, valor in seccion.items():
+        if campo not in CAMPOS_IMPORTANTES:
+            avisos.append(f'[importantes] "{campo}" no se admite: la sección solo añade '
+                          f'{", ".join(CAMPOS_IMPORTANTES)} y nunca reduce las reglas base '
+                          "(se ignora).")
+            continue
+        if isinstance(valor, str):
+            valor = [valor]
+        if not isinstance(valor, list) or not all(isinstance(v, str) and v.strip()
+                                                   for v in valor):
+            avisos.append(f"[importantes] {campo} debe ser una lista de textos (se ignora).")
+            continue
+        listas[campo] = [v.strip() for v in valor]
+    return ReglasImportantes.con_extra(**listas)
 
 
 def es_url_local(url_base: str) -> bool:
@@ -380,6 +415,10 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
                       f"{PROFUNDIDAD_MAXIMA}; se usa {PROFUNDIDAD_BUSQUEDA}.")
         profundidad = PROFUNDIDAD_BUSQUEDA
 
+    importantes = ReglasImportantes()
+    if "importantes" in datos:
+        importantes = _importantes(datos["importantes"], avisos)
+
     motor = ConfigMotor()
     if "motor" in datos:
         motor, modelo, esfuerzo = _motor(datos["motor"], modelo, esfuerzo, avisos, archivo)
@@ -396,6 +435,7 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         motor=motor,
         perfil=perfil,
         profundidad_busqueda=profundidad,
+        importantes=importantes,
         archivo=archivo,
         avisos=tuple(prefijo + aviso for aviso in avisos),
     )
@@ -491,6 +531,13 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "# VOXDESK_ESFUERZO, manda).",
         f"modelo = {_cadena(MODELO_POR_DEFECTO)}",
         f"esfuerzo = {_cadena(ESFUERZO_POR_DEFECTO)}",
+        "",
+        "# Reglas que se añaden a las de archivo importante (nunca van a la Papelera con",
+        "# VOX Desk). Solo añaden: config.ejemplo.toml lo explica.",
+        "[importantes]",
+        "nombres = []",
+        "extensiones = []",
+        "rutas = []",
         "",
         *motor,
         "",

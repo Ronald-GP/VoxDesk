@@ -446,6 +446,22 @@ def borrar_lo_creado(ruta: Path, hash_esperado: str) -> None:
     os.rmdir(ruta)
 
 
+def reescribir(ruta: Path, datos: bytes, hash_esperado: str) -> None:
+    """Escribe `datos` en el archivo `ruta` (editar_texto y su deshacer) solo si su sha256 sigue
+    siendo `hash_esperado` (lo que se mostró en la vista previa). Escribe en el mismo archivo, sin
+    borrarlo ni sustituirlo: antes se guardó una copia de seguridad."""
+    ruta = Path(ruta)
+    if es_enlace(ruta) or not ruta.is_file():
+        raise AccionRechazada(f"«{ruta.name}» ya no es el archivo de la vista previa.")
+    if hash_archivo(ruta) != hash_esperado:
+        raise AccionRechazada(f"«{ruta.name}» cambió desde la vista previa.")
+    with open(ruta, "r+b") as archivo:
+        archivo.write(datos)
+        archivo.truncate()
+        archivo.flush()
+        os.fsync(archivo.fileno())
+
+
 # ---------------------------------------------------------------- ordenar
 
 def categoria_de(nombre: str) -> str:

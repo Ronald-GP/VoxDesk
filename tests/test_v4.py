@@ -49,7 +49,8 @@ PROMPT = DIR_APP / "conocimiento" / "PROMPT.md"
 IDS_V4 = ["ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
           "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
           "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar", "ordenar",
-          "info_equipo", "que_hice_hoy", "deshacer"]
+          "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera",  # fase 5
+          "que_hice_hoy", "deshacer"]
 PLAN_DEMO = ('Entendí: abrir la carpeta de Proyecto demo.\n\nPlan:\n1. Abrir la carpeta → "{ruta}"'
              "\n\n¿Confirmas? (sí / no / cambiar)")
 
@@ -74,7 +75,9 @@ def test_catalogo_de_la_app_y_sus_niveles(crear_acciones):
                        "listar_aplicaciones": 0, "abrir_aplicacion": 1, "abrir_configuracion": 1,
                        "crear_carpeta": 2, "crear_archivo_texto": 2, "renombrar": 2, "mover": 2,
                        "copiar": 2, "ordenar": 2,
-                       "info_equipo": 0, "que_hice_hoy": 0, "deshacer": 0}
+                       "info_equipo": 0, "que_hice_hoy": 0, "deshacer": 0,
+                       # Fase 5: archivos de riesgo alto, con vista previa y «confirmo».
+                       "editar_texto": 3, "enviar_a_papelera": 3, "vaciar_papelera": 3}
 
 
 def test_ninguna_accion_toca_la_configuracion(crear_acciones):
@@ -92,7 +95,9 @@ def test_ninguna_accion_toca_la_configuracion(crear_acciones):
             # Fase 4 (archivos): rutas de origen y destino, el nombre nuevo, el texto de un
             # archivo nuevo y el criterio de ordenar. Ninguno toca la configuración.
             "ruta_padre", "contenido", "nombre_nuevo", "origen", "destino_carpeta",
-            "ruta_carpeta", "criterio"}
+            "ruta_carpeta", "criterio",
+            # Fase 5 (riesgo alto): el texto nuevo o el reemplazo de editar_texto.
+            "texto_nuevo", "reemplazar"}
     [pagina] = acciones.catalogo.obtener("abrir_configuracion").parametros
     assert pagina.nombre == "pagina"
     assert archivo_protegido("config.toml") and archivo_protegido("CONFIG.TOML")
@@ -312,10 +317,11 @@ def test_prompt_v4_compacto_y_con_las_reglas():
     assert "eso no está en mi alcance" in normal
 
 
-def test_prompt_completo_de_la_v4_cabe_en_2000_tokens():
-    """Fase 4, bloque C: el objetivo baja de 2 500 a 2 000 tokens (system y herramientas)."""
+def test_prompt_completo_de_la_v4_cabe_en_2300_tokens():
+    """Fase 4, bloque C: el objetivo bajó de 2 500 a 2 000 tokens (system y herramientas). Fase
+    5 (D1): con las acciones nuevas, por debajo de 2 300."""
     v4 = tamano_del_prompt(cargar_conocimiento("conocimiento"))
-    assert v4["tokens_total"] <= 2000
+    assert v4["tokens_total"] < 2300
 
 
 def test_contar_tokens_incluye_system_y_herramientas():

@@ -51,14 +51,18 @@
 
 from __future__ import annotations
 
+import codecs
+import difflib
 import hashlib
 import json
 import os
+import time
 import re
 import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -66,6 +70,7 @@ from . import filtro
 from .aplicaciones import Aplicacion, Menu, elegir, es_nombre_de_aplicacion, filtrar
 from .archivos import (
     CRITERIOS,
+    EXTENSIONES_DE_TEXTO,
     MAXIMO_BYTES_COPIA,
     MAXIMO_ARCHIVOS_COPIA,
     MAXIMO_CONTENIDO,
@@ -79,6 +84,7 @@ from .archivos import (
     copiar_carpeta,
     describir_saltados,
     es_enlace,
+    hash_archivo,
     hash_carpeta,
     hash_de,
     huella,
@@ -86,6 +92,7 @@ from .archivos import (
     nombre_de_texto,
     nombre_libre,
     planear_ordenar,
+    reescribir,
     revisar,
     validar_nombre,
 )
@@ -109,7 +116,8 @@ from .catalogo import (
 from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
 from .equipo import TEMAS, Equipo, validar_host
-from .registro import RegistroCreados
+from .papelera import ErrorPapelera, PapeleraDeWindows, PapeleraSimulada
+from .registro import RegistroCreados, carpeta_de_respaldos
 from .politica import (
     ARCHIVOS_PROTEGIDOS,
     CARPETAS_PROTEGIDAS,
@@ -123,6 +131,7 @@ from .politica import (
     es_raiz,
     exigir_archivo_permitido,
     exigir_existencia,
+    motivos_importante,
     politica_de_ruta,
     sin_caracteres_prohibidos,
 )
@@ -171,8 +180,10 @@ MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
 SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
 # Lo que VOX Desk no hace (acción ayuda).
-NO_HACE = ("borrar archivos o carpetas (solo deshace lo que creó él, si no ha cambiado), "
-           "sobrescribir nada, instalar programas, ejecutar comandos o programas, git push, "
+NO_HACE = ("borrar archivos o carpetas para siempre (solo envía a la Papelera de reciclaje un "
+           "archivo que creó él, que no cambió y que no es importante, y deshace lo que creó si "
+           "no ha cambiado), sobrescribir nada (editar un texto guarda antes una copia de "
+           "seguridad), instalar programas, ejecutar comandos o programas, git push, "
            "cambiar la configuración de Windows (solo abre sus páginas), usar permisos de "
            "administrador, ni manejar contraseñas o claves")
 SIN_DESHACER_SIMULADO = "no tiene deshacer: era una simulación y no se tocó nada"
@@ -349,6 +360,16 @@ P_ORIGEN = Parametro("origen", "Lo que se mueve o copia, como ruta.", obligatori
 P_DESTINO = Parametro("destino_carpeta", "Carpeta de destino, como ruta.", obligatorio=True)
 P_RUTA_CARPETA = Parametro("ruta_carpeta", "Carpeta a ordenar, como ruta.", obligatorio=True)
 P_CRITERIO = Parametro("criterio", "tipo o fecha.", obligatorio=True, maximo=20)
+# Archivos de riesgo alto (fase 5).
+P_RUTA_ARCHIVO = Parametro("ruta", "Ruta absoluta del archivo.", obligatorio=True)
+P_TEXTO_NUEVO = Parametro("texto_nuevo", "Texto completo nuevo, exacto como lo dictó el usuario "
+                          "(VOX Desk no redacta).", maximo=MAXIMO_CONTENIDO)
+P_REEMPLAZAR = Parametro("reemplazar", 'Objeto {"buscar": texto que aparece una vez, "por": '
+                         "texto dictado por el usuario}.", tipo="reemplazo",
+                         maximo=2 * MAXIMO_CONTENIDO + 40)
+# editar_texto: solo archivos de texto plano de hasta 1 MB.
+MAXIMO_EDITABLE = 1024 * 1024
+MAXIMO_LINEAS_DIFF = 40
 
 
 def _clave_de_opcion(texto: str) -> str:
@@ -383,6 +404,11 @@ def _validar_info(args: dict[str, str]) -> None:
         raise ParametrosInvalidos("ruta solo se usa en info_equipo con el tema tamano_carpeta.")
     if args.get("host") and tema != "conexion":
         raise ParametrosInvalidos("host solo se usa en info_equipo con el tema conexion.")
+
+
+def _validar_editar(args: dict[str, str]) -> None:
+    if ("texto_nuevo" in args) == ("reemplazar" in args):
+        raise ParametrosInvalidos("editar_texto lleva texto_nuevo o reemplazar (uno de los dos).")
 
 
 def _validar_ordenar(args: dict[str, str]) -> None:
@@ -525,7 +551,9 @@ class Acciones:
                  resolver_carpetas: Resolver | None = None, menu: Menu | None = None,
                  equipo: Any = None, creados: RegistroCreados | None = None,
                  en_uso: Callable[[Path], bool] | None = None,
-                 estado_git: EstadoGit | None = None, operar_en_simulacion: bool = False):
+                 estado_git: EstadoGit | None = None, operar_en_simulacion: bool = False,
+                 papelera: Any = None, respaldos: Path | None = None,
+                 ultimo_commit: Callable[[Path], float | None] | None = None):
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
@@ -548,6 +576,12 @@ class Acciones:
         self._en_uso = en_uso or archivo_en_uso
         self._estado_git = estado_git or self._estado_git_real
         self._operar_en_simulacion = operar_en_simulacion
+        # Archivos de riesgo alto (fase 5): la Papelera (la real solo fuera de la simulación),
+        # las copias de seguridad de editar_texto y la fecha del último commit de un repositorio.
+        self.papelera = papelera if papelera is not None else (
+            PapeleraSimulada() if simular else PapeleraDeWindows())
+        self._respaldos = respaldos
+        self._ultimo_commit = ultimo_commit or self._ultimo_commit_real
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -612,6 +646,14 @@ class Acciones:
             Accion("info_equipo", "Información del equipo (solo lectura).", 0,
                    (P_TEMA, P_RUTA_OPCIONAL, P_HOST), self._preparar_info,
                    validar=_validar_info),
+            Accion("editar_texto", "Cambia el texto de un archivo de texto con lo que dicta el "
+                   "usuario (copia de seguridad antes).", 3,
+                   (P_RUTA_ARCHIVO, P_TEXTO_NUEVO, P_REEMPLAZAR), self._preparar_editar,
+                   validar=_validar_editar, destinos=ruta),
+            Accion("enviar_a_papelera", "Envía a la Papelera un archivo que creó VOX Desk y no "
+                   "cambió.", 3, (P_RUTA_ARCHIVO,), self._preparar_papelera, destinos=ruta),
+            Accion("vaciar_papelera", "Vacía la Papelera de reciclaje (no se puede deshacer).", 3,
+                   (), self._preparar_vaciar),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
         ]
@@ -1170,10 +1212,11 @@ class Acciones:
             raise AccionRechazada(_conflicto(destino))
         return destino
 
-    def _estado_git_real(self, repositorio: Path) -> tuple[bool | None, str]:
-        """¿Tiene el repositorio cambios sin confirmar? Con `git status --porcelain` (comando fijo,
-        sin bloqueos opcionales ni fsmonitor). No se consulta, por prudencia, si su .git apunta a
-        otro sitio o su configuración puede ejecutar programas (filtros, fsmonitor, include)."""
+    @staticmethod
+    def _git_para_consultar(repositorio: Path) -> tuple[str | None, str]:
+        """El ejecutable de git para consultar `repositorio`, o None y el motivo. No se consulta,
+        por prudencia, si su .git apunta a otro sitio o su configuración puede ejecutar programas
+        (filtros, fsmonitor, include)."""
         git = repositorio / ".git"
         if not git.is_dir():
             return None, "su .git apunta a otro sitio (worktree o submódulo)"
@@ -1186,6 +1229,28 @@ class Acciones:
         ejecutable = shutil.which("git.exe") or shutil.which("git")
         if not ejecutable:
             return None, "git no está instalado"
+        return ejecutable, ""
+
+    def _ultimo_commit_real(self, repositorio: Path) -> float | None:
+        """Fecha (epoch) del último commit del repositorio, con `git log -1 --format=%ct`
+        (comando fijo); None si no se puede saber (sin commits, git no responde...)."""
+        ejecutable, _ = self._git_para_consultar(repositorio)
+        if not ejecutable:
+            return None
+        try:
+            salida = _consultar([os.path.abspath(ejecutable), "--no-optional-locks", "-c",
+                                 "core.fsmonitor=false", "-C", str(repositorio), "log", "-1",
+                                 "--format=%ct"])
+            return float(salida.strip())
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+
+    def _estado_git_real(self, repositorio: Path) -> tuple[bool | None, str]:
+        """¿Tiene el repositorio cambios sin confirmar? Con `git status --porcelain` (comando fijo,
+        sin bloqueos opcionales ni fsmonitor), si `_git_para_consultar` lo permite."""
+        ejecutable, motivo = self._git_para_consultar(repositorio)
+        if not ejecutable:
+            return None, motivo
         try:
             salida = _consultar([os.path.abspath(ejecutable), "--no-optional-locks", "-c",
                                  "core.fsmonitor=false", "-C", str(repositorio), "status",
@@ -1597,6 +1662,235 @@ class Acciones:
                                                       *alternativas))))
 
     # ---------- información del equipo ----------
+
+    # ---------- archivos de riesgo alto (fase 5) ----------
+
+    def _archivo_existente(self, valor: str, que: str) -> Path:
+        """Un archivo (no una carpeta ni un enlace) que cumple la política de rutas y no es un
+        archivo protegido."""
+        texto = valor.strip().strip('"')
+        if os.path.isabs(texto) and es_enlace(Path(os.path.normpath(texto))):
+            raise RutaNoPermitida(f'"{texto}" es un enlace: VOX Desk no lo toca.')
+        ruta = self._resolver_ruta(valor, que)
+        if not ruta.is_file():
+            raise RutaNoPermitida(f'"{ruta}" no es un archivo.')
+        if archivo_protegido(ruta.name):
+            raise RutaNoPermitida(f'"{ruta.name}" es un archivo protegido (credenciales, claves o '
+                                  "configuración): VOX Desk no lo toca.")
+        if es_solo_en_la_nube(ruta):
+            raise AccionRechazada(f"«{ruta.name}» está solo en la nube y VOX Desk no descarga "
+                                  "nada.")
+        if self._en_uso(ruta):
+            raise AccionRechazada(f"«{ruta.name}» está en uso (abierto en otro programa).")
+        return ruta
+
+    def carpeta_de_respaldos(self) -> Path:
+        return self._respaldos if self._respaldos is not None else carpeta_de_respaldos()
+
+    def _ruta_del_respaldo(self, ruta: Path) -> Path:
+        """~/.voxdesk/respaldos/<fecha>/<unidad>/<ruta original> (sin sobrescribir otra copia)."""
+        unidad, resto = os.path.splitdrive(str(ruta))
+        partes = [p for p in Path(resto).parts[1:-1]]
+        carpeta = self.carpeta_de_respaldos() / datetime.now().strftime("%Y-%m-%d")
+        if unidad:
+            carpeta = carpeta / unidad.rstrip(":").replace("\\", "").replace("/", "")
+        carpeta = carpeta.joinpath(*partes) if partes else carpeta
+        carpeta.mkdir(parents=True, exist_ok=True)
+        return carpeta / nombre_libre(carpeta, ruta.name)
+
+    def _preparar_editar(self, args: dict[str, str]) -> Preparada:
+        nada = "No se editó nada."
+        ruta = self._archivo_existente(args["ruta"], "El archivo a editar")
+        if ruta.suffix.casefold() not in EXTENSIONES_DE_TEXTO:
+            raise AccionRechazada(f"«{ruta.name}» no es un archivo de texto plano: VOX Desk solo "
+                                  "edita " + ", ".join(EXTENSIONES_DE_TEXTO) + f". {nada}")
+        if ruta.stat().st_size > MAXIMO_EDITABLE:
+            raise AccionRechazada(f"«{ruta.name}» pasa de 1 MB: VOX Desk solo edita archivos de "
+                                  f"texto de hasta 1 MB. {nada}")
+        datos = ruta.read_bytes()
+        hash_antes = hashlib.sha256(datos).hexdigest()
+        bom = datos.startswith(codecs.BOM_UTF8)
+        try:
+            texto = datos[len(codecs.BOM_UTF8) if bom else 0:].decode("utf-8")
+        except UnicodeDecodeError:
+            raise AccionRechazada(f"«{ruta.name}» no es texto UTF-8: VOX Desk no lo edita para no "
+                                  f"estropearlo. {nada}") from None
+        if "\0" in texto:
+            raise AccionRechazada(f"«{ruta.name}» no es texto plano. {nada}")
+        salto = "\r\n" if "\r\n" in texto else "\n"
+
+        def del_usuario(valor: str, que: str) -> str:
+            clave = filtro.buscar_clave(valor)
+            if clave:
+                raise AccionRechazada(f"{que} tiene algo con forma de clave o contraseña "
+                                      f"({clave[0]}: «{filtro.mostrar_clave(clave[1])}»). VOX Desk "
+                                      f"no escribe claves ni contraseñas en archivos. {nada}")
+            if valor.strip() and not filtro.es_dictado(valor, self._turnos_usuario):
+                raise AccionRechazada(f"{NO_REDACTA} ({que.lower()} no aparece, palabra por "
+                                      f"palabra, en lo que escribió el usuario). {nada}")
+            return valor.replace("\r\n", "\n").replace("\n", salto)
+
+        if "texto_nuevo" in args:
+            nuevo = del_usuario(args["texto_nuevo"], "El texto nuevo")
+            if texto.endswith(("\n", "\r")) and nuevo and not nuevo.endswith("\n"):
+                nuevo += salto
+            como = "todo su texto"
+        else:
+            cambio = json.loads(args["reemplazar"])
+            buscado = cambio["buscar"].replace("\r\n", "\n").replace("\n", salto)
+            if not buscado.strip():
+                raise ParametrosInvalidos('reemplazar: "buscar" no puede estar vacío.')
+            veces = texto.count(buscado)
+            if veces == 0:
+                raise AccionRechazada(f"«{cambio['buscar']}» no aparece en «{ruta.name}». {nada}")
+            if veces > 1:
+                raise AccionRechazada(f"«{cambio['buscar']}» aparece {veces} veces en "
+                                      f"«{ruta.name}»: pide al usuario un trozo más largo que "
+                                      f"aparezca una sola vez. {nada}")
+            nuevo = texto.replace(buscado, del_usuario(cambio["por"], "El texto de «por»"), 1)
+            como = f"«{cambio['buscar']}» por «{cambio['por']}»"
+        if nuevo == texto:
+            raise AccionRechazada(f"El texto de «{ruta.name}» no cambiaría. {nada}")
+        nuevos_datos = (codecs.BOM_UTF8 if bom else b"") + nuevo.encode("utf-8")
+        if len(nuevos_datos) > MAXIMO_EDITABLE:
+            raise AccionRechazada(f"«{ruta.name}» pasaría de 1 MB. {nada}")
+        hash_despues = hashlib.sha256(nuevos_datos).hexdigest()
+        diff = [linea for linea in difflib.unified_diff(texto.splitlines(), nuevo.splitlines(),
+                                                         lineterm="", n=1)
+                if not linea.startswith(("---", "+++"))]
+        if len(diff) > MAXIMO_LINEAS_DIFF:
+            diff = diff[:MAXIMO_LINEAS_DIFF] + [f"(y {len(diff) - MAXIMO_LINEAS_DIFF} líneas "
+                                                "más de diferencias)"]
+        cambiadas = sum(1 for linea in diff if linea[:1] in "+-")
+        comando = f'editar el archivo de texto "{ruta}" ({como})'
+
+        def operar() -> Resultado:
+            respaldo = self._ruta_del_respaldo(ruta)
+            if copiar_archivo(ruta, respaldo) != hash_antes:
+                raise AccionRechazada(f"«{ruta.name}» cambió desde la vista previa. {nada}")
+            reescribir(ruta, nuevos_datos, hash_antes)
+            return Resultado(f'hecho: editado "{ruta}" ({cambiadas} líneas quitadas o puestas). '
+                             f'Copia de seguridad del original: "{respaldo}".',
+                             inverso=self._inverso_editado(ruta, respaldo, hash_antes,
+                                                           hash_despues))
+        vista = (f"Editar el archivo de texto:\n  {ruta}\n"
+                 "Cambios (- se quita, + se pone):\n" + "\n".join(f"  {l}" for l in diff)
+                 + f"\nAntes se guarda una copia de seguridad en {self.carpeta_de_respaldos()}.")
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=vista,
+                         objetivos_todos=(self._alternativas(args["ruta"], ruta),),
+                         como_deshacer=self._como("restaurar la copia de seguridad si el "
+                                                  "archivo no ha cambiado"))
+
+    def _inverso_editado(self, ruta: Path, respaldo: Path, hash_antes: str,
+                         hash_despues: str) -> Inverso:
+        """Deshacer editar_texto: volver a poner la copia de seguridad, solo si el archivo sigue
+        como lo dejó VOX Desk y la copia sigue intacta."""
+        def comprobar() -> str | None:
+            if es_enlace(ruta) or not ruta.is_file():
+                return f'«{ruta.name}» ya no está en "{ruta.parent}" (se movió o se borró).'
+            if hash_archivo(ruta) != hash_despues:
+                return f"«{ruta.name}» cambió después de que lo editara VOX Desk."
+            if not respaldo.is_file() or hash_archivo(respaldo) != hash_antes:
+                return f'la copia de seguridad "{respaldo}" ya no está o cambió.'
+            return None
+
+        def aplicar() -> Resultado:
+            motivo = comprobar()
+            if motivo:
+                return Resultado(f"no se puede deshacer: {motivo} No se tocó nada.", True)
+            reescribir(ruta, respaldo.read_bytes(), hash_despues)
+            self._anotar_deshacer(f'deshacer editar_texto: restaurar "{ruta}" desde "{respaldo}"')
+            return Resultado(f'hecho: restaurado "{ruta}" desde su copia de seguridad (la copia '
+                             f'sigue en "{respaldo}").')
+        return Inverso(aplicar=aplicar, comprobar=comprobar,
+                       descripcion=f'restaurar "{ruta}" desde su copia de seguridad si no ha '
+                                   "cambiado",
+                       vista_previa=f"Deshacer editar_texto: restaurar el archivo desde su copia "
+                                    f"de seguridad (si no ha cambiado):\n  {ruta}\n  copia: "
+                                    f"{respaldo}",
+                       objetivos=(str(ruta), ruta.name))
+
+    def motivos_importante(self, ruta: Path) -> list[str]:
+        """Por qué `ruta` es un archivo importante (politica.motivos_importante, con las reglas
+        de config.toml y el estado de git de esta sesión)."""
+        return motivos_importante(ruta, self.config.importantes, estado_git=self._estado_git,
+                                  ultimo_commit=self._ultimo_commit)
+
+    def _preparar_papelera(self, args: dict[str, str]) -> Preparada:
+        nada = "No se envió nada a la Papelera."
+        texto = args["ruta"].strip().strip('"')
+        ruta = self._resolver_ruta(args["ruta"], "Lo que se envía a la Papelera")
+        if ruta.is_dir() and not es_enlace(ruta):
+            raise AccionRechazada(f"«{ruta.name}» es una carpeta: VOX Desk solo envía a la "
+                                  f"Papelera archivos. {nada}")
+        ruta = self._archivo_existente(texto, "Lo que se envía a la Papelera")
+        # (a) Lo creó VOX Desk.
+        entrada = self.creados.creado(ruta)
+        if entrada is None or entrada.get("tipo") != "archivo":
+            raise AccionRechazada(f"«{ruta.name}» no lo creó VOX Desk (no está en su registro "
+                                  "de lo que crea): VOX Desk solo envía a la Papelera archivos "
+                                  f"que creó él mismo. {nada}")
+        # (b) No cambió desde entonces.
+        if hash_de(ruta) != entrada.get("hash"):
+            raise AccionRechazada(f"«{ruta.name}» cambió desde que lo creó VOX Desk (su contenido "
+                                  "ya no es el mismo): VOX Desk solo envía a la Papelera lo que "
+                                  f"creó y nadie cambió. {nada}")
+        # (c) No es importante.
+        motivos = self.motivos_importante(ruta)
+        if motivos:
+            raise AccionRechazada(f"«{ruta.name}» es un archivo importante: "
+                                  + "; ".join(motivos) + ". VOX Desk nunca envía a la Papelera "
+                                  f"un archivo importante. {nada}")
+        tamano = ruta.stat().st_size
+        cuando = str(entrada.get("fecha", ""))[:16].replace("T", " ")
+        comando = f'enviar "{ruta}" a la Papelera de reciclaje'
+
+        def operar() -> Resultado:
+            if hash_de(ruta) != entrada.get("hash"):
+                return Resultado(f"no se ejecutó: «{ruta.name}» cambió desde la vista previa. "
+                                 f"{nada}", True)
+            try:
+                self.papelera.enviar(ruta)
+            except ErrorPapelera as error:
+                return Resultado(f"falló: {error}", True)
+            self.creados.anotar("papelera", ruta, "archivo", entrada.get("hash", ""),
+                                "enviar_a_papelera")
+            return Resultado(f'hecho: enviado "{ruta}" a la Papelera de reciclaje. Para '
+                             "recuperarlo, abre la Papelera y elige «Restaurar»: VOX Desk no lo "
+                             "deshace.")
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Enviar a la Papelera de reciclaje (se puede restaurar "
+                                      f"desde ella):\n  {ruta} ({_tamano(tamano)}, creado por VOX "
+                                      f"Desk el {cuando}, sin cambios desde entonces)",
+                         objetivos_todos=(self._alternativas(args["ruta"], ruta),),
+                         como_deshacer="no se deshace con VOX Desk: está en la Papelera de "
+                                       "reciclaje; ábrela y elige «Restaurar»")
+
+    def _preparar_vaciar(self, args: dict[str, str]) -> Preparada:
+        try:
+            elementos, octetos = self.papelera.contenido()
+        except ErrorPapelera as error:
+            raise AccionRechazada(f"{error} No se vació nada.") from None
+        if elementos <= 0:
+            raise AccionRechazada("La Papelera de reciclaje ya está vacía: no hay nada que vaciar.")
+        que = f"{elementos} elemento{'s' if elementos != 1 else ''}, {_tamano(octetos)}"
+        comando = f"vaciar la Papelera de reciclaje de todas las unidades ({que})"
+
+        def operar() -> Resultado:
+            try:
+                self.papelera.vaciar()
+            except ErrorPapelera as error:
+                return Resultado(f"falló: {error}", True)
+            return Resultado(f"hecho: Papelera de reciclaje vaciada ({que}). No se puede "
+                             "deshacer.")
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=f"Vaciar la Papelera de reciclaje: {que}.\nNO SE PUEDE "
+                                      "DESHACER: lo que hay en la Papelera se borra para siempre "
+                                      "(ni VOX Desk ni Windows podrán recuperarlo).",
+                         objetivos=("papelera",),
+                         como_deshacer="no se puede deshacer: lo que había en la Papelera se "
+                                       "borró para siempre")
 
     def _preparar_info(self, args: dict[str, str]) -> Preparada:
         tema = args["tema"]
