@@ -47,7 +47,7 @@ def test_parametro_desconocido_lista_los_validos_y_permite_un_reintento_sin_otro
     _si_al_plan(acciones, carpetas["demo"])
     fallo = _asistente(acciones, carpetas["demo"], "Revisa el README.", archivo="README.md")
     assert fallo.es_error and "Parámetros no admitidos en iniciar_asistente: archivo" in fallo.texto
-    assert "instruccion (opcional)" in fallo.texto and "ruta" in fallo.texto
+    assert "tarea (opcional)" in fallo.texto and "ruta" in fallo.texto  # fase 5, A2
     assert "repítela una vez" in fallo.texto and espias["run"] == []
     reintento = _asistente(acciones, carpetas["demo"], "Revisa el README.")
     assert not reintento.es_error, reintento.texto
@@ -102,7 +102,8 @@ def test_el_reintento_no_salta_el_plan(carpetas, espias):
     ruta = carpetas["demo"].as_posix()
     assert accion(acciones, "abrir_carpeta", {"ruta": ruta, "x": "1"}).es_error
     sin_si = accion(acciones, "abrir_carpeta", {"ruta": ruta})
-    assert sin_si.es_error and "Primero muestra el Plan" in sin_si.texto and espias["run"] == []
+    # Fase 5, A1: sin «sí», en espera del Plan generado por la aplicación.
+    assert sin_si.plan_de_la_app and sin_si.texto.startswith("en espera") and espias["run"] == []
 
 
 # ---------------------------------------------------------------- A5: claves

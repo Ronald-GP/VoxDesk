@@ -6,6 +6,15 @@ pide una respuesta al motor, ejecuta las llamadas a herramientas con acciones.py
 preguntar hasta que el modelo termina. Los resultados vuelven al modelo envueltos en un marcador
 de datos (`envolver_datos`). Interfaz: `async with agente: await agente.enviar(texto)`.
 
+Fase 5, bloque A:
+- A1, Plan generado por la aplicación: si el modelo llamó a una acción de nivel 1 o más sin el
+  «sí» del usuario, la puerta la deja en espera; al final de la respuesta el agente muestra el
+  Plan que generó la aplicación (con «Entendí» si el modelo no lo escribió). Si el usuario
+  responde «sí», el agente ejecuta esas llamadas antes de pedir respuesta al modelo
+  (`Acciones.ejecutar_pendientes`) y le pasa sus resultados como datos de la aplicación.
+- A5: un «sí» sin nada pendiente (la respuesta anterior no tenía Plan ni pregunta) recibe solo
+  `SIN_PENDIENTE`, sin llamar al modelo.
+
 System prompt (`construir_system_prompt`): conocimiento/PROMPT.md y las carpetas conocidas de este
 equipo con su ruta (`carpetas_compactas`). El catálogo de acciones no va en el prompt: va en la
 descripción de la herramienta ejecutar_accion, generada desde el código.
@@ -32,6 +41,7 @@ from dotenv import dotenv_values
 
 from . import registro
 from .acciones import Acciones, Resultado
+from .catalogo import es_afirmacion, tiene_plan
 # Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
 from .config import (
     ESFUERZO_POR_DEFECTO,
@@ -57,6 +67,11 @@ from .motor import (  # noqa: F401 — MAX_TOKENS y BETA_FALLBACK se usan desde 
 )
 
 MAX_PASOS = 10
+# Fase 5, A5: la respuesta a un «sí» que no confirma nada.
+SIN_PENDIENTE = "No hay ninguna acción pendiente de confirmar."
+# Fase 5, A1: cómo recibe el modelo lo que la aplicación ejecutó tras el «sí».
+TRAS_EL_SI = ("La aplicación ejecutó, tras el «sí» del usuario, las acciones del Plan que generó "
+              "(no las repitas; informa con Resultado):")
 
 REGLAS_MINIMAS = (
     "Eres VOX Desk, un asistente de escritorio que busca y abre carpetas, archivos, proyectos y "
@@ -149,6 +164,17 @@ def _unir(textos: list[str]) -> str:
     return "\n\n".join(t.strip() for t in textos if t and t.strip())
 
 
+def _sin_tildes(texto: str) -> str:
+    return texto.casefold().replace("í", "i")
+
+
+def espera_respuesta(texto: str | None) -> bool:
+    """La respuesta anterior pedía algo al usuario: un Plan o una pregunta (A5)."""
+    if not texto:
+        return False
+    return tiene_plan(texto) or "?" in texto[-300:]
+
+
 # ---------------------------------------------------------------------------
 # Bucle del agente (el mismo con cualquier motor)
 # ---------------------------------------------------------------------------
@@ -229,7 +255,22 @@ class Agente:
         nuevo_turno = getattr(self._acciones, "nuevo_turno", None)
         if nuevo_turno is not None:
             nuevo_turno(texto, self._ultima_respuesta)
-        self._mensajes.append({"rol": "usuario", "texto": texto})
+        if es_afirmacion(texto) and not espera_respuesta(self._ultima_respuesta):
+            # A5: un «sí» que no responde a nada. Queda en el historial (los turnos siguen
+            # alineados), pero no se pide respuesta al modelo.
+            self._mensajes.append({"rol": "usuario", "texto": texto})
+            self._mensajes.append({"rol": "asistente", "textos": [SIN_PENDIENTE],
+                                   "llamadas": [], "nativo": None})
+            return SIN_PENDIENTE
+        # A1: lo que el usuario confirmó del Plan generado por la aplicación se ejecuta antes de
+        # preguntar al modelo, por la misma puerta.
+        ejecutar_pendientes = getattr(self._acciones, "ejecutar_pendientes", None)
+        hechos = await en_hilo(ejecutar_pendientes) if ejecutar_pendientes is not None else []
+        contenido = texto
+        if hechos:
+            lineas = "\n".join(f"- {accion}: {resultado.texto}" for accion, resultado in hechos)
+            contenido = f"{texto}\n\n{envolver_datos(TRAS_EL_SI + chr(10) + lineas)}"
+        self._mensajes.append({"rol": "usuario", "texto": contenido})
         textos: list[str] = []
 
         for _ in range(MAX_PASOS):
@@ -265,9 +306,21 @@ class Agente:
                 textos.append("(El modelo no respondió a esta orden por sus filtros de seguridad.)")
             elif respuesta.fin == "limite":
                 textos.append("(La respuesta se cortó por el límite de tokens.)")
-            return _unir(textos)
+            return self._con_plan_de_la_app(textos)
 
         textos.append(f"(Se alcanzó el máximo de {MAX_PASOS} pasos en esta orden.)")
+        return self._con_plan_de_la_app(textos)
+
+    def _con_plan_de_la_app(self, textos: list[str]) -> str:
+        """La respuesta, con el Plan generado por la aplicación si quedó alguna llamada en
+        espera del «sí» (A1)."""
+        plan_generado = getattr(self._acciones, "plan_generado", None)
+        plan = plan_generado() if plan_generado is not None else None
+        if plan:
+            if "entendi" not in _sin_tildes(_unir(textos)):
+                primera = plan.splitlines()[1].split(". ", 1)[-1]
+                textos.insert(0, f"Entendí: {primera}")
+            textos.append(plan)
         return _unir(textos)
 
 

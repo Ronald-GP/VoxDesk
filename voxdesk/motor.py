@@ -639,8 +639,12 @@ def mensajes_api(mensajes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if rol == "usuario":
             salida.append({"role": "user", "content": mensaje["texto"]})
         elif rol == "asistente":
-            # El contenido completo (incluye bloques de razonamiento y de herramientas).
-            salida.append({"role": "assistant", "content": mensaje["nativo"]})
+            # El contenido completo (incluye bloques de razonamiento y de herramientas). Sin él
+            # (una respuesta de la aplicación, fase 5: A5), su texto.
+            contenido = mensaje.get("nativo")
+            if contenido is None:
+                contenido = "\n\n".join(mensaje.get("textos") or []) or "."
+            salida.append({"role": "assistant", "content": contenido})
         elif rol == "herramienta":
             bloque = {
                 "type": "tool_result",

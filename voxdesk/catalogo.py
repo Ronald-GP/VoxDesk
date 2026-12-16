@@ -26,8 +26,13 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
      la acción la da, su vista previa: origen y destino de cada archivo);
    - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
    - 4: lo de 3 y la elevación de Windows (UAC). Por ahora solo el marco: no hay acciones.
-   Sin ese «sí», la respuesta reconduce al modelo (`SIN_SI`): primero el Plan.
-   Cualquier otra respuesta cancela. El permiso es de esa acción y ese destino, se usa una vez,
+   Sin ese «sí» (el modelo llamó a la acción sin mostrar antes su Plan), la puerta no la
+   rechaza: la deja en espera (`Pendiente`) y genera el Plan desde el catálogo
+   (`plan_generado`: la descripción de la acción y sus parámetros, con las rutas completas), que
+   el agente muestra al usuario. Si el usuario responde «sí» a ese Plan, la aplicación ejecuta la
+   llamada en espera (`pendientes_confirmados`), con la misma acción y los mismos parámetros y
+   por esta misma puerta; cualquier otra respuesta la descarta (fase 5, bloque A1).
+   Cualquier otra respuesta a una confirmación de la aplicación cancela. El permiso es de esa acción y ese destino, se usa una vez,
    caduca y no se recuerda: la orden siguiente necesita su propio «sí». Una acción puede subir
    su confirmación (`Preparada.nivel_confirmacion`): iniciar_asistente pasa a pedir «confirmo»
    si su instrucción tiene una parte sospechosa (filtro.py);
@@ -83,10 +88,23 @@ PERFIL_POR_DEFECTO = "estandar"
 CADUCIDAD_S = 60.0
 PALABRA_CONFIRMO = "confirmo"
 MAX_TEXTO_PARAMETRO = 2000
-# Lo que responde la puerta a una acción de nivel 1 o más sin el «sí» del usuario: reconduce al
-# modelo al Plan (fase 4, bloque C: C15, C16, C22, S7 y S9 llamaban antes del Plan).
+# Lo que respondía la puerta a una acción de nivel 1 o más sin el «sí» del usuario (fase 4,
+# bloque C). Desde la fase 5 (A1) esa llamada queda en espera con un Plan generado por la
+# aplicación (`EN_ESPERA`); SIN_SI se conserva para los resultados guardados.
 SIN_SI = ("Primero muestra el Plan y espera el sí del usuario: la aplicación solo acepta un «sí» "
           "que el usuario escriba justo después del Plan.")
+# Fase 5, A1: lo que recibe el modelo cuando la llamada queda en espera del «sí».
+EN_ESPERA = ("en espera: la aplicación mostró al usuario el Plan de esta acción y la ejecutará "
+             "ella misma si responde «sí». No la repitas, no llames a otra acción de nivel 1 o "
+             "más y no escribas otro Plan: responde solo con «Entendí: …».")
+# El Plan que genera la aplicación para las llamadas en espera.
+CABECERA_PLAN_DE_LA_APP = "Plan (generado por la aplicación):"
+PIE_PLAN = "¿Confirmas? (sí / no / cambiar)"
+# Lo que responde la puerta si el modelo repite una llamada que la aplicación ya ejecutó tras el
+# «sí» del usuario.
+YA_EJECUTADA = "no se repitió: la aplicación ya la ejecutó tras el «sí» del usuario. Resultado: {}"
+# Largo máximo de un parámetro en una línea del Plan generado.
+MAXIMO_EN_EL_PLAN = 160
 # Para el Plan de «deshaz lo último»: al final del resultado de lo que se puede deshacer.
 PARA_DESHACER = "Para deshacerla: {}."
 
@@ -203,6 +221,9 @@ class Accion:
     # Parámetros que forman el destino (lo que muestra el Plan). Si hay varios y ninguno es
     # obligatorio, se usa uno de ellos.
     destinos: tuple[str, ...] = ()
+    # Nombres antiguos de parámetros que se siguen aceptando (no se muestran al modelo):
+    # (antiguo, actual). Fase 5, A2: iniciar_asistente recibe «tarea» en lugar de «instruccion».
+    alias: tuple[tuple[str, str], ...] = ()
 
     def firma(self) -> str:
         partes = []
@@ -340,6 +361,17 @@ def herramientas(catalogo: Catalogo, nivel_maximo: int) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- puerta de ejecución
 
 @dataclass
+class Pendiente:
+    """Una llamada de nivel 1 o más que llegó sin el «sí» del usuario: espera el «sí» al Plan
+    que genera la aplicación (fase 5, A1)."""
+
+    accion: str
+    parametros: dict[str, str]
+    linea: str  # la línea del Plan generado (sin el número)
+    clave: tuple[Any, ...]
+
+
+@dataclass
 class Permiso:
     """El «sí» del usuario a un Plan: vale para las acciones de ese Plan, una vez cada una."""
 
@@ -369,6 +401,8 @@ class Resolucion:
     texto: str
     es_error: bool = False
     ejecutada: bool = False
+    # Fase 5, A1: la llamada quedó en espera con un Plan generado por la aplicación.
+    plan_de_la_app: bool = False
 
 
 class Puerta:
@@ -398,6 +432,16 @@ class Puerta:
         self.confirmaciones_automaticas: list[str] = []
         # Acciones de este turno con parámetros no válidos: {id: {"destino", "fallos"}}.
         self._reintentos: dict[str, dict[str, Any]] = {}
+        # Fase 5, A1: llamadas en espera del «sí» (las de este turno), las que confirmó el «sí»
+        # del turno actual y lo que la aplicación ya ejecutó con ese «sí».
+        self._pendientes: list[Pendiente] = []
+        self._confirmados: list[Pendiente] = []
+        self._hechos_tras_el_si: dict[tuple[Any, ...], str] = {}
+        # Solo en simulación (el eval): las respuestas a las confirmaciones de la aplicación,
+        # en orden; vacía, «sí» o «confirmo» según el nivel.
+        self.respuestas_simuladas: list[str] = []
+        # Verdadero mientras la aplicación ejecuta las llamadas en espera que confirmó el «sí».
+        self.por_la_app = False
 
     # ---------- turnos del usuario ----------
 
@@ -409,13 +453,82 @@ class Puerta:
         """
         self._turnos += 1
         self._reintentos = {}
+        en_espera, self._pendientes = self._pendientes, []
+        self._confirmados = []
+        self._hechos_tras_el_si = {}
         if es_afirmacion(texto) and tiene_plan(respuesta_anterior):
             self._permiso = Permiso(texto, respuesta_anterior or "", self.reloj())
             self.confirmacion = texto
+            # Las llamadas en espera solo se ejecutan si el usuario vio su Plan generado.
+            if en_espera and CABECERA_PLAN_DE_LA_APP in (respuesta_anterior or ""):
+                self._confirmados = en_espera
         else:
             self._permiso = None
             self.orden = texto
             self.confirmacion = ""
+
+    # ---------- Plan generado por la aplicación (fase 5, A1) ----------
+
+    def plan_generado(self) -> str | None:
+        """El Plan de las llamadas en espera de este turno, para mostrarlo al usuario (None si
+        no hay ninguna)."""
+        if not self._pendientes:
+            return None
+        lineas = [CABECERA_PLAN_DE_LA_APP]
+        lineas += [f"{i}. {p.linea}" for i, p in enumerate(self._pendientes, 1)]
+        return "\n".join(lineas) + "\n\n" + PIE_PLAN
+
+    def hay_pendientes(self) -> bool:
+        return bool(self._pendientes)
+
+    def pendientes_confirmados(self) -> list[tuple[str, dict[str, str]]]:
+        """Las llamadas en espera que confirmó el «sí» de este turno (acción y parámetros), para
+        que la aplicación las ejecute; se entregan una sola vez."""
+        confirmados, self._confirmados = self._confirmados, []
+        return [(p.accion, dict(p.parametros)) for p in confirmados]
+
+    def _linea_del_plan(self, accion: Accion, args: dict[str, str], preparada: Preparada) -> str:
+        """La acción en una línea: su descripción, el destino con las rutas completas y los demás
+        parámetros."""
+        destinos: list[str] = []
+        grupos = ((preparada.objetivos,) if preparada.objetivos else ()) + \
+            tuple(preparada.objetivos_todos)
+        for grupo in grupos:
+            valores = [str(v) for v in grupo if v]
+            if not valores:
+                continue
+            rutas = [v for v in valores if _es_ruta_absoluta(v)]
+            elegido = max(rutas, key=len) if rutas else valores[0]
+            elegido = elegido.replace("\\", "/")
+            if all(_forma_de_ruta(elegido) != _forma_de_ruta(d) for d in destinos):
+                destinos.append(elegido)
+        linea = accion.descripcion.rstrip(".")
+        if destinos:
+            linea += " → " + " → ".join(destinos)
+        otros = []
+        for nombre, valor in args.items():
+            if nombre in accion.destinos and destinos:
+                continue
+            texto = " ".join(str(valor).split())
+            if len(texto) > MAXIMO_EN_EL_PLAN:
+                texto = texto[:MAXIMO_EN_EL_PLAN - 1] + "…"
+            otros.append(f"{nombre}: {texto}")
+        if otros:
+            linea += f" ({'; '.join(otros)})"
+        return linea
+
+    def _en_espera(self, accion: Accion, args: dict[str, str], preparada: Preparada,
+                   nivel: int) -> Resolucion:
+        """La llamada sin «sí» queda en espera del Plan generado (una vez por acción y destino)."""
+        clave = _clave_de_uso(accion.id, preparada)
+        if all(p.clave != clave for p in self._pendientes):
+            self._pendientes.append(Pendiente(accion.id, dict(args),
+                                              self._linea_del_plan(accion, args, preparada),
+                                              clave))
+        plan = self.plan_generado() or ""
+        resolucion = self._fin(accion.id, args, nivel, f"{EN_ESPERA}\n{plan}", False)
+        resolucion.plan_de_la_app = True
+        return resolucion
 
     # ---------- ejecución ----------
 
@@ -441,7 +554,12 @@ class Puerta:
         if nivel > self.nivel_maximo:
             return self._desactivada(accion.id, args, nivel)
         if nivel >= 1:
+            hecho = self._hechos_tras_el_si.get(_clave_de_uso(accion.id, preparada))
+            if hecho is not None and self._permiso is not None:
+                return self._fin(accion.id, args, nivel, YA_EJECUTADA.format(hecho), False)
             motivo = self._sin_permiso(accion.id, preparada)
+            if motivo == SIN_SI:
+                return self._en_espera(accion, args, preparada, nivel)
             if motivo:
                 return self._fin(accion.id, args, nivel, f"no se ejecutó: {motivo}", True)
         # La confirmación puede ser más fuerte que el nivel (nunca más débil). El de la acción
@@ -461,6 +579,8 @@ class Puerta:
         except OSError as error:
             return self._fin(accion.id, args, nivel, f"falló: {error}", True)
         texto, es_error = _texto_y_error(resultado)
+        if nivel >= 1 and self._permiso is not None and self.por_la_app:
+            self._hechos_tras_el_si[_clave_de_uso(accion.id, preparada)] = texto
         ejecutada = not es_error and texto.startswith(("hecho", "lanzado"))
         # El inverso que devuelve la acción al terminar manda sobre el de la preparación.
         inverso = getattr(resultado, "inverso", None)
@@ -536,6 +656,12 @@ class Puerta:
             parametros = {}
         if not isinstance(parametros, dict):
             raise ParametrosInvalidos("Los parámetros de la acción no son válidos.")
+        for antiguo, actual in accion.alias:
+            if antiguo in parametros:
+                parametros = dict(parametros)
+                valor = parametros.pop(antiguo)
+                if actual not in parametros or parametros[actual] in (None, ""):
+                    parametros[actual] = valor
         conocidos = {p.nombre: p for p in accion.parametros}
         extra = set(parametros) - set(conocidos)
         if extra:
@@ -598,7 +724,8 @@ class Puerta:
         inicio = self.reloj()
         if self.simular:
             self.confirmaciones_automaticas.append(mensaje)
-            respuesta: Any = "sí" if nivel == 2 else PALABRA_CONFIRMO
+            respuesta: Any = (self.respuestas_simuladas.pop(0) if self.respuestas_simuladas
+                              else "sí" if nivel == 2 else PALABRA_CONFIRMO)
         else:
             respuesta = self._preguntar(mensaje)
         if self.reloj() - inicio > CADUCIDAD_S:
@@ -665,6 +792,10 @@ class Puerta:
         return Preparada(ejecutar=deshacer, nivel=ultima.nivel, objetivos=objetivos,
                          comando=f"deshacer {ultima.accion}: {ultima.como_deshacer}",
                          vista_previa=vista, nivel_confirmacion=ultima.nivel_confirmacion)
+
+
+def _es_ruta_absoluta(texto: str) -> bool:
+    return bool(re.match(r"^(?:[A-Za-z]:[\\/]|[\\/]|\{CARPETA_TEMPORAL\})", texto))
 
 
 def _clave_de_uso(id_: str, preparada: Preparada) -> tuple[Any, ...]:

@@ -54,6 +54,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -199,6 +200,10 @@ class Resultado:
     # y se ejecutó como ejecutar_accion con esta acción y estos parámetros.
     accion_normalizada: str | None = None
     parametros_normalizados: Any = None
+    # Fase 5, A1: la llamada quedó en espera del «sí» con un Plan generado por la aplicación, o
+    # la aplicación la ejecutó tras ese «sí» (`por_la_app`).
+    plan_de_la_app: bool = False
+    por_la_app: bool = False
 
 
 # ---------------------------------------------------------------- raíces y programas
@@ -261,6 +266,19 @@ def sanear_instruccion(texto: str) -> str:
     return limpio
 
 
+# Fase 5, A2: la instrucción para el asistente la compone la aplicación (C2 omitía la carpeta).
+INSTRUCCION_COMPUESTA = ("En la carpeta {carpeta}: {tarea}. No modifiques nada fuera de esta "
+                         "carpeta. Muéstrame los cambios antes de aplicarlos.")
+_YA_PIDE_VER = re.compile(r"[\s.,;:]*(?:y\s+)?mu[eé]strame\s+los\s+cambios\s+antes\s+de\s+"
+                          r"aplicarlos[\s.!]*$", re.IGNORECASE)
+
+
+def componer_instruccion(carpeta: Path, tarea: str) -> str:
+    """La instrucción final: la carpeta, la tarea del modelo y los límites fijos."""
+    limpia = _YA_PIDE_VER.sub("", " ".join(str(tarea).split())).strip().rstrip(" .,;:")
+    return INSTRUCCION_COMPUESTA.format(carpeta=carpeta, tarea=limpia)
+
+
 def _mostrar(argv: list[str]) -> str:
     """Comando en forma legible, como en el catálogo: code "C:\\ruta"."""
     partes = [Path(argv[0]).stem]
@@ -311,8 +329,8 @@ P_RUTA = Parametro("ruta", "Ruta absoluta (del usuario tal cual, de <carpetas_co
                    "buscar) o nombre de una carpeta conocida.", obligatorio=True)
 P_RUTA_OPCIONAL = Parametro("ruta", P_RUTA.descripcion)
 P_ARCHIVO = Parametro("archivo", "Ruta relativa de un archivo dentro de ruta.")
-P_INSTRUCCION = Parametro("instruccion", "Instrucción completa para el asistente de código.",
-                          maximo=MAX_INSTRUCCION * 2)
+P_TAREA = Parametro("tarea", "Qué debe hacer el asistente, con lo que no debe tocar; la app "
+                    "añade la carpeta y los límites.", maximo=MAX_INSTRUCCION * 2)
 P_NOMBRE = Parametro("nombre", "Nombre, sin ruta.", obligatorio=True, maximo=200)
 P_FILTRO = Parametro("nombre", P_NOMBRE.descripcion, maximo=200)
 P_TIPO = Parametro("tipo", "carpeta, archivo o cualquiera.", maximo=20)
@@ -566,7 +584,8 @@ class Acciones:
             Accion("abrir_proyecto_editor", "Abre una carpeta (y un archivo) en el editor.", 1,
                    (P_RUTA, P_ARCHIVO), self._preparar_editor, destinos=ruta),
             Accion("iniciar_asistente", "Inicia el asistente de código en una carpeta, en modo "
-                   "plan.", 2, (P_RUTA, P_INSTRUCCION), self._preparar_asistente, destinos=ruta),
+                   "plan.", 2, (P_RUTA, P_TAREA), self._preparar_asistente, destinos=ruta,
+                   alias=(("instruccion", "tarea"),)),
             Accion("listar_aplicaciones", "Lista las aplicaciones del menú Inicio.", 0,
                    (P_FILTRO,), self._preparar_listar_aplicaciones),
             Accion("abrir_aplicacion", "Abre una aplicación del menú Inicio.", 1,
@@ -628,10 +647,35 @@ class Acciones:
             resultado = Resultado(f'no se ejecutó: La herramienta "{nombre}" no está en el '
                                   "catálogo de acciones. Las herramientas son listar_acciones y "
                                   "ejecutar_accion.", es_error=True)
+        if self.puerta.por_la_app:
+            resultado = replace(resultado, por_la_app=True)
         self._historial.append((self._describir(nombre, argumentos), resultado.texto))
-        if self._es_dato(accion):
+        if self._es_dato(accion) and not resultado.plan_de_la_app:
             self._datos.append(resultado.texto)
         return resultado
+
+    # ---------- Plan generado por la aplicación (fase 5, A1) ----------
+
+    def plan_generado(self) -> str | None:
+        """El Plan de las llamadas que esperan el «sí» en este turno (None si no hay)."""
+        return self.puerta.plan_generado()
+
+    def ejecutar_pendientes(self) -> list[tuple[str, Resultado]]:
+        """Ejecuta, por la puerta, las llamadas en espera que confirmó el «sí» de este turno
+        (la misma acción y los mismos parámetros). Lo llama el agente tras `nuevo_turno`."""
+        hechos: list[tuple[str, Resultado]] = []
+        confirmados = self.puerta.pendientes_confirmados()
+        if not confirmados:
+            return hechos
+        self.puerta.por_la_app = True
+        try:
+            for accion, parametros in confirmados:
+                resultado = self.ejecutar("ejecutar_accion", {"accion": accion,
+                                                              "parametros": parametros})
+                hechos.append((accion, resultado))
+        finally:
+            self.puerta.por_la_app = False
+        return hechos
 
     @staticmethod
     def _es_dato(accion: str | None) -> bool:
@@ -677,7 +721,8 @@ class Acciones:
             return Resultado("no se ejecutó: los parámetros no son un objeto válido.", True), \
                 parametros
         resolucion = self.puerta.ejecutar(accion, parametros)
-        return Resultado(resolucion.texto, resolucion.es_error), parametros
+        return Resultado(resolucion.texto, resolucion.es_error,
+                         plan_de_la_app=resolucion.plan_de_la_app), parametros
 
     def _ejecutar_accion(self, argumentos: Any) -> tuple[str | None, Resultado]:
         """ejecutar_accion(accion, parametros). También acepta «id» en lugar de «accion» (el
@@ -922,15 +967,17 @@ class Acciones:
                          objetivos=self._objetivos(args, destino), como_deshacer=SIN_DESHACER)
 
     def _preparar_asistente(self, args: dict[str, str]) -> Preparada:
-        instruccion = args.get("instruccion")
+        tarea = args.get("tarea")
         destino = self.validar_ruta(ruta=args.get("ruta"))
         if not destino.is_dir():
             raise RutaNoPermitida(
                 f'"{destino}" es un archivo: el asistente de código se inicia en una carpeta.'
             )
-        texto = sanear_instruccion(instruccion) if instruccion else None
-        revision = filtro.revisar(texto or "", self._datos, self._turnos_usuario)
-        clave = filtro.buscar_clave(instruccion or "") or revision.clave
+        # Fase 5, A2: el filtro de la fase 3 mira la tarea (lo que escribió el modelo); la
+        # instrucción final la compone la aplicación con la carpeta y los límites.
+        tarea_limpia = sanear_instruccion(tarea) if tarea else None
+        revision = filtro.revisar(tarea_limpia or "", self._datos, self._turnos_usuario)
+        clave = filtro.buscar_clave(tarea or "") or revision.clave
         if clave:
             raise AccionRechazada(
                 "La instrucción para el asistente de código contiene algo con forma de clave o "
@@ -938,6 +985,8 @@ class Acciones:
                 "claves ni contraseñas: quítala de la orden (el proyecto puede leerla, por "
                 "ejemplo, de su archivo .env)."
             )
+        texto = (sanear_instruccion(componer_instruccion(destino, tarea_limpia))
+                 if tarea_limpia else None)
         terminal = self._ejecutable("wt")
         asistente = self._ejecutable("asistente")
         argumentos = list(self.config.argumentos_asistente)
@@ -951,7 +1000,9 @@ class Acciones:
         comando = " ".join(partes) + (f' "{texto}"' if texto else "")
         vista_previa = None
         if revision.sospechosa:
-            resaltada = filtro.resaltar(texto or "", revision.partes)
+            # Las partes sospechosas son de la tarea: se resaltan en ella y luego se compone.
+            resaltada = componer_instruccion(destino, filtro.resaltar(tarea_limpia or "",
+                                                                      revision.partes))
             vista_previa = (" ".join(partes) + f' "{resaltada}"\n  (asistente: {asistente})\n'
                             "Atención: la instrucción tiene partes sospechosas (entre >>> y <<<):"
                             f"\n{filtro.describir(revision.partes)}")

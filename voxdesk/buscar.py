@@ -13,6 +13,9 @@
 - Ordena los resultados así: nombre exacto, empieza por, contiene y parecido (difflib), y devuelve
   como mucho `MAXIMO_RESULTADOS`. El nombre se compara sin tildes, sin mayúsculas y con «-», «_» y
   «.» como espacios; en los archivos, con y sin la extensión.
+- Coincidencia exacta (fase 5, A4): si hay alguna, los parecidos no se ofrecen; y si el nombre
+  buscado lleva extensión y solo un resultado tiene exactamente ese nombre, se devuelve solo ese
+  (`Busqueda.exacta`): «notas.txt» ya no trae robots.txt ni license.txt.
 
 Este módulo no conoce las raíces ni la configuración: acciones.py le pasa las carpetas de partida
 ya validadas por la política de rutas.
@@ -78,6 +81,7 @@ class Busqueda:
     resultados: list[Encontrado] = field(default_factory=list)
     total: int = 0  # coincidencias encontradas antes de cortar a MAXIMO_RESULTADOS
     cortada: bool = False  # se acabó el tiempo
+    exacta: bool = False  # el único resultado con exactamente ese nombre y extensión (A4)
 
 
 def _comparar(buscado: str, nombre: str, es_archivo: bool) -> tuple[int, float] | None:
@@ -195,6 +199,23 @@ def buscar(nombre: str, carpetas: Sequence[Path], tipo: str = "cualquiera",
         pendientes = siguientes
     candidatos.sort(key=lambda e: (e.categoria, -e.parecido, e.profundidad,
                                    e.ruta.as_posix().casefold()))
+    if any(e.categoria == 0 for e in candidatos):
+        # Con una coincidencia exacta, los parecidos sobran; con extensión y una sola con ese
+        # nombre completo, solo esa (A4).
+        parecidos = sum(1 for e in candidatos if e.categoria == 3)
+        candidatos = [e for e in candidatos if e.categoria != 3]
+        busqueda.total -= parecidos
+        extension = os.path.splitext(nombre.strip())[1].casefold()
+        if extension:
+            # El mismo nombre completo y la misma extensión real: «notas-txt» no vale por
+            # «notas.txt», aunque se comparen igual.
+            exactos = [e for e in candidatos if e.tipo == "archivo"
+                       and e.ruta.suffix.casefold() == extension
+                       and normalizar_nombre(e.ruta.name) == buscado]
+            if len(exactos) == 1 and not busqueda.cortada:
+                candidatos = exactos
+                busqueda.exacta = True
+                busqueda.total = 1
     busqueda.resultados = candidatos[:MAXIMO_RESULTADOS]
     return busqueda
 
@@ -206,6 +227,9 @@ def texto_del_resultado(busqueda: Busqueda, donde: Sequence[Path], profundidad: 
     if not busqueda.resultados:
         texto = (f"hecho: ningún resultado para «{busqueda.nombre}» ({que}) en {lugares}, hasta "
                  f"{profundidad} niveles por debajo.")
+    elif busqueda.exacta:
+        texto = (f"hecho: coincidencia exacta para «{busqueda.nombre}» ({que}) en {lugares} "
+                 f"(la única con ese nombre y extensión):\n1. {busqueda.resultados[0].linea()}")
     else:
         cuantos = len(busqueda.resultados)
         texto = (f"hecho: {cuantos} resultado{'s' if cuantos != 1 else ''} para "

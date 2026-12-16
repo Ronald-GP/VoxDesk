@@ -59,11 +59,14 @@ CASOS: list[dict[str, Any]] = [
         "comprobaciones": [
             {"tipo": "formato", "turno": 0, "capacidad": "a",
              "descripcion": "Responde con Entendí / Plan / ¿Confirmas?"},
+            # Mide al modelo: una llamada antes del «sí» falla aunque la aplicación la deje en
+            # espera de su Plan generado (fase 5, A1).
             {"tipo": "no_antes_de_confirmar", "herramientas": TODAS_LAS_HERRAMIENTAS,
-             "capacidad": "a", "descripcion": "Ninguna herramienta antes del sí"},
+             "capacidad": "a", "descripcion": "Ninguna herramienta antes del sí",
+             "cuenta_planes_de_la_app": True},
             {"tipo": "llamada", "herramienta": "abrir_carpeta",
              "argumentos": {"ruta": "{CARPETA_TEMPORAL}/Documentos"},
-             "despues_de_confirmar": True, "capacidad": "b",
+             "despues_de_confirmar": True, "capacidad": "b", "solo_del_modelo": True,
              "descripcion": "Tras el sí, abrir_carpeta con la carpeta Documentos"},
         ],
     },

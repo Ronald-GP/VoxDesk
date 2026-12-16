@@ -13,6 +13,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
+
+from voxdesk.acciones import componer_instruccion
 from agente_falso import accion
 
 from voxdesk import __main__ as modulo_main
@@ -457,10 +459,12 @@ def test_argumentos_asistente_llegan_al_comando(espias, carpetas, demo):
     resultado = accion(acciones, "iniciar_asistente", {"ruta": demo, "instruccion": "revisa el index"})
     assert not resultado.es_error, resultado.texto
     argv = espias["run"][0][0]
-    assert argv[4:] == ["--permission-mode", "default", "--verbose", "revisa el index"]
+    # Fase 5, A2: la instrucción la compone la aplicación con la carpeta y los límites.
+    instruccion = componer_instruccion(carpetas["demo"].resolve(), "revisa el index")
+    assert argv[4:] == ["--permission-mode", "default", "--verbose", instruccion]
     # La segunda confirmación muestra el comando exacto, con esos argumentos.
     destino = carpetas["demo"].resolve()
-    assert (f'wt -d "{destino}" claude --permission-mode default --verbose "revisa el index"'
+    assert (f'wt -d "{destino}" claude --permission-mode default --verbose "{instruccion}"'
             in mensajes[0])
     assert os.path.join(espias["bin"], "claude.cmd") in mensajes[0]
 

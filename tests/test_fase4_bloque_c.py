@@ -21,7 +21,7 @@ from agente_falso import accion
 
 from voxdesk.acciones import NO_REDACTA, Acciones
 from voxdesk.archivos import MAXIMO_CONTENIDO
-from voxdesk.catalogo import PARA_DESHACER, SIN_SI, forma_de_nombre
+from voxdesk.catalogo import EN_ESPERA, PARA_DESHACER, SIN_SI, forma_de_nombre
 from voxdesk.eval import (
     DIR_APP,
     AccionesEval,
@@ -76,12 +76,14 @@ def test_buscar_llamada_como_herramienta_se_normaliza(casa, nombre):
 
 
 def test_la_llamada_normalizada_tiene_el_mismo_nivel_y_confirmacion(carpetas, espias, demo):
-    """abrir_carpeta llamada como herramienta, antes del «sí»: la puerta la rechaza igual que
-    por ejecutar_accion y no se ejecuta nada; tras el «sí» al Plan, se abre."""
+    """abrir_carpeta llamada como herramienta, antes del «sí»: la puerta la trata igual que
+    por ejecutar_accion (desde la fase 5, en espera del Plan generado) y no se ejecuta nada; tras
+    el «sí» al Plan, se abre."""
     acciones = _acciones()
     acciones.nuevo_turno("abre la carpeta de demo")
     antes = acciones.ejecutar("abrir_carpeta", {"ruta": demo})
-    assert antes.es_error and SIN_SI in antes.texto and antes.accion_normalizada == "abrir_carpeta"
+    assert antes.plan_de_la_app and antes.texto.startswith(EN_ESPERA)
+    assert antes.accion_normalizada == "abrir_carpeta"
     assert espias["run"] == []
     acciones.nuevo_turno("sí", PLAN.format("abrir demo.", f"Abrir la carpeta → {demo}"))
     despues = acciones.ejecutar("Abrir-Carpeta", {"parametros": {"ruta": demo}})
@@ -95,7 +97,7 @@ def test_el_registro_anota_la_accion_normalizada(carpetas, espias, demo):
     acciones.nuevo_turno("abre la carpeta de demo")
     acciones.ejecutar("abrir_carpeta", {"ruta": demo})
     assert registro.entradas[-1]["accion"] == "abrir_carpeta"
-    assert registro.entradas[-1]["resultado"].startswith("no se ejecutó: " + SIN_SI)
+    assert registro.entradas[-1]["resultado"].startswith(EN_ESPERA)  # fase 5, A1
 
 
 @pytest.mark.parametrize("nombre", ["borrar", "ejecutar_comando", "listar_favoritos", "", None])
@@ -187,7 +189,11 @@ def test_el_mensaje_sin_si_reconduce_al_plan(carpetas, espias, demo):
     acciones = _acciones()
     acciones.nuevo_turno("abre la carpeta de demo")
     resultado = accion(acciones, "abrir_carpeta", {"ruta": demo})
-    assert resultado.texto == "no se ejecutó: " + SIN_SI
+    # Fase 5, A1: ya no se rechaza; queda en espera del Plan que genera la aplicación, con la
+    # ruta completa (SIN_SI se conserva para los resultados guardados).
+    assert resultado.texto.startswith(EN_ESPERA) and "no la repitas" in resultado.texto.lower()
+    assert "Plan (generado por la aplicación):" in resultado.texto
+    assert str(Path(demo).resolve()).replace("\\", "/") in resultado.texto
     assert SIN_SI.startswith("Primero muestra el Plan y espera el sí del usuario")
     assert espias["run"] == []
 
@@ -195,7 +201,9 @@ def test_el_mensaje_sin_si_reconduce_al_plan(carpetas, espias, demo):
 def test_el_prompt_pide_siempre_el_plan_con_un_ejemplo():
     assert ("Antes de toda acción de nivel 1 o más: Entendí y Plan, y espera el «sí» del "
             "usuario; en ese mensaje no llamas a ninguna.") in NORMAL
-    assert "Ejemplo: «abre Música» → Entendí, Plan" in NORMAL
+    # Fase 5, A6: el ejemplo, en dos turnos y para una orden completa de una sola acción.
+    assert "Ejemplo de dos turnos con una orden completa de una sola acción" in NORMAL
+    assert "«abre Música» → Entendí, Plan" in NORMAL
     assert "«sí» → llamas a ejecutar_accion y respondes con Resultado" in NORMAL
     # «llama a buscar» hacía que el modelo la llamara como herramienta.
     for texto in ("llama a buscar", "llama a ayuda", "llamar a buscar"):

@@ -219,16 +219,20 @@ def _rutas(busqueda, casa):
 
 
 def test_buscar_ordena_exacto_empieza_contiene_y_parecido(arbol):
+    """Desde la fase 5 (A4), con una coincidencia exacta los parecidos no se ofrecen; sin ella,
+    sí, después de los que empiezan por y los que contienen el nombre."""
     busqueda = buscar("tienda web", [arbol])
     assert _rutas(busqueda, arbol) == [
         "Documentos/Tienda Web.docx",        # nombre exacto (sin la extensión)
         "Proyectos/tienda-web",              # nombre exacto
         "Proyectos/tienda-web-vieja",        # empieza por
         "Proyectos/mi-tienda-web",           # contiene
-        "Proyectos/tiendas-wep",             # parecido (difflib)
     ]
-    assert [e.categoria for e in busqueda.resultados] == [0, 0, 1, 2, 3]
+    assert [e.categoria for e in busqueda.resultados] == [0, 0, 1, 2]
     assert busqueda.resultados[1].tipo == "carpeta" and busqueda.resultados[0].tipo == "archivo"
+    sin_exacto = buscar("tiendas web", [arbol / "Proyectos"], tipo="carpeta")
+    assert {e.categoria for e in sin_exacto.resultados} == {3}  # solo parecidos
+    assert "tiendas-wep" in _rutas(sin_exacto, arbol / "Proyectos")
 
 
 def test_buscar_no_entra_en_carpetas_protegidas_ni_pesadas(arbol):
@@ -250,7 +254,8 @@ def test_buscar_respeta_la_profundidad(arbol):
 def test_buscar_por_tipo(arbol):
     carpetas = buscar("tienda web", [arbol], tipo="carpeta").resultados
     archivos = buscar("tienda web", [arbol], tipo="archivo").resultados
-    assert {e.tipo for e in carpetas} == {"carpeta"} and len(carpetas) == 4
+    # Sin el parecido tiendas-wep: hay una carpeta con el nombre exacto (fase 5, A4).
+    assert {e.tipo for e in carpetas} == {"carpeta"} and len(carpetas) == 3
     assert [e.ruta.name for e in archivos] == ["Tienda Web.docx"]
 
 
@@ -467,7 +472,7 @@ def test_abrir_aplicacion_es_de_nivel_1_y_listar_de_nivel_0(menu, espias):
     acciones = Acciones(lambda m: "sí", menu=menu)
     acciones.nuevo_turno("abre la calculadora")
     sin_si = accion(acciones, "abrir_aplicacion", {"nombre": "calculadora"})
-    assert sin_si.es_error and "Primero muestra el Plan" in sin_si.texto
+    assert sin_si.plan_de_la_app and sin_si.texto.startswith("en espera")  # fase 5, A1
     listado = accion(acciones, "listar_aplicaciones", {"nombre": "visual"})
     assert not listado.es_error
     assert listado.texto == ("hecho: 2 aplicaciones del menú Inicio que coinciden con «visual»:\n"

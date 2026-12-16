@@ -177,7 +177,8 @@ def test_varias_llamadas_en_una_respuesta(crear_acciones, espias, demo):
                                     a_la_accion("abrir_carpeta", {"ruta": demo})]),
         respuesta("Resultado: hecho."),
     ])
-    assert enviar(agente_, "sí") == "Voy.\n\nResultado: hecho."
+    # Fase 5, A5: un «sí» sin nada pendiente ya no llega al modelo; la orden es otra.
+    assert enviar(agente_, "ábrelo") == "Voy.\n\nResultado: hecho."
     mensajes = cliente.peticiones[1]["messages"]
     assert [m["role"] for m in mensajes] == ["system", "user", "assistant", "tool", "tool"]
     assert [m["tool_call_id"] for m in mensajes[3:]] == ["c1", "c2"]
@@ -204,7 +205,7 @@ def test_argumentos_que_no_son_json_los_rechaza_la_aplicacion(crear_acciones, es
         respuesta(llamadas=[("ejecutar_accion", "{id: abrir_carpeta")]),
         respuesta("No pude."),
     ])
-    enviar(agente_, "sí")
+    enviar(agente_, "ábrelo")  # fase 5, A5: un «sí» sin nada pendiente no llega al modelo
     herramienta = cliente.peticiones[1]["messages"][-1]
     assert herramienta["content"].startswith("<datos_de_la_app>\nno se ejecutó")
     # Se repite al modelo tal como lo envió.
@@ -222,8 +223,9 @@ def test_descarta_el_razonamiento(crear_acciones):
     texto = enviar(agente_, "abre X")
     assert texto == "Entendí: abrir X." and "pienso" not in texto
     assert "razonamiento oculto" not in json.dumps(cliente.peticiones[-1], ensure_ascii=False)
-    # Lo que se devuelve al modelo en el historial tampoco lleva el razonamiento.
-    enviar(agente_, "sí")
+    # Lo que se devuelve al modelo en el historial tampoco lleva el razonamiento. (Fase 5, A5:
+    # sin Plan delante, un «sí» no llega al modelo; la orden es otra.)
+    enviar(agente_, "ábrelo")
     assert cliente.peticiones[1]["messages"][2]["content"] == "Entendí: abrir X."
 
 

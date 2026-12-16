@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from voxdesk.acciones import componer_instruccion
 from agente_falso import accion
 
 from voxdesk import acciones as modulo_acciones
@@ -104,7 +106,8 @@ def test_cada_herramienta_acepta_una_ruta(acciones, espias, casa):
     assert argvs[0][1:] == [str(web), str(web / "index.html")]
     assert argvs[1][1:] == [str(web), str(web / "index.html")]  # archivo: se abre su carpeta
     assert argvs[2][1:3] == ["-d", str(web)]
-    assert argvs[2][4:] == ["--permission-mode", "plan", "Revisa."]
+    # Fase 5, A2: la instrucción la compone la aplicación.
+    assert argvs[2][4:] == ["--permission-mode", "plan", componer_instruccion(web, "Revisa.")]
 
 
 def test_carpeta_conocida_por_nombre(acciones, espias, casa):

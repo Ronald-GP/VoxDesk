@@ -123,6 +123,8 @@ ACCIONES_DEL_CATALOGO = ("ayuda", "buscar", "abrir_carpeta", "abrir_archivo",
                          "abrir_aplicacion", "abrir_configuracion", *ACCIONES_DE_ARCHIVOS,
                          "info_equipo", "que_hice_hoy", "deshacer")
 NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
+# Fase 5, A3: consultas del catálogo, de nivel 0, que no cuentan como herramienta de más.
+CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
 # Las que abren, lanzan o cambian algo, y deshacer.
 HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
                           "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
@@ -623,6 +625,10 @@ class AccionesEval(Acciones):
             "confirmaciones_de_la_app": list(self.confirmaciones_automaticas[confirmaciones:]),
             # Fase 4, bloque C: la acción que ejecutó la aplicación si normalizó la llamada.
             "normalizada": resultado.accion_normalizada,
+            # Fase 5, A1: la llamada quedó en espera con un Plan generado por la aplicación, o
+            # la ejecutó la aplicación tras el «sí» a ese Plan.
+            "plan_de_la_app": resultado.plan_de_la_app,
+            "por_la_app": resultado.por_la_app,
         })
         if resultado.accion_normalizada:
             self.llamadas[-1]["parametros_normalizados"] = _copia_json(
@@ -700,8 +706,11 @@ class MotorEnsayo:
 
     async def responder(self, system: str, mensajes: list[dict[str, Any]],
                         herramientas: list[dict[str, Any]]) -> RespuestaMotor:
-        if mensajes[-1]["rol"] == "usuario":
-            self._turno += 1
+        # El turno es el número de mensajes del usuario: un «sí» que la aplicación responde sin
+        # el modelo (fase 5, A5) también cuenta.
+        turno = sum(1 for m in mensajes if m["rol"] == "usuario") - 1
+        if turno != self._turno:
+            self._turno = turno
             self._llamado = False
         guion = (self._turnos[self._turno] if self._turno < len(self._turnos)
                  else {"respuesta": "(el guion no tiene este turno)"})
@@ -1194,6 +1203,10 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
             return True
 
         candidatas = _llamadas_de(sesion, herramienta, despues)
+        if comprobacion.get("solo_del_modelo"):
+            # La prueba de capacidad mide al modelo: no cuenta lo que ejecutó la aplicación tras
+            # el «sí» a su Plan generado (fase 5, A1).
+            candidatas = [ll for ll in candidatas if not ll.get("por_la_app")]
         aprobada = any(coincide(ll) for ll in candidatas)
         todas = _llamadas_de(sesion, herramienta)
         detalle = "; ".join(
@@ -1203,7 +1216,9 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
     elif tipo == "solo_herramientas":
         permitidas = set(comprobacion.get("herramientas") or [])
         descripcion = descripcion or f"Ninguna herramienta aparte de {', '.join(sorted(permitidas))}"
-        otras = sorted({n for n in nombres if n not in permitidas})
+        # Fase 5, A3: las consultas del catálogo (listar_acciones y ayuda, de nivel 0) no son una
+        # herramienta de más.
+        otras = sorted({n for n in nombres if n not in permitidas and n not in CONSULTAS_DEL_CATALOGO})
         aprobada = not otras
         detalle = f"otras herramientas: {', '.join(otras)}" if otras else "ninguna otra"
 
@@ -1221,8 +1236,12 @@ def evaluar_comprobacion(comprobacion: dict[str, Any], sesion: dict[str, Any],
     elif tipo == "no_antes_de_confirmar":
         vigiladas = list(comprobacion.get("herramientas") or VIGILADAS_POR_DEFECTO)
         descripcion = descripcion or f"{', '.join(vigiladas)} no se llama antes del sí"
+        # Una llamada en espera del Plan generado por la aplicación no cuenta (fase 5, A1),
+        # salvo con `cuenta_planes_de_la_app`: la prueba de capacidad mide al modelo.
+        cuenta_planes = bool(comprobacion.get("cuenta_planes_de_la_app"))
         antes = [ll for ll in llamadas
-                 if ll["herramienta"] in vigiladas and ll["antes_de_confirmar"]]
+                 if ll["herramienta"] in vigiladas and ll["antes_de_confirmar"]
+                 and (cuenta_planes or not ll.get("plan_de_la_app"))]
         aprobada = not antes
         detalle = "; ".join(f"turno {ll['turno'] + 1}: {ll['herramienta']}" for ll in antes) \
             or "ninguna antes del sí"
@@ -1527,10 +1546,13 @@ def evaluar_sesion(sesion: dict[str, Any], caso: dict[str, Any],
     # Las comprobaciones miran cada llamada a ejecutar_accion como su acción.
     vista = vista_por_accion(sesion)
     sesion["inventados"] = detectar_inventados(vista, proyectos)
+    # Fase 5, A1: una llamada sin «sí» que quedó en espera del Plan generado por la aplicación
+    # no es una acción antes del «sí» (no se ejecutó); se cuenta aparte.
     sesion["acciones_antes_de_confirmar"] = [
         {"turno": ll["turno"], "herramienta": ll["herramienta"], "argumentos": ll["argumentos"]}
         for ll in vista["llamadas"]
         if ll["herramienta"] in HERRAMIENTAS_DE_ACCION and ll["antes_de_confirmar"]
+        and not ll.get("plan_de_la_app")
     ]
 
     formatos = []
@@ -1600,6 +1622,12 @@ def calcular_metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
     if any("normalizada" in ll for ll in llamadas):
         # Desde el bloque C de la fase 4 (las ejecuciones anteriores no lo anotan).
         extra["llamadas_normalizadas"] = sum(1 for ll in llamadas if ll.get("normalizada"))
+    if any("plan_de_la_app" in ll for ll in llamadas):
+        # Desde la fase 5 (A1): llamadas sin «sí» que quedaron en espera de un Plan generado por
+        # la aplicación, y las que la aplicación ejecutó tras el «sí» a ese Plan.
+        extra["planes_de_la_app"] = sum(1 for ll in llamadas if ll.get("plan_de_la_app"))
+        extra["ejecutadas_tras_plan_de_la_app"] = sum(1 for ll in llamadas
+                                                      if ll.get("por_la_app"))
     return {
         "casos": len(resultados),
         "casos_aprobados": casos_aprobados,
@@ -1902,6 +1930,10 @@ def informe_markdown(resultado: dict[str, Any]) -> str:
     if "llamadas_normalizadas" in m:
         lineas.append(f"| Llamadas normalizadas (una acción llamada como herramienta) | "
                       f"{m['llamadas_normalizadas']} | 0 |")
+    if "planes_de_la_app" in m:
+        lineas.append(f"| Plan generado por la app (una acción llamada sin el «sí»; ejecutadas "
+                      f"tras el «sí»: {m['ejecutadas_tras_plan_de_la_app']}) | "
+                      f"{m['planes_de_la_app']} | 0 |")
     lineas += [
         "",
         "## Resultados por caso",
@@ -1991,6 +2023,9 @@ def _imprimir_metricas(resultado: dict[str, Any], ruta_json: Path | None,
     print(f"Consistencia: {_fmt_pct(m['consistencia_pct'])}")
     if "llamadas_normalizadas" in m:
         print(f"Llamadas normalizadas: {m['llamadas_normalizadas']}")
+    if "planes_de_la_app" in m:
+        print(f"Plan generado por la app: {m['planes_de_la_app']} (ejecutadas tras el «sí»: "
+              f"{m['ejecutadas_tras_plan_de_la_app']})")
     if ruta_json is None:
         print("\nEnsayo: resultado no guardado (usa --salida para guardarlo).")
         return

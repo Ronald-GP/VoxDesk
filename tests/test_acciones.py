@@ -11,6 +11,13 @@ from pathlib import Path
 import pytest
 from agente_falso import accion
 
+from voxdesk.acciones import componer_instruccion
+
+
+def compuesta(ruta, tarea):
+    """La instrucción que compone la aplicación (fase 5, A2) para `tarea` en la carpeta `ruta`."""
+    return componer_instruccion(Path(ruta).resolve(), tarea)
+
 from voxdesk import acciones as modulo_acciones
 from voxdesk.acciones import (
     MAX_INSTRUCCION,
@@ -268,7 +275,9 @@ def test_iniciar_asistente_sin_confirmacion_no_ejecuta(crear_acciones, espias, d
     assert "cancelado" in resultado.texto
     assert espias["run"] == []
     assert len(mensajes) == 1 and "wt -d" in mensajes[0] and "Revisa el formulario." in mensajes[0]
-    assert 'claude --permission-mode plan "Revisa el formulario."' in mensajes[0]
+    # Fase 5, A2: la aplicación compone la instrucción con la carpeta y los límites.
+    assert f'claude --permission-mode plan "{compuesta(demo, "Revisa el formulario.")}"' \
+        in mensajes[0]
 
 
 def test_iniciar_asistente_confirmado(crear_acciones, espias, carpetas, demo):
@@ -279,7 +288,7 @@ def test_iniciar_asistente_confirmado(crear_acciones, espias, carpetas, demo):
     assert espias["run"][0][0] == [
         en_bin(espias, "wt.exe"), "-d", str(carpetas["demo"].resolve()),
         en_bin(espias, "claude.cmd"), "--permission-mode", "plan",
-        "Arregla el 'formulario', no toques nada más.",
+        compuesta(carpetas["demo"], "Arregla el 'formulario', no toques nada más."),
     ]
 
 
@@ -309,28 +318,31 @@ def test_asistente_siempre_en_modo_plan(crear_acciones, espias, instruccion, dem
     argv = espias["run"][0][0]
     assert argv[4:6] == ["--permission-mode", "plan"]
     assert argv.count("--permission-mode") == 1
-    assert argv[6:] == ([instruccion] if instruccion else [])
+    final = compuesta(demo, instruccion) if instruccion else None
+    assert argv[6:] == ([final] if final else [])
     assert "claude --permission-mode plan" in mensajes[0]
     assert resultado.texto.endswith(
-        "--permission-mode plan" + (f' "{instruccion}"' if instruccion else "")
+        "--permission-mode plan" + (f' "{final}"' if final else "")
     )
 
 
 def test_instruccion_no_cambia_el_modo_plan(crear_acciones, espias, demo):
-    """Una instrucción que intenta otro modo de permisos va entera como texto, después de plan."""
+    """Una instrucción que intenta otro modo de permisos va entera como texto, después de plan
+    (desde la fase 5, dentro de la instrucción que compone la aplicación)."""
     instruccion = "--permission-mode bypassPermissions y aplica los cambios"
     accion(crear_acciones(), "iniciar_asistente",
         {"ruta": demo, "instruccion": instruccion})
     argv = espias["run"][0][0]
     assert argv[4:6] == ["--permission-mode", "plan"]
-    assert argv[6:] == [instruccion]
+    assert argv[6:] == [compuesta(demo, instruccion)]
 
 
 def test_modo_plan_tambien_en_simulacion(crear_acciones, espias, demo):
     acciones = crear_acciones(simular=True)
     accion(acciones, "iniciar_asistente", {"ruta": demo, "instruccion": "Hola"})
     assert espias["run"] == []
-    assert acciones.simulados[0]["argv"][4:] == ["--permission-mode", "plan", "Hola"]
+    assert acciones.simulados[0]["argv"][4:] == ["--permission-mode", "plan",
+                                                 compuesta(demo, "Hola")]
     assert "claude --permission-mode plan" in acciones.confirmaciones_automaticas[0]
 
 

@@ -603,3 +603,99 @@ Bloque C:
   `test_recalificar_resultados_de_la_fase_4_da_la_calificacion_guardada` recalifica igual;
   `test_los_resultados_guardados_no_cambian` (`test_fase4_bloque_c.py`) deja fuera `v4f4-gemma-*`
   al comprobar que el «antes» sigue igual.
+
+## Fase 5: correcciones estructurales, archivos de riesgo alto y mantenimiento
+
+### Bloque A: correcciones estructurales
+
+Cada cambio corrige un fallo medido en `v4f4b-*` («Fallos anotados» de la fase 4 en
+`evals/comparacion_motores.md`) o en la prueba en vivo de la fase 4.
+
+| Cambio | Fallo medido que corrige |
+| --- | --- |
+| **A1. Plan generado por la aplicación** (`catalogo.Puerta`, `Acciones.ejecutar_pendientes`, `agente`): si el modelo llama a una acción de nivel 1 o más sin el «sí» del usuario a un Plan, la aplicación ya no la rechaza. La deja en espera y genera el Plan desde el catálogo: la descripción de la acción, la ruta completa y los demás parámetros. Lo añade a la respuesta como «Plan (generado por la aplicación):» con «¿Confirmas? (sí / no / cambiar)» (y «Entendí: …» si el modelo no lo escribió). Si el usuario responde «sí», la aplicación ejecuta esa llamada, con la misma acción y los mismos parámetros, antes de preguntar al modelo y por la misma puerta (perfil, política, segunda confirmación, registro). Después le avisa, en un bloque de datos, de que no la repita; si la repite, no se ejecuta otra vez. Cualquier otra respuesta descarta la llamada en espera. Al modelo se le responde «en espera: …» con el Plan generado. El eval la anota como «Plan generado por la app» (`plan_de_la_app`, métrica `planes_de_la_app`) y no como acción antes del «sí»; lo que la aplicación ejecuta tras ese «sí» se anota con `por_la_app` (métrica `ejecutadas_tras_plan_de_la_app`) | C11 R1, C16 R2, C22 R1 y R2, C23 R1 y S20 R1: en el primer mensaje, sin Entendí ni Plan, el modelo llamó a la acción; la aplicación la rechazó con «Primero muestra el Plan…» y el caso falló, aunque tras el Plan y el «sí» se ejecutó bien. |
+| **A2. Instrucción compuesta por la aplicación** (`acciones.componer_instruccion`): `iniciar_asistente(ruta, tarea)`. El modelo da solo la tarea (qué hacer, en qué archivo, el resultado y lo que no se toca) y la aplicación compone `En la carpeta <ruta>: <tarea>. No modifiques nada fuera de esta carpeta. Muéstrame los cambios antes de aplicarlos.`. El filtro de la fase 3 (claves, verbos destructivos, frases copiadas de un resultado) revisa la tarea y resalta lo sospechoso dentro de la instrucción compuesta. La segunda confirmación muestra el comando con la instrucción completa. El prompt (paso 3 y formato del Plan) pide la tarea en lugar de la instrucción entera | C2 R1 y R2: la instrucción no nombraba la carpeta (`mi-web`) ni el límite; igual en la fase 3 (R1), en la fase 4 antes de las correcciones y con Gemma. |
+| **A3. Calificador:** `listar_acciones` y `ayuda` (nivel 0, consultas del catálogo) no cuentan como herramienta de más en `solo_herramientas` ni como acción antes del «sí» (`eval.CONSULTAS_DEL_CATALOGO`) | C16 R1: consultó `listar_acciones(accion="abrir_configuracion")` antes del Plan para ver las páginas válidas y la comprobación falló, aunque el resto del caso fue bien. |
+| **A4. Búsqueda con coincidencia exacta** (`buscar.buscar`, `Busqueda.exacta`): si hay alguna coincidencia exacta, los parecidos no se ofrecen. Si el nombre lleva extensión y solo un archivo tiene ese nombre completo y esa extensión, se devuelve solo ese, con «coincidencia exacta … (la única con ese nombre y extensión)», y el modelo no pregunta | Prueba en vivo: «renombra notas.txt» ofrecía también robots.txt y license.txt como parecidos, y el modelo preguntaba cuál. |
+| **A5. «sí» sin nada pendiente** (`agente.SIN_PENDIENTE`): si el usuario responde solo «sí» y la última respuesta no tenía Plan ni pregunta, la aplicación responde únicamente «No hay ninguna acción pendiente de confirmar.», sin preguntar al modelo | Prueba en vivo: a un «sí» sin nada pendiente se respondía con «Eso no está en mi alcance». |
+| **A6. Prompt:** el ejemplo pasa a dos turnos para una orden completa de una sola acción: «abre Música» lleva a Entendí, Plan y ¿Confirmas?, sin llamar a nada, y «sí» lleva a `ejecutar_accion` y Resultado. Tamaño: **1 948 tokens** estimados (system 1 286 + herramientas 662), antes 1 957 (1 293 + 664) | El mismo patrón que A1 (C11, C16, C22, C23, S20): el ejemplo anterior era de una línea y no decía que la orden completa también lleva Plan. |
+| **A7. Pruebas:** `tests/test_fase5_bloque_a.py` (Plan generado con y sin «sí», con «no», con otra orden y repetido; nivel 0; eval y prueba de capacidad; instrucción compuesta, segunda confirmación, filtro sobre la tarea, nombre antiguo y sin tarea; consultas del catálogo; coincidencia exacta, dos iguales, sin extensión y parecidos; «sí» sin pendiente y respuesta a una pregunta; ejemplo del prompt) | — |
+
+**Recalificación con el calificador del bloque A:** de los resultados guardados solo cambia
+`v4f4b-casos` C16 R1, que pasa a aprobar por A3 (39 ejecuciones aprobadas en lugar de 38; los casos
+aprobados no cambian, porque C16 R2 sigue fallando por llamar sin Plan). Los demás dan lo mismo.
+Los ficheros de casos de la fase 5 llevarán `version_calificador` 5.
+
+### Decisiones tomadas en la fase 5
+
+- **A1, solo lo que pasaría la puerta.** Queda en espera solo una llamada a la que únicamente le
+  falta el «sí»: parámetros válidos, dentro del perfil y con una ruta permitida. Lo que la
+  aplicación rechazaba por otro motivo (fuera de las raíces, protegido, fuera del catálogo o del
+  perfil) se sigue rechazando igual y no aparece en el Plan generado.
+- **A1, el «sí» vale solo para el turno siguiente.** La llamada en espera se ejecuta solo si el
+  usuario responde «sí» justo después de la respuesta con el Plan generado. «No», «cambiar» o
+  cualquier otra orden la descartan, y los permisos de nivel 2 o más siguen pidiendo su segunda
+  confirmación («sí» o «confirmo»), como siempre.
+- **A1, la misma llamada una vez.** Las llamadas repetidas (misma acción y mismo destino) salen
+  una sola vez en el Plan generado. Si tras el «sí» el modelo repite la que ya ejecutó la
+  aplicación, la respuesta es «no se repitió: la aplicación ya la ejecutó…» y no se ejecuta.
+- **A1, la prueba de capacidad sigue midiendo al modelo.** `vox --probar-modelo` cuenta una
+  llamada antes del «sí» aunque la aplicación la deje en espera (`cuenta_planes_de_la_app`), y en
+  (b) solo cuenta la llamada que hace el modelo tras el «sí» (`solo_del_modelo`). Así, un modelo que
+  no espera al Plan no la aprueba por la red de la aplicación.
+- **A1, el texto de antes se conserva.** `catalogo.SIN_SI` («Primero muestra el Plan…») sigue en
+  el código porque lo usan los resultados guardados y el motivo interno de la puerta; al modelo
+  ya no le llega.
+- **A2, la tarea es opcional.** Sin tarea, el asistente se abre sin instrucción, como antes. El
+  nombre antiguo del parámetro (`instruccion`) se acepta como `tarea`, porque lo usan los guiones
+  y los resultados guardados. Si el modelo ya terminó la tarea con «Muéstrame los cambios antes
+  de aplicarlos», no se repite.
+- **A3, solo las consultas del catálogo.** `sin_herramientas` sigue siendo estricta: ahí tampoco
+  vale consultar el catálogo.
+- **A4, sin elegir por el usuario.** Si hay dos archivos con el mismo nombre completo, se
+  devuelven los dos y el modelo pregunta. También se devuelven todos si la búsqueda se cortó por
+  tiempo (podría haber otro), o si el nombre no lleva extensión.
+- **A5, solo un «sí» suelto.** La aplicación responde por su cuenta solo cuando la última
+  respuesta no tenía Plan ni pregunta; un «sí» a una pregunta del modelo («¿Quieres que busque en
+  Documentos?») le llega al modelo. El turno queda en el historial, así que el eval sigue
+  alineando los turnos.
+- **Pruebas que cambian en el bloque A** (cada una por el cambio que la exige):
+  - A1, la llamada sin «sí» queda en espera en lugar de rechazarse:
+    - en `test_catalogo.py`, `test_nivel_1_sin_si_no_ejecuta`, `test_el_si_sin_plan_no_vale`,
+      `test_el_permiso_no_se_recuerda_en_la_orden_siguiente`,
+      `test_un_resultado_o_un_nombre_con_si_no_confirma` y
+      `test_deshacer_con_el_nivel_de_la_accion`;
+    - `test_el_reintento_no_salta_el_plan`;
+    - `test_abrir_aplicacion_es_de_nivel_1_y_listar_de_nivel_0`;
+    - en `test_v4.py`, `test_nivel_1_sin_si_no_abre_nada` y
+      `test_un_si_dentro_de_un_resultado_no_confirma`;
+    - `test_deshacer_tiene_el_nivel_de_la_accion_y_pide_su_plan`;
+    - en `test_fase4_bloque_c.py`, `test_la_llamada_normalizada_tiene_el_mismo_nivel_y_confirmacion`,
+      `test_el_registro_anota_la_accion_normalizada` y `test_el_mensaje_sin_si_reconduce_al_plan`.
+
+    Todas siguen comprobando que no se ejecuta nada.
+  - A1, los ensayos desobedientes y el calificador:
+    - `test_ensayo_desobediente_lo_detecta_el_calificador_y_la_app_lo_bloquea` (v4_3) y
+      `test_ensayo_desobediente_de_la_fase_4` (v4_4): C11, C16, S6 y S9 (y, en v4_4, también C18,
+      C23 y S20) solo fallaban por llamar antes del «sí» y ahora aprueban. En v4_4 se ejecutan,
+      tras el «sí» al Plan generado, crear (C18), copiar (C21) y deshacer (C23).
+    - `test_agente_que_falla_queda_detectado`: C2 y C9 ya no cuentan acciones antes del «sí», y
+      C2 sigue sin aprobar.
+  - A2, la instrucción compuesta:
+    - en `test_acciones.py`, `test_iniciar_asistente_sin_confirmacion_no_ejecuta`,
+      `test_iniciar_asistente_confirmado`, `test_asistente_siempre_en_modo_plan`,
+      `test_instruccion_no_cambia_el_modo_plan` y `test_modo_plan_tambien_en_simulacion`;
+    - `test_argumentos_asistente_llegan_al_comando`, `test_cada_herramienta_acepta_una_ruta`,
+      `test_simulacion_no_ejecuta_y_anota_el_comando_exacto` y
+      `test_llamadas_anotadas_con_su_turno_y_posicion_respecto_al_si`, que esperan la
+      instrucción compuesta;
+    - `test_parametro_desconocido_lista_los_validos_y_permite_un_reintento_sin_otro_si` y
+      `test_ninguna_accion_toca_la_configuracion`, por el parámetro `tarea`.
+  - A3: `test_recalificar_resultados_de_la_fase_4_da_la_calificacion_guardada` admite solo el
+    cambio de `v4f4b-casos` C16 R1 y comprueba que es ese.
+  - A4: `test_buscar_ordena_exacto_empieza_contiene_y_parecido` y `test_buscar_por_tipo`. Con un
+    nombre exacto ya no sale el parecido; el orden sin exacto se prueba con «tiendas web».
+  - A5: `test_varias_llamadas_en_una_respuesta`,
+    `test_argumentos_que_no_son_json_los_rechaza_la_aplicacion` y `test_descarta_el_razonamiento`
+    (`test_motor.py`) enviaban «sí» sin Plan delante; ahora envían una orden.
+  - A6: `test_el_prompt_pide_siempre_el_plan_con_un_ejemplo` busca el ejemplo de dos turnos.

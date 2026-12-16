@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 
 import pytest
+
+from voxdesk.acciones import componer_instruccion
 from agente_falso import accion
 
 
@@ -39,7 +41,9 @@ def test_simulacion_no_ejecuta_y_anota_el_comando_exacto(crear_acciones, espias,
         None,  # abrir_archivo no lanza un programa: os.startfile
         [en_bin(espias, "code.cmd"), raiz, str(Path(raiz) / "sub" / "notas.txt")],
         [en_bin(espias, "wt.exe"), "-d", raiz, en_bin(espias, "claude.cmd"),
-         "--permission-mode", "plan", "Arregla el 'formulario', no toques y nada más."],
+         "--permission-mode", "plan",
+         # Fase 5, A2: la instrucción la compone la aplicación.
+         componer_instruccion(Path(raiz), "Arregla el 'formulario', no toques y nada más.")],
     ]
     assert acciones.simulados[1]["comando"] == (
         f'abrir "{Path(raiz) / "index.html"}" con su programa predeterminado'
