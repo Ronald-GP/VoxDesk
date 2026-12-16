@@ -66,6 +66,13 @@ def raices_de_prueba(monkeypatch, tmp_path):
         raise AssertionError("las pruebas no tocan la Papelera de reciclaje real")
     for nombre in ("_shfileop_enviar", "_shquery_contenido", "_shempty_vaciar"):
         monkeypatch.setattr(modulo_papelera, nombre, papelera_prohibida)
+    # Ni el mantenimiento real (fase 5): la carpeta de temporales del sistema (la de las pruebas
+    # está dentro de ella), la elevación de Windows ni la cuenta atrás de la consola. Las pruebas
+    # de mantenimiento pasan su carpeta de temporales y su cuenta atrás.
+    def mantenimiento_prohibido(*args, **kwargs):
+        raise AssertionError("las pruebas no usan %TEMP%, la elevación ni la cuenta atrás reales")
+    for nombre in ("temporales_del_sistema", "_lanzar_elevado", "cuenta_atras_en_consola"):
+        monkeypatch.setattr(modulo_acciones, nombre, mantenimiento_prohibido)
     return raices
 
 

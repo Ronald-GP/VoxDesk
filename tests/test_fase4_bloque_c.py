@@ -143,9 +143,12 @@ def test_herramientas_compactas(crear_acciones):
     assert esquema["required"] == ["accion"]
     assert esquema["properties"]["accion"]["enum"] == acciones.catalogo.ids()
     assert esquema["properties"]["parametros"] == {"type": "object"}
-    # Una línea por acción, con los nombres de sus parámetros y su nivel.
+    # Una línea por acción, con los nombres de sus parámetros y su nivel. Desde la fase 5, las
+    # que el perfil no permite van juntas, solo por su id, en una última línea.
     lineas = ejecutar["description"].splitlines()
-    assert len(lineas) == 1 + len(acciones.catalogo.ids())
+    activas = [a for a in acciones.catalogo if a.nivel <= acciones.puerta.nivel_maximo]
+    assert len(lineas) == 1 + len(activas) + 1
+    assert lineas[-1].startswith("- Desactivadas en tu perfil (no se pueden usar): editar_texto, ")
     assert any(l.startswith("- buscar(nombre, tipo?, dentro_de?) [0]: ") for l in lineas)
     assert "- mover(origen, destino_carpeta) [2]: Mueve un archivo o carpeta." in lineas
     assert any(l.startswith("- deshacer() [el de la acción]") for l in lineas)

@@ -434,8 +434,14 @@ def test_sin_rutas_fijas_de_este_equipo():
         for candidato in modulo_acciones.candidatos_de_comando(valor, asistente=True):
             assert not os.path.isabs(candidato) or candidato.startswith("%")
             assert candidato.startswith(("%APPDATA%", "%USERPROFILE%")) or "\\" not in candidato
-    # Sin entradas fijas para el editor ni el asistente: salen de config.toml.
-    assert set(modulo_acciones.EJECUTABLES) == {"explorer", "wt"}
+    # Sin entradas fijas para el editor ni el asistente: salen de config.toml. Desde la fase 5,
+    # los programas de mantenimiento, siempre de System32 (%SystemRoot%, no una ruta de este
+    # equipo).
+    mantenimiento = {"ipconfig", "rundll32", "wsreset", "shutdown", "cmd"}
+    assert set(modulo_acciones.EJECUTABLES) == {"explorer", "wt"} | mantenimiento
+    for programa in mantenimiento:
+        [candidato] = modulo_acciones.EJECUTABLES[programa]
+        assert candidato.startswith("%SystemRoot%\\System32\\")
     # Solo el formato genérico C:/Users/<usuario>/... de las descripciones de las herramientas.
     for modulo in (modulo_acciones, modulo_config):
         fuente = Path(modulo.__file__).read_text(encoding="utf-8")

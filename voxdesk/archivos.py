@@ -551,3 +551,117 @@ def planear_ordenar(carpeta: Path, criterio: str, en_uso: EnUso) -> PlanOrdenar:
         ocupados.add(final.casefold())
         plan.movimientos.append(Movimiento(ruta, plan.carpeta / sub / final))
     return plan
+
+
+# ---------------------------------------------------------------- temporales (fase 5)
+
+# limpiar_temporales: los archivos modificados hace menos de esto se saltan (pueden estar en uso
+# por un programa que los dejó abiertos sin bloquearlos, o por una instalación en marcha).
+RECIENTES_S = 24 * 3600
+TIEMPO_LIMPIEZA_S = 10.0
+_PUNTO_DE_REANALISIS = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: enlaces, uniones y similares
+
+
+@dataclass
+class PlanLimpieza:
+    """Lo que borraría limpiar_temporales dentro de `raiz` (sin haber borrado nada)."""
+
+    raiz: Path
+    archivos: list[tuple[Path, int, tuple | None]] = field(default_factory=list)  # ruta, tamaño
+    en_uso: list[Path] = field(default_factory=list)
+    recientes: int = 0
+    enlaces: int = 0
+    completa: bool = True
+
+    @property
+    def bytes_(self) -> int:
+        return sum(tamano for _, tamano, _ in self.archivos)
+
+
+def _es_punto_de_reanalisis(entrada: os.DirEntry) -> bool:
+    try:
+        if entrada.is_symlink() or getattr(entrada, "is_junction", lambda: False)():
+            return True
+        info = entrada.stat(follow_symlinks=False)
+    except OSError:
+        return True
+    return bool(_atributos(info) & _PUNTO_DE_REANALISIS)
+
+
+def _dentro_de_la_raiz(ruta: Path, raiz: Path) -> bool:
+    r, base = os.path.normcase(os.path.abspath(ruta)), os.path.normcase(os.path.abspath(raiz))
+    try:
+        return os.path.commonpath([r, base]) == base and r != base
+    except ValueError:
+        return False
+
+
+def planear_limpieza(raiz: Path, en_uso: EnUso, ahora: float | None = None,
+                     tiempo_maximo: float = TIEMPO_LIMPIEZA_S) -> PlanLimpieza:
+    """Recorre `raiz` (sin seguir enlaces ni uniones, que se saltan enteros) y anota los archivos
+    que se pueden borrar: no están en uso, no se modificaron en las últimas 24 h y no son
+    enlaces. No borra nada."""
+    ahora = time.time() if ahora is None else ahora
+    plan = PlanLimpieza(Path(raiz))
+    limite = time.monotonic() + tiempo_maximo
+    pendientes = [Path(raiz)]
+    while pendientes:
+        carpeta = pendientes.pop()
+        try:
+            entradas = list(os.scandir(carpeta))
+        except OSError:
+            continue
+        for entrada in entradas:
+            if time.monotonic() > limite:
+                plan.completa = False
+                return plan
+            ruta = Path(entrada.path)
+            if not _dentro_de_la_raiz(ruta, raiz) or _es_punto_de_reanalisis(entrada):
+                plan.enlaces += 1
+                continue
+            try:
+                if entrada.is_dir(follow_symlinks=False):
+                    pendientes.append(ruta)
+                    continue
+                info = entrada.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if ahora - info.st_mtime < RECIENTES_S:
+                plan.recientes += 1
+            elif en_uso(ruta):
+                plan.en_uso.append(ruta)
+            else:
+                plan.archivos.append((ruta, info.st_size, huella(ruta)))
+    return plan
+
+
+def limpiar_temporales(plan: PlanLimpieza) -> tuple[int, int, list[Path]]:
+    """Borra los archivos del plan que siguen igual que en la vista previa (misma huella) y
+    dentro de su raíz; después, las carpetas que quedaron vacías dentro de ella (nunca la raíz).
+    Un archivo que Windows no deja borrar (en uso) se salta. Devuelve (borrados, bytes, en uso)."""
+    borrados, octetos, en_uso = 0, 0, []
+    carpetas: set[Path] = set()
+    for ruta, tamano, antes in plan.archivos:
+        if not _dentro_de_la_raiz(ruta, plan.raiz) or es_enlace(ruta) or huella(ruta) != antes:
+            continue
+        try:
+            os.unlink(ruta)
+        except PermissionError:
+            en_uso.append(ruta)
+            continue
+        except FileNotFoundError:
+            continue
+        borrados += 1
+        octetos += tamano
+        carpeta = ruta.parent
+        while _dentro_de_la_raiz(carpeta, plan.raiz):
+            carpetas.add(carpeta)
+            carpeta = carpeta.parent
+    for carpeta in sorted(carpetas, key=lambda c: len(c.parts), reverse=True):
+        if es_enlace(carpeta):
+            continue
+        try:
+            os.rmdir(carpeta)  # solo si está vacía
+        except OSError:
+            pass
+    return borrados, octetos, en_uso

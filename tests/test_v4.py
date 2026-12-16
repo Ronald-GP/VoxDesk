@@ -50,6 +50,8 @@ IDS_V4 = ["ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_e
           "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
           "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar", "ordenar",
           "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera",  # fase 5
+          "cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales", "cache_store",
+          "apagar", "reiniciar", "sfc_scannow", "dism_restaurar",
           "que_hice_hoy", "deshacer"]
 PLAN_DEMO = ('Entendí: abrir la carpeta de Proyecto demo.\n\nPlan:\n1. Abrir la carpeta → "{ruta}"'
              "\n\n¿Confirmas? (sí / no / cambiar)")
@@ -77,7 +79,11 @@ def test_catalogo_de_la_app_y_sus_niveles(crear_acciones):
                        "copiar": 2, "ordenar": 2,
                        "info_equipo": 0, "que_hice_hoy": 0, "deshacer": 0,
                        # Fase 5: archivos de riesgo alto, con vista previa y «confirmo».
-                       "editar_texto": 3, "enviar_a_papelera": 3, "vaciar_papelera": 3}
+                       "editar_texto": 3, "enviar_a_papelera": 3, "vaciar_papelera": 3,
+                       # Fase 5: mantenimiento; el nivel 4, solo con el perfil admin.
+                       "cache_dns": 2, "bloquear_pantalla": 2, "suspender": 2,
+                       "limpiar_temporales": 3, "cache_store": 3, "apagar": 3, "reiniciar": 3,
+                       "sfc_scannow": 4, "dism_restaurar": 4}
 
 
 def test_ninguna_accion_toca_la_configuracion(crear_acciones):

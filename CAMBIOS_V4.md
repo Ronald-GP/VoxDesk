@@ -709,6 +709,55 @@ de la Papelera real si una prueba las llamara.
 - solo `papelera.py` llama a la Papelera de Windows, y siempre con «permitir deshacer»; la
   Papelera real con un disco que no es local o sin confirmar el envío; el ejecutor del eval.
 
+### Bloque C: mantenimiento
+
+Cada acción es un programa de `System32` (por `%SystemRoot%`, nunca uno del PATH con el mismo
+nombre) con argumentos fijos, o una operación en Python. Ninguna tiene parámetros: ningún texto
+del modelo entra en el comando. El registro guarda el comando y el resultado.
+
+| Cambio | Fallo o carencia que corrige |
+| --- | --- |
+| **C1. Nivel 2** (Plan, «sí» y la segunda confirmación con el comando exacto): `cache_dns` (`ipconfig /flushdns`), `bloquear_pantalla` (`rundll32 user32.dll,LockWorkStation`) y `suspender` (`rundll32 powrprof.dll,SetSuspendState 0,1,0`) | Hoja de ruta, fase 5: VOX Desk no hacía ningún mantenimiento del equipo. |
+| **C2. Nivel 3** (vista previa y «confirmo»): `limpiar_temporales`, `cache_store` (`WSReset.exe`), `apagar` y `reiniciar` (`shutdown /s` o `/r /t 0`, tras una cuenta atrás visible de 30 s que se cancela con cualquier tecla) | Hoja de ruta, fase 5. |
+| **C3. Nivel 4**, solo con el perfil `admin`: `sfc_scannow` y `dism_restaurar`. Con la elevación de Windows (`ShellExecuteW` con «runas»), en una consola visible que muestra la salida y se queda abierta (`cmd /k`), nunca en segundo plano. Con cualquier otro perfil, la acción responde que está desactivada y cómo se activa (escribiendo `perfil = "admin"` a mano en `config.toml`) | Hoja de ruta, fase 5: el nivel 4 era solo el marco. |
+| **C4. Comandos fijos y registro:** `MANTENIMIENTO` y `ELEVADOS` son constantes; el registro de acciones guarda, además del resultado, el comando exacto que se preparó (`comando`, en todas las acciones) | Encargo de la fase 5: lo que cambia el equipo tiene que quedar anotado con su comando. |
+| **El Plan tiene que nombrar la acción** (`NOMBRES_EN_EL_PLAN`): sin parámetros, una acción no tiene ruta que comprobar; el «sí» solo vale si el Plan confirmado la nombraba («dns», «apagar», «temporales»…). La descripción de cada una la nombra, así que el Plan que genera la aplicación (A1) también | Prueba nueva: un «sí» a «Abrir la carpeta Música» habría valido para `apagar` en el mismo turno (la segunda confirmación lo habría parado, pero el Plan no lo decía). |
+| **`aparece_en` admite un punto de final de frase**: «Vaciar la caché DNS.» nombra «dns» y «… → C:/a/web.» nombra `C:/a/web`, pero `C:/a/web.txt` sigue sin nombrarla | Prueba nueva: el punto final hacía que un Plan correcto no valiera. |
+| **Herramientas compactas:** las acciones que el perfil no permite van juntas, solo por su id, en una última línea («Desactivadas en tu perfil (no se pueden usar): …»); su descripción sigue en `listar_acciones` y en `ayuda` | Con las doce acciones nuevas, el prompt con el perfil `estandar` llegaba a 2 319 tokens (más que el límite de D1). |
+| **C5. Pruebas:** `tests/test_fase5_bloque_c.py`, 63 | — |
+
+**C2, `limpiar_temporales`:**
+
+- Solo la carpeta de temporales del usuario, resuelta por la aplicación (`temporales_del_sistema`):
+  `%TEMP%`, y solo si es una carpeta llamada Temp o Tmp dentro de la carpeta personal. Si no, no
+  limpia nada.
+- La vista previa da cuántos archivos y cuánto ocupan, y cuántos se saltan: en uso, de las
+  últimas 24 horas y enlaces. Antes de «confirmo» avisa de que no se puede deshacer.
+- Borra en Python (`archivos.limpiar_temporales`), nunca con `del` ni `rmdir`. Solo borra los
+  archivos de la vista previa que siguen igual (tamaño y fecha) y siguen dentro de la carpeta, y
+  después las carpetas que quedaron vacías (nunca la de temporales). No sigue enlaces ni
+  uniones.
+- Los archivos que Windows no deja borrar (en uso) se saltan y se listan al final.
+
+**C2, apagar y reiniciar:** la vista previa lista los programas con ventanas abiertas
+(`tasklist /v`, los títulos de sus ventanas), o dice que no pudo saberlo. Tras «confirmo» empieza
+la cuenta atrás. Una tecla cancela y no se hace nada; si llega a cero, se ejecuta `shutdown`.
+
+**C5, pruebas:**
+
+- el comando fijo de cada acción de nivel 2 y su cancelación con «no»; ninguna acción admite
+  parámetros; el Plan tiene que nombrar la acción, y el que genera la aplicación la nombra;
+- temporales: la vista previa, el borrado solo de lo previsto, los archivos en uso simulados y los
+  que Windows no deja borrar, los enlaces, y qué `%TEMP%` acepta la aplicación;
+- la caché de la Store; apagar y reiniciar con la cuenta atrás simulada (completa y cancelada),
+  sin «confirmo», y sin saber qué ventanas hay; la cuenta atrás real sin consola; las ventanas
+  desde tasklist;
+- el nivel 4 desactivado con los perfiles lectura, estandar y completo, y con `admin` con la
+  elevación simulada (lanzado y cancelado en la ventana de UAC); la elevación solo en una
+  función y con comandos fijos;
+- ningún comando borra con un programa; el registro con el comando;
+- el ejecutor del eval, que limpia sus temporales simulados y nunca apaga ni bloquea nada.
+
 ### Decisiones tomadas en la fase 5
 
 **Bloque A:**
@@ -825,3 +874,34 @@ de la Papelera real si una prueba las llamara.
   - las dos de tamaño del prompt.
 
   Todas por las acciones o la sección nuevas.
+
+**Bloque C:**
+
+- **Suspender con `rundll32`.** Es un comando fijo con argumentos, como pide el encargo. Si la
+  hibernación está activada, Windows puede hibernar en lugar de suspender; las dos conservan la
+  sesión. Llamar a la función de Windows directamente no sería un comando con argumentos.
+- **Temporales de las últimas 24 horas, no.** El encargo pide saltar los archivos en uso. Por
+  prudencia, también se saltan los modificados en las últimas 24 horas: una instalación o una
+  descarga en marcha puede tenerlos abiertos sin bloquearlos.
+- **Temporales: solo lo de la vista previa.** Lo que aparece después de confirmar, o cambia, no
+  se borra. Los enlaces y las uniones se saltan enteros: no se sigue ninguno.
+- **Temporales: sin Papelera.** El encargo pide borrarlos en Python; la vista previa avisa de que
+  no se puede deshacer.
+- **Cuenta atrás sin consola.** Si VOX Desk no tiene una consola de Windows donde se pueda pulsar
+  una tecla, la cuenta atrás no se puede cancelar, así que se cancela ella: en la duda, no se
+  apaga.
+- **Programas abiertos, aproximado.** Windows no dice qué documentos tienen cambios sin guardar;
+  la vista previa lista los programas con ventana (sin el Explorador ni las consolas) y pide
+  guardar antes.
+- **Nivel 4 sin esperar.** sfc y DISM tardan de 5 a 30 minutos: VOX Desk los lanza en su consola
+  elevada y responde «lanzado»; el resultado se lee en esa ventana. Si el usuario cancela la
+  ventana de UAC, responde que no se ejecutó.
+- **Pruebas que cambian en el bloque C:**
+  - las listas del catálogo y del calificador (`eval.ACCIONES_DE_MANTENIMIENTO`);
+  - `test_codigo_fuente_sin_shell_ni_borrado`: `limpiar_temporales` se suma a las funciones de
+    `archivos.py` que borran (solo lo de la vista previa y dentro de la carpeta de temporales);
+  - `test_consultar_solo_con_comandos_fijos`: `equipo.py` también consulta `TASKLIST_VENTANAS`;
+  - `test_sin_rutas_fijas_de_este_equipo`: los programas de mantenimiento, siempre en
+    `%SystemRoot%\System32`;
+  - `test_herramientas_generadas_desde_el_catalogo` y `test_herramientas_compactas`: las
+    desactivadas, juntas en la última línea.

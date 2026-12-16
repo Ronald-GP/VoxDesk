@@ -25,7 +25,8 @@ Toda ejecución pasa por `Puerta.ejecutar`, en este orden:
    - 2: lo de 1 y, además, una confirmación de la aplicación con el comando exacto (o, si
      la acción la da, su vista previa: origen y destino de cada archivo);
    - 3: lo de 1, una vista previa y la palabra exacta «confirmo» escrita por teclado;
-   - 4: lo de 3 y la elevación de Windows (UAC). Por ahora solo el marco: no hay acciones.
+   - 4: lo de 3 y la elevación de Windows (UAC): sfc_scannow y dism_restaurar (fase 5),
+     solo con el perfil admin.
    Sin ese «sí» (el modelo llamó a la acción sin mostrar antes su Plan), la puerta no la
    rechaza: la deja en espera (`Pendiente`) y genera el Plan desde el catálogo
    (`plan_generado`: la descripción de la acción y sus parámetros, con las rutas completas), que
@@ -145,11 +146,12 @@ def _forma_de_ruta(texto: str) -> str:
 
 def aparece_en(valor: str, texto: str) -> bool:
     """`valor` (una ruta o un nombre) aparece entero en `texto`, sin distinguir mayúsculas ni
-    el tipo de barra: "C:/a/web" no aparece en "C:/a/webapp"."""
+    el tipo de barra: "C:/a/web" no aparece en "C:/a/webapp" ni en "C:/a/web.txt". Un punto de
+    final de frase sí vale («Vaciar la caché DNS.», fase 5)."""
     buscado = _forma_de_ruta(valor)
     if not buscado:
         return False
-    patron = r"(?<![\w.\-])" + re.escape(buscado) + r"(?![\w.\-])"
+    patron = r"(?<![\w.\-])" + re.escape(buscado) + r"(?![\w\-]|\.[\w\-])"
     return re.search(patron, _forma_de_ruta(texto)) is not None
 
 
@@ -295,14 +297,23 @@ class Catalogo:
 
 # ---------------------------------------------------------------- descripción para el modelo
 
+DESACTIVADAS = "- Desactivadas en tu perfil (no se pueden usar): {}."
+
+
 def descripcion_para_el_modelo(catalogo: Catalogo, nivel_maximo: int) -> str:
-    """Una línea por acción: su firma (nombres de los parámetros; «?», opcional), su nivel entre
-    corchetes y su descripción. Generada, no escrita a mano."""
-    lineas = []
+    """Una línea por acción activa: su firma (nombres de los parámetros; «?», opcional), su nivel
+    entre corchetes y su descripción. Las que el perfil no permite, solo por su id en una última
+    línea (fase 5: así el prompt no crece con las de nivel 3 y 4 cuando no se pueden usar; su
+    descripción sigue en `listar_acciones` y en `ayuda`). Generada, no escrita a mano."""
+    lineas, desactivadas = [], []
     for accion in catalogo:
+        if accion.nivel > nivel_maximo:
+            desactivadas.append(accion.id)
+            continue
         nivel = "el de la acción" if accion.id == "deshacer" else accion.nivel
-        estado = "" if accion.nivel <= nivel_maximo else " (desactivada en tu perfil)"
-        lineas.append(f"- {accion.firma()} [{nivel}]{estado}: {accion.descripcion}")
+        lineas.append(f"- {accion.firma()} [{nivel}]: {accion.descripcion}")
+    if desactivadas:
+        lineas.append(DESACTIVADAS.format(", ".join(desactivadas)))
     return "\n".join(lineas)
 
 
@@ -462,6 +473,7 @@ class Puerta:
         self.respuestas_simuladas: list[str] = []
         # Verdadero mientras la aplicación ejecuta las llamadas en espera que confirmó el «sí».
         self.por_la_app = False
+        self._comando: str | None = None
 
     # ---------- turnos del usuario ----------
 
@@ -513,6 +525,11 @@ class Puerta:
         destinos: list[str] = []
         grupos = ((preparada.objetivos,) if preparada.objetivos else ()) + \
             tuple(preparada.objetivos_todos)
+        if not accion.destinos:
+            # Sin parámetros de destino: la ruta de lo que deshace `deshacer` sí va; las palabras
+            # que tiene que nombrar el Plan de vaciar la Papelera, apagar... ya están en la
+            # descripción de la acción.
+            grupos = tuple(g for g in grupos if any(_es_ruta_absoluta(str(v)) for v in g if v))
         for grupo in grupos:
             valores = [str(v) for v in grupo if v]
             if not valores:
@@ -553,6 +570,7 @@ class Puerta:
     # ---------- ejecución ----------
 
     def ejecutar(self, id_: Any, parametros: Any) -> Resolucion:
+        self._comando = None  # el comando exacto, para el registro (fase 5, C4)
         try:
             accion, args = self._validar(id_, parametros)
         except ParametrosInvalidos as error:
@@ -570,6 +588,7 @@ class Puerta:
             return self._fallo_de_parametros(accion.id, args, error)
         except AccionRechazada as error:
             return self._fin(accion.id, args, accion.nivel, f"no se ejecutó: {error}", True)
+        self._comando = preparada.comando
         nivel = accion.nivel if preparada.nivel is None else preparada.nivel
         if nivel > self.nivel_maximo:
             return self._desactivada(accion.id, args, nivel)
@@ -662,10 +681,13 @@ class Puerta:
         return None
 
     def _desactivada(self, id_: str, args: dict[str, str], nivel: int) -> Resolucion:
-        return self._fin(id_, args, nivel,
-                         f"no se ejecutó: Esa acción está desactivada en tu perfil (perfil "
-                         f"«{self.perfil}»: acciones hasta el nivel {self.nivel_maximo}; esta es "
-                         f"de nivel {nivel}).", True)
+        texto = (f"no se ejecutó: Esa acción está desactivada en tu perfil (perfil "
+                 f"«{self.perfil}»: acciones hasta el nivel {self.nivel_maximo}; esta es de nivel "
+                 f"{nivel}).")
+        if nivel == 4:
+            texto += (' Las de nivel 4 solo funcionan con el perfil admin, que se activa '
+                      'escribiendo perfil = "admin" a mano en config.toml.')
+        return self._fin(id_, args, nivel, texto, True)
 
     def _validar(self, id_: Any, parametros: Any) -> tuple[Accion, dict[str, str]]:
         if not isinstance(id_, str) or id_ not in self.catalogo:
@@ -769,6 +791,8 @@ class Puerta:
                 "nivel": nivel,
                 "resultado": texto,
                 "deshacer": como_deshacer if ejecutada else "",
+                # Fase 5 (C4): el comando exacto que se preparó (o None si no se llegó a preparar).
+                "comando": self._comando,
             })
         return Resolucion(texto, es_error, ejecutada)
 

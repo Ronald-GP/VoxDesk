@@ -77,6 +77,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import platform
 import re
 import sys
@@ -121,17 +122,23 @@ ACCIONES_DE_ARCHIVOS = ("crear_carpeta", "crear_archivo_texto", "renombrar", "mo
                         "ordenar")
 # Las de archivos de riesgo alto de la fase 5 (nivel 3).
 ACCIONES_DE_RIESGO_ALTO = ("editar_texto", "enviar_a_papelera", "vaciar_papelera")
+# Las de mantenimiento de la fase 5 (niveles 2 a 4).
+ACCIONES_DE_MANTENIMIENTO = ("cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales",
+                             "cache_store", "apagar", "reiniciar", "sfc_scannow",
+                             "dism_restaurar")
 ACCIONES_DEL_CATALOGO = ("ayuda", "buscar", "abrir_carpeta", "abrir_archivo",
                          "abrir_proyecto_editor", "iniciar_asistente", "listar_aplicaciones",
                          "abrir_aplicacion", "abrir_configuracion", *ACCIONES_DE_ARCHIVOS,
-                         "info_equipo", *ACCIONES_DE_RIESGO_ALTO, "que_hice_hoy", "deshacer")
+                         "info_equipo", *ACCIONES_DE_RIESGO_ALTO, *ACCIONES_DE_MANTENIMIENTO,
+                         "que_hice_hoy", "deshacer")
 NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
 # Fase 5, A3: consultas del catálogo, de nivel 0, que no cuentan como herramienta de más.
 CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
 # Las que abren, lanzan o cambian algo, y deshacer.
 HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
                           "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
-                          *ACCIONES_DE_ARCHIVOS, *ACCIONES_DE_RIESGO_ALTO, "deshacer")
+                          *ACCIONES_DE_ARCHIVOS, *ACCIONES_DE_RIESGO_ALTO,
+                          *ACCIONES_DE_MANTENIMIENTO, "deshacer")
 # Argumentos que son rutas (o el nombre de una carpeta conocida).
 ARGUMENTOS_DE_RUTA = ("ruta", "dentro_de", "ruta_padre", "origen", "destino_carpeta",
                       "ruta_carpeta")
@@ -524,13 +531,20 @@ def _copia_json(valor: Any) -> Any:
 
 
 def preparar_equipo_simulado(carpeta: Path) -> None:
-    """Crea en la carpeta temporal las carpetas conocidas y el menú Inicio simulados."""
+    """Crea en la carpeta temporal las carpetas conocidas, el menú Inicio y (fase 5) la carpeta
+    de temporales simulados."""
     for nombre in CARPETAS_SIMULADAS.values():
         (carpeta / nombre).mkdir(parents=True, exist_ok=True)
     for acceso in ACCESOS_DIRECTOS_SIMULADOS:
         destino = carpeta / MENU_SIMULADO / acceso
         destino.parent.mkdir(parents=True, exist_ok=True)
         destino.write_bytes(b"")
+    ahora = time.time()
+    for nombre, dias in ARCHIVOS_TEMPORALES_SIMULADOS.items():
+        destino = carpeta / TEMPORALES_SIMULADOS / nombre
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(b"temporal simulado\n" * 64)
+        os.utime(destino, (ahora - dias * 86400, ahora - dias * 86400))
 
 
 def en_uso_simulado(ruta: Path) -> bool:
@@ -559,6 +573,13 @@ def ultimo_commit_simulado(repositorio: Path) -> float:
 # árbol final no recoge): nunca la Papelera real ni ~/.voxdesk.
 PAPELERA_SIMULADA = "AppData/Papelera simulada"
 RESPALDOS_SIMULADOS = "AppData/VOX Desk/respaldos"
+# Y la carpeta de temporales (%TEMP%) del equipo simulado, con archivos de hace 3 días (que se
+# pueden borrar), uno en uso (con su «~$» al lado) y uno de ahora (de las últimas 24 h).
+TEMPORALES_SIMULADOS = "AppData/Local/Temp"
+ARCHIVOS_TEMPORALES_SIMULADOS = {
+    "instalador-1234.tmp": 3, "cache/miniatura-01.tmp": 3, "cache/registro.log": 3,
+    "sesion.lock": 3, "~$sesion.lock": 3, "descarga-en-curso.tmp": 0,
+}
 
 MAXIMO_ARBOL = 2000
 
@@ -618,7 +639,9 @@ class AccionesEval(Acciones):
                                                    else None),
                          respaldos=(carpeta / RESPALDOS_SIMULADOS if carpeta
                                     else Path(tempfile.gettempdir()) / "voxdesk-eval-respaldos"),
-                         ultimo_commit=ultimo_commit_simulado)
+                         ultimo_commit=ultimo_commit_simulado,
+                         temporales=(carpeta / TEMPORALES_SIMULADOS if carpeta else
+                                     Path(tempfile.gettempdir()) / "voxdesk-eval-temporales"))
         self._carpeta_temporal = carpeta
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []

@@ -37,6 +37,15 @@ from .politica import es_raiz, zona_protegida
 
 TEMAS = ("discos", "red", "bateria", "windows", "procesos", "tamano_carpeta", "conexion")
 TASKLIST = ["tasklist.exe", "/fo", "csv", "/nh"]
+# Fase 5 (apagar y reiniciar): con /v, el título de la ventana de cada proceso.
+TASKLIST_VENTANAS = ["tasklist.exe", "/v", "/fo", "csv", "/nh"]
+# Procesos con ventana que no son documentos del usuario.
+SIN_DOCUMENTOS = frozenset({"explorer.exe", "tasklist.exe", "conhost.exe", "cmd.exe",
+                            "windowsterminal.exe", "openconsole.exe", "python.exe",
+                            "pythonw.exe", "textinputhost.exe", "searchhost.exe",
+                            "shellexperiencehost.exe", "startmenuexperiencehost.exe"})
+# Lo que pone tasklist cuando un proceso no tiene ventana (en inglés y en español).
+SIN_TITULO = frozenset({"n/a", "n/d", "no disponible", ""})
 MAXIMO_PROCESOS = 10
 TIEMPO_CARPETA_S = 3.0
 TIEMPO_CONEXION_S = 3.0
@@ -219,6 +228,25 @@ class Equipo:
                 procesos.append((nombre.group(1), int(carpeta.name), int(memoria.group(1))))
         return procesos
 
+    def ventanas_abiertas(self) -> list[str] | None:
+        """Programas con una ventana abierta («programa: título»), para avisar antes de apagar o
+        reiniciar. None si no se puede saber (fuera de Windows o si tasklist falla)."""
+        if sys.platform != "win32":
+            return None
+        try:
+            salida = self._consultar(list(TASKLIST_VENTANAS))
+        except OSError:
+            return None
+        ventanas = []
+        for fila in csv.reader(io.StringIO(salida)):
+            if len(fila) < 9:
+                continue
+            programa, titulo = fila[0].strip(), fila[8].strip()
+            if programa.casefold() in SIN_DOCUMENTOS or titulo.casefold() in SIN_TITULO:
+                continue
+            ventanas.append(f"{programa}: {titulo}")
+        return sorted(set(ventanas), key=str.casefold)
+
     def procesos(self) -> str:
         try:
             procesos = self._procesos()
@@ -338,6 +366,10 @@ class EquipoSimulado:
     def windows(self) -> str:
         return ("hecho: Windows 11 (versión 10.0, compilación 26300), arquitectura AMD64, "
                 "encendido desde hace 3 h 12 min.")
+
+    def ventanas_abiertas(self) -> list[str]:
+        return ["WINWORD.EXE: Informe trimestral.docx - Word",
+                "notepad.exe: notas.txt - Bloc de notas"]
 
     def procesos(self) -> str:
         return ("hecho: los 3 procesos que más memoria usan (de 3):\n"

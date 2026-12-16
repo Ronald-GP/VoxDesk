@@ -56,8 +56,10 @@ def test_dos_herramientas_y_el_catalogo(crear_acciones):
         "ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
         "iniciar_asistente", "listar_aplicaciones", "abrir_aplicacion", "abrir_configuracion",
         "crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar", "ordenar",
-        "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera", "que_hice_hoy",
-        "deshacer",
+        "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera",
+        # Fase 5, bloque C: mantenimiento.
+        "cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales", "cache_store",
+        "apagar", "reiniciar", "sfc_scannow", "dism_restaurar", "que_hice_hoy", "deshacer",
     ]
 
 
@@ -493,7 +495,8 @@ def test_codigo_fuente_sin_shell_ni_borrado():
     shutil.move, shutil.rmtree, os.remove) en ningún archivo. Desde la fase 4, renombrar, mover y
     borrar lo que creó VOX Desk solo en archivos.py y solo en las funciones que no sobrescriben
     nunca (mover) o que comprueban antes qué borran (copias a medias, carpetas vacías y lo
-    creado sin cambios)."""
+    creado sin cambios). Desde la fase 5, también limpiar_temporales: borra solo los archivos de la
+    vista previa, dentro de la carpeta de temporales, si no cambiaron."""
     prohibido = re.compile(
         r"shell\s*=\s*True|os\.system|os\.popen|os\.remove|shutil\.rmtree|shutil\.move|"
         r"os\.replace|\.unlink\(|\.rmdir\(|\.rename\("
@@ -514,7 +517,7 @@ def test_codigo_fuente_sin_shell_ni_borrado():
         if archivo_operaciones.search(re.search(rf"(?ms)^def {f}\(.*?(?=^def |^class |^@|\Z)",
                                                 codigo).group(0)))
     assert con_operaciones == ["borrar_carpeta_vacia", "borrar_lo_creado", "copiar_archivo",
-                               "copiar_carpeta", "mover"]
+                               "copiar_carpeta", "limpiar_temporales", "mover"]
 
 
 def test_subprocess_solo_en_lanzar():
@@ -536,8 +539,11 @@ def test_subprocess_solo_en_lanzar():
 def test_consultar_solo_con_comandos_fijos():
     """Las consultas del menú Inicio y del equipo pasan siempre una lista fija, nunca texto del
     modelo."""
-    for nombre, constante in (("aplicaciones.py", "GET_START_APPS"), ("equipo.py", "TASKLIST")):
+    # Fase 5: equipo.py consulta también TASKLIST_VENTANAS (los títulos de las ventanas, antes de
+    # apagar o reiniciar).
+    for nombre, constantes in (("aplicaciones.py", ("GET_START_APPS",)),
+                               ("equipo.py", ("TASKLIST", "TASKLIST_VENTANAS"))):
         codigo = (DIR_CODIGO / nombre).read_text(encoding="utf-8")
         llamadas = re.findall(r"(?:self\._consultar|(?<![\w.])consultar)\(([^\n]*)", codigo)
-        assert llamadas and all(ll.startswith(f"list({constante}))") for ll in llamadas), \
-            (nombre, llamadas)
+        assert llamadas and all(any(ll.startswith(f"list({c}))") for c in constantes)
+                                for ll in llamadas), (nombre, llamadas)

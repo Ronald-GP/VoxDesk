@@ -13,7 +13,18 @@
   abrir_proyecto_editor (1), iniciar_asistente (2), listar_aplicaciones (0), abrir_aplicacion (1),
   abrir_configuracion (1), crear_carpeta (2), crear_archivo_texto (2), renombrar (2), mover (2),
   copiar (2), ordenar (2), info_equipo (0), que_hice_hoy (0) y deshacer (el nivel de lo que
-  deshace). No hay comando libre, y nada se borra salvo al deshacer lo que creó VOX Desk.
+  deshace). Fase 5: editar_texto (3), enviar_a_papelera (3), vaciar_papelera (3), cache_dns (2),
+  bloquear_pantalla (2), suspender (2), limpiar_temporales (3), cache_store (3), apagar (3),
+  reiniciar (3), sfc_scannow (4) y dism_restaurar (4). No hay comando libre: las de
+  mantenimiento son programas de System32 con argumentos fijos (`MANTENIMIENTO`, `ELEVADOS`).
+  Nada se borra para siempre salvo al deshacer lo que creó VOX Desk, al limpiar los temporales
+  (en Python, solo dentro de %TEMP%) y al vaciar la Papelera.
+- Archivos de riesgo alto (fase 5): editar_texto guarda antes una copia de seguridad;
+  enviar_a_papelera solo envía lo que creó VOX Desk, no cambió y no es importante
+  (`politica.motivos_importante`), y siempre a la Papelera de reciclaje (papelera.py).
+- Mantenimiento (fase 5): apagar y reiniciar esperan una cuenta atrás de 30 s que se cancela con
+  cualquier tecla; las de nivel 4 se lanzan con la elevación de Windows (`_lanzar_elevado`), en
+  una consola visible, y solo con el perfil admin.
 - Archivos de riesgo medio (fase 4; las operaciones están en archivos.py): origen y destino pasan
   por la política de rutas; nunca se sobrescribe (si el destino existe, la acción devuelve el
   conflicto y no hace nada); los nombres se validan; no se mueven ni renombran las carpetas
@@ -60,6 +71,8 @@ import time
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -91,6 +104,9 @@ from .archivos import (
     mover,
     nombre_de_texto,
     nombre_libre,
+    PlanLimpieza,
+    limpiar_temporales,
+    planear_limpieza,
     planear_ordenar,
     reescribir,
     revisar,
@@ -144,7 +160,45 @@ HERRAMIENTAS = ("listar_acciones", "ejecutar_accion")
 EJECUTABLES: dict[str, tuple[str, ...]] = {
     "explorer": ("explorer.exe",),
     "wt": ("wt.exe",),
+    # Mantenimiento (fase 5): siempre los de System32, nunca uno del PATH con el mismo nombre.
+    "ipconfig": ("%SystemRoot%\\System32\\ipconfig.exe",),
+    "rundll32": ("%SystemRoot%\\System32\\rundll32.exe",),
+    "wsreset": ("%SystemRoot%\\System32\\WSReset.exe",),
+    "shutdown": ("%SystemRoot%\\System32\\shutdown.exe",),
+    "cmd": ("%SystemRoot%\\System32\\cmd.exe",),
 }
+
+# Mantenimiento (fase 5): cada acción es un programa fijo con argumentos fijos; ningún texto del
+# modelo entra en ellos (las acciones no tienen parámetros).
+MANTENIMIENTO: dict[str, tuple[str, tuple[str, ...]]] = {
+    "cache_dns": ("ipconfig", ("/flushdns",)),
+    "bloquear_pantalla": ("rundll32", ("user32.dll,LockWorkStation",)),
+    "suspender": ("rundll32", ("powrprof.dll,SetSuspendState", "0,1,0")),
+    "cache_store": ("wsreset", ()),
+    "apagar": ("shutdown", ("/s", "/t", "0")),
+    "reiniciar": ("shutdown", ("/r", "/t", "0")),
+}
+# Nivel 4: con la elevación de Windows (UAC), en una consola visible que se queda abierta (/k)
+# con la salida del comando.
+ELEVADOS: dict[str, tuple[str, str]] = {
+    "sfc_scannow": ("cmd", "/k sfc /scannow"),
+    "dism_restaurar": ("cmd", "/k DISM /Online /Cleanup-Image /RestoreHealth"),
+}
+# Lo que tiene que nombrar el Plan que confirmó el usuario (una de ellas) para cada acción sin
+# parámetros: un «sí» a otro Plan no vale para apagar el equipo.
+NOMBRES_EN_EL_PLAN: dict[str, tuple[str, ...]] = {
+    "cache_dns": ("dns",),
+    "bloquear_pantalla": ("bloquear", "bloquea", "bloqueo"),
+    "suspender": ("suspender", "suspende", "suspensión", "suspension"),
+    "limpiar_temporales": ("temporales",),
+    "cache_store": ("store", "tienda"),
+    "apagar": ("apagar", "apaga", "apagado"),
+    "reiniciar": ("reiniciar", "reinicia", "reinicio"),
+    "sfc_scannow": ("sfc",),
+    "dism_restaurar": ("dism",),
+}
+CUENTA_ATRAS_S = 30
+SW_SHOWNORMAL = 1
 CAMPO_DE_CONFIG = {"editor": "comando_editor", "asistente": "comando_asistente"}
 
 # Páginas de Configuración de Windows que se pueden abrir: clave, nombre visible y dirección.
@@ -179,13 +233,15 @@ MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
 SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
+SIN_DESHACER_MANTENIMIENTO = "no tiene deshacer: es una acción de mantenimiento de Windows"
 # Lo que VOX Desk no hace (acción ayuda).
 NO_HACE = ("borrar archivos o carpetas para siempre (solo envía a la Papelera de reciclaje un "
            "archivo que creó él, que no cambió y que no es importante, y deshace lo que creó si "
            "no ha cambiado), sobrescribir nada (editar un texto guarda antes una copia de "
-           "seguridad), instalar programas, ejecutar comandos o programas, git push, "
-           "cambiar la configuración de Windows (solo abre sus páginas), usar permisos de "
-           "administrador, ni manejar contraseñas o claves")
+           "seguridad), instalar programas, ejecutar comandos o programas que no estén en su "
+           "catálogo, git push, cambiar la configuración de Windows (solo abre sus páginas), "
+           "usar permisos de administrador (salvo sfc y DISM con el perfil admin), ni manejar "
+           "contraseñas o claves")
 SIN_DESHACER_SIMULADO = "no tiene deshacer: era una simulación y no se tocó nada"
 # Cómo puede nombrar el Plan el criterio de ordenar (una de ellas).
 PALABRAS_DEL_CRITERIO = {"tipo": ("tipo", "tipos", "extensión", "extensiones", "categoría",
@@ -327,6 +383,50 @@ def _lanzar(argv: list[str]) -> subprocess.CompletedProcess:
         timeout=TIEMPO_LIMITE_S,
         check=False,
     )
+
+
+def _lanzar_elevado(programa: str, parametros: str) -> int:
+    """La única llamada a ShellExecuteW: `programa` con la elevación de Windows (UAC, «runas»),
+    en una ventana visible, nunca en segundo plano. Devuelve su código (más de 32: lanzado)."""
+    import ctypes
+    return int(ctypes.windll.shell32.ShellExecuteW(None, "runas", programa, parametros, None,
+                                                   SW_SHOWNORMAL))
+
+
+def cuenta_atras_en_consola(segundos: int, aviso: str) -> bool:
+    """Cuenta atrás visible en la consola. True si llega a cero; False si el usuario pulsa
+    cualquier tecla. Sin una consola de Windows no se puede cancelar: devuelve False (en la
+    duda, no se apaga)."""
+    if sys.platform != "win32" or not sys.stdin or not sys.stdin.isatty():
+        print(f"{aviso}: no puedo mostrar una cuenta atrás que se pueda cancelar; se cancela.")
+        return False
+    import msvcrt
+    while msvcrt.kbhit():
+        msvcrt.getwch()
+    fin = time.monotonic() + segundos
+    while (restante := fin - time.monotonic()) > 0:
+        print(f"\r{aviso} en {int(restante) + 1:2d} s. Pulsa cualquier tecla para cancelar. ",
+              end="", flush=True)
+        if msvcrt.kbhit():
+            msvcrt.getwch()
+            print("\nCancelado: no se hace nada.")
+            return False
+        time.sleep(0.1)
+    print()
+    return True
+
+
+def temporales_del_sistema() -> Path:
+    """La carpeta de temporales del usuario (%TEMP%), resuelta por la aplicación: solo vale si
+    es una carpeta llamada Temp (o Tmp) dentro de la carpeta personal."""
+    valor = os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir()
+    carpeta = Path(valor).resolve()
+    casa = Path.home().resolve()
+    if (carpeta.name.casefold() not in ("temp", "tmp") or not dentro_de(carpeta, casa)
+            or carpeta == casa or not carpeta.is_dir()):
+        raise AccionRechazada(f'%TEMP% es "{carpeta}", que no parece la carpeta de temporales '
+                              "de tu usuario: VOX Desk no limpia nada.")
+    return carpeta
 
 
 def _abrir_con_predeterminado(ruta: Path) -> None:
@@ -553,7 +653,9 @@ class Acciones:
                  en_uso: Callable[[Path], bool] | None = None,
                  estado_git: EstadoGit | None = None, operar_en_simulacion: bool = False,
                  papelera: Any = None, respaldos: Path | None = None,
-                 ultimo_commit: Callable[[Path], float | None] | None = None):
+                 ultimo_commit: Callable[[Path], float | None] | None = None,
+                 temporales: Path | None = None,
+                 cuenta_atras: Callable[[int, str], bool] | None = None):
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
@@ -582,6 +684,11 @@ class Acciones:
             PapeleraSimulada() if simular else PapeleraDeWindows())
         self._respaldos = respaldos
         self._ultimo_commit = ultimo_commit or self._ultimo_commit_real
+        # Mantenimiento (fase 5): la carpeta de temporales (la real, %TEMP%, solo si no se da
+        # otra) y la cuenta atrás de apagar y reiniciar (en simulación, sin esperar).
+        self._temporales = temporales
+        self._cuenta_atras = cuenta_atras or (
+            (lambda segundos, aviso: True) if simular else cuenta_atras_en_consola)
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -654,6 +761,25 @@ class Acciones:
                    "cambió.", 3, (P_RUTA_ARCHIVO,), self._preparar_papelera, destinos=ruta),
             Accion("vaciar_papelera", "Vacía la Papelera de reciclaje (no se puede deshacer).", 3,
                    (), self._preparar_vaciar),
+            # Mantenimiento (fase 5).
+            Accion("cache_dns", "Vacía la caché DNS.", 2, (),
+                   self._preparar_mantenimiento("cache_dns")),
+            Accion("bloquear_pantalla", "Bloquea la pantalla.", 2, (),
+                   self._preparar_mantenimiento("bloquear_pantalla")),
+            Accion("suspender", "Suspende el equipo.", 2, (),
+                   self._preparar_mantenimiento("suspender")),
+            Accion("limpiar_temporales", "Borra los temporales de Windows que no están en uso.",
+                   3, (), self._preparar_limpiar),
+            Accion("cache_store", "Restablece la caché de la Store.", 3, (),
+                   self._preparar_mantenimiento("cache_store")),
+            Accion("apagar", "Apaga el equipo (30 s para cancelar).", 3, (),
+                   self._preparar_apagar("apagar")),
+            Accion("reiniciar", "Reinicia el equipo (30 s para cancelar).", 3, (),
+                   self._preparar_apagar("reiniciar")),
+            Accion("sfc_scannow", "Repara archivos de Windows con sfc (administrador).", 4, (),
+                   self._preparar_elevado("sfc_scannow")),
+            Accion("dism_restaurar", "Repara la imagen de Windows con DISM (administrador).", 4,
+                   (), self._preparar_elevado("dism_restaurar")),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
         ]
@@ -1891,6 +2017,144 @@ class Acciones:
                          objetivos=("papelera",),
                          como_deshacer="no se puede deshacer: lo que había en la Papelera se "
                                        "borró para siempre")
+
+    # ---------- mantenimiento (fase 5) ----------
+
+    def _preparar_mantenimiento(self, id_: str) -> Callable[[dict[str, str]], Preparada]:
+        """Niveles 2 y 3 sin cuenta atrás: un programa de System32 con argumentos fijos."""
+        def preparar(args: dict[str, str]) -> Preparada:
+            programa, argumentos = MANTENIMIENTO[id_]
+            argv = [self._ejecutable(programa), *argumentos]
+            vista = None
+            if id_ == "cache_store":
+                vista = (f"Restablecer la caché de Microsoft Store con {_mostrar(argv)}: se abre "
+                         "una ventana vacía unos segundos y después la Store. No desinstala "
+                         "aplicaciones ni borra tus datos. No se puede deshacer (no hace falta).")
+            return Preparada(ejecutar=lambda: self._resultado_de(argv), comando=_mostrar(argv),
+                             vista_previa=vista, objetivos=NOMBRES_EN_EL_PLAN[id_],
+                             como_deshacer=SIN_DESHACER_MANTENIMIENTO)
+        return preparar
+
+    def _carpeta_de_temporales(self) -> Path:
+        if self._temporales is not None:
+            carpeta = Path(self._temporales).resolve()
+            if not carpeta.is_dir():
+                raise AccionRechazada(f'La carpeta de temporales "{carpeta}" no existe.')
+            return carpeta
+        return temporales_del_sistema()
+
+    def _preparar_limpiar(self, args: dict[str, str]) -> Preparada:
+        raiz = self._carpeta_de_temporales()
+        plan = planear_limpieza(raiz, self._en_uso)
+        saltados = [f"{len(plan.en_uso)} en uso", f"{plan.recientes} de las últimas 24 h"]
+        if plan.enlaces:
+            saltados.append(f"{plan.enlaces} enlaces")
+        if not plan.archivos:
+            raise AccionRechazada(f'No hay nada que limpiar en "{raiz}" (se saltan '
+                                  f"{', '.join(saltados)}).")
+        que = f"{len(plan.archivos)} archivos, {_tamano(plan.bytes_)}"
+        comando = f'limpiar la carpeta de temporales "{raiz}" ({que})'
+        vista = (f"Limpiar la carpeta de temporales de Windows:\n  {raiz}\n"
+                 f"Se borrarán {que}, y las carpetas que queden vacías, solo dentro de esa "
+                 f"carpeta. Se saltan {', '.join(saltados)}.\n"
+                 "No se puede deshacer: los temporales no van a la Papelera.")
+        if plan.en_uso:
+            vista += f"\nEn uso: {_lista(plan.en_uso, raiz, 10)}."
+        if not plan.completa:
+            vista += ("\nLa carpeta es muy grande: solo se revisó una parte y solo se borra lo "
+                      "revisado.")
+
+        def operar() -> Resultado:
+            borrados, octetos, en_uso = limpiar_temporales(plan)
+            todos = plan.en_uso + en_uso
+            texto = (f'hecho: borrados {borrados} archivos ({_tamano(octetos)}) de la carpeta de '
+                     f'temporales "{raiz}".')
+            if plan.recientes:
+                texto += f" No se tocaron {plan.recientes} de las últimas 24 h."
+            if todos:
+                texto += (f" Saltados por estar en uso ({len(todos)}): "
+                          f"{_lista(todos, raiz, 10)}.")
+            return Resultado(texto)
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=vista, objetivos=NOMBRES_EN_EL_PLAN["limpiar_temporales"],
+                         como_deshacer="no se puede deshacer: los temporales se borraron (no van "
+                                       "a la Papelera)")
+
+    def _preparar_apagar(self, id_: str) -> Callable[[dict[str, str]], Preparada]:
+        """apagar y reiniciar: tras «confirmo», una cuenta atrás visible de 30 s que se cancela
+        con cualquier tecla; después, shutdown con argumentos fijos."""
+        verbo = {"apagar": "Apagar", "reiniciar": "Reiniciar"}[id_]
+
+        def preparar(args: dict[str, str]) -> Preparada:
+            programa, argumentos = MANTENIMIENTO[id_]
+            argv = [self._ejecutable(programa), *argumentos]
+            ventanas = self._ventanas_abiertas()
+            if ventanas is None:
+                abiertas = ("No pude saber qué programas tienen documentos abiertos: guarda tu "
+                            "trabajo antes.")
+            elif ventanas:
+                abiertas = ("Programas con ventanas abiertas (Windows los cerrará; guarda antes "
+                            "lo que no hayas guardado):\n" + "\n".join(f"  - {v}"
+                                                                     for v in ventanas[:15]))
+            else:
+                abiertas = "No hay programas con ventanas abiertas."
+            vista = (f"{verbo} el equipo con {_mostrar(argv)}, tras una cuenta atrás de "
+                     f"{CUENTA_ATRAS_S} s que puedes cancelar pulsando cualquier tecla.\n"
+                     + abiertas)
+
+            def ejecutar() -> Resultado:
+                if not self._cuenta_atras(CUENTA_ATRAS_S, f"{verbo} el equipo"):
+                    return Resultado(f"cancelado: pulsaste una tecla durante la cuenta atrás. No "
+                                     f"se hizo nada ({verbo.lower()} el equipo).")
+                return self._resultado_de(argv)
+            return Preparada(ejecutar=ejecutar, comando=_mostrar(argv), vista_previa=vista,
+                             objetivos=NOMBRES_EN_EL_PLAN[id_],
+                             como_deshacer=SIN_DESHACER_MANTENIMIENTO)
+        return preparar
+
+    def _ventanas_abiertas(self) -> list[str] | None:
+        consultar = getattr(self.equipo, "ventanas_abiertas", None)
+        if consultar is None:
+            return None
+        try:
+            return consultar()
+        except OSError:
+            return None
+
+    def _preparar_elevado(self, id_: str) -> Callable[[dict[str, str]], Preparada]:
+        """Nivel 4 (solo con el perfil admin): con la elevación de Windows, en una consola
+        visible que muestra la salida y se queda abierta."""
+        que = {"sfc_scannow": ("Reparar los archivos de sistema de Windows", "5 a 15 minutos"),
+               "dism_restaurar": ("Reparar la imagen de Windows (puede descargar archivos de "
+                                  "Windows Update)", "10 a 30 minutos")}[id_]
+
+        def preparar(args: dict[str, str]) -> Preparada:
+            programa, parametros = ELEVADOS[id_]
+            ejecutable = self._ejecutable(programa)
+            comando = f"{_mostrar([ejecutable])} {parametros} (como administrador)"
+            vista = (f"{que[0]} con «{parametros[3:]}»: Windows pedirá permiso de "
+                     "administrador (UAC) y se abrirá una ventana del símbolo del sistema con el "
+                     f"progreso, que se queda abierta al terminar. Tarda de {que[1]}. No cambia "
+                     "tus archivos.")
+
+            def ejecutar() -> Resultado:
+                if self.simular:
+                    self.simulados.append({"argv": [ejecutable, *parametros.split()],
+                                           "comando": comando, "elevado": True})
+                    return Resultado(f"hecho: {comando}")
+                if sys.platform != "win32":
+                    return Resultado("falló: solo funciona en Windows. No se ejecutó nada.", True)
+                codigo = _lanzar_elevado(ejecutable, parametros)
+                if codigo <= 32:
+                    return Resultado(f"no se ejecutó: Windows no lo lanzó (código {codigo}; si "
+                                     "cancelaste la ventana de permisos de administrador, es lo "
+                                     "esperado).", True)
+                return Resultado(f"lanzado: {comando}. La ventana del símbolo del sistema muestra "
+                                 f"el progreso y el resultado (tarda de {que[1]}).")
+            return Preparada(ejecutar=ejecutar, comando=comando, vista_previa=vista,
+                             objetivos=NOMBRES_EN_EL_PLAN[id_], elevada=True,
+                             como_deshacer=SIN_DESHACER_MANTENIMIENTO)
+        return preparar
 
     def _preparar_info(self, args: dict[str, str]) -> Preparada:
         tema = args["tema"]
