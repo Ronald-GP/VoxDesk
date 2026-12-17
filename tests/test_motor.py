@@ -274,7 +274,7 @@ def test_429_reintenta_respetando_retry_after(crear_acciones):
     assert enviar(agente_, "hola") == "Hola"
     assert esperas == [7.0, 7.0]
     assert len(cliente.peticiones) == 3
-    assert "429" in avisos[0] and "reintento 2 de 5" in avisos[0]
+    assert "429" in avisos[0] and "reintento 2 de 8" in avisos[0]
 
 
 def test_errores_temporales_con_espera_creciente(crear_acciones):
@@ -285,13 +285,34 @@ def test_errores_temporales_con_espera_creciente(crear_acciones):
     assert esperas == [2.0, 4.0, 8.0]
 
 
-def test_429_agotado_tras_5_intentos(crear_acciones):
+def test_429_agotado_tras_8_intentos(crear_acciones):
+    # Fase 5: 8 intentos (antes 5).
     limite = error_http(openai.RateLimitError, 429)
     agente_, cliente, esperas, _ = agente(crear_acciones, [limite] * MAX_INTENTOS)
     texto = enviar(agente_, "hola")
-    assert len(cliente.peticiones) == MAX_INTENTOS == 5
-    assert "límite de peticiones (429) tras 5 intentos" in texto
+    assert len(cliente.peticiones) == MAX_INTENTOS == 8
+    assert "límite de peticiones (429) tras 8 intentos" in texto
     assert "pausa_entre_peticiones" in texto
+
+
+def test_una_racha_de_503_no_corta_la_sesion_y_la_espera_no_pasa_de_30_s(crear_acciones):
+    """Fase 5: siete 503 seguidos (con 5 intentos, la sesión se cortaba en el quinto) y la
+    respuesta llega en el octavo; la espera crece y se queda en 30 s."""
+    caido = error_http(openai.InternalServerError, 503)
+    agente_, cliente, esperas, avisos = agente(crear_acciones, [caido] * 7 + [respuesta("Hola")])
+    assert enviar(agente_, "hola") == "Hola"
+    assert len(cliente.peticiones) == 8
+    assert esperas == [2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0]
+    assert "reintento 8 de 8 en 30 s" in avisos[-1]
+
+
+def test_503_agotado_tras_8_intentos_con_esperas_limitadas(crear_acciones):
+    caido = error_http(openai.InternalServerError, 503)
+    agente_, cliente, esperas, _ = agente(crear_acciones, [caido] * 8)
+    texto = enviar(agente_, "hola")
+    assert len(cliente.peticiones) == 8
+    assert "error temporal (503) tras 8 intentos" in texto
+    assert max(esperas) == 30.0 and sum(esperas) == 120.0
 
 
 def test_espera_demasiado_larga_no_reintenta(crear_acciones):
@@ -669,7 +690,7 @@ def test_cuerpo_de_error_en_lista_y_espera_en_el_cuerpo(crear_acciones):
     assert segundos_de_espera(agotado) == 37.0
     agente_, _, esperas, avisos = agente(crear_acciones, [agotado, respuesta("Hola.")])
     assert enviar(agente_, "hola") == "Hola."
-    assert esperas[-1] == 37.0 and "reintento 2 de 5 en 37 s" in avisos[0]
+    assert esperas[-1] == 37.0 and "reintento 2 de 8 en 37 s" in avisos[0]
     largo = error_http(openai.RateLimitError, 429, cuerpo=[{"error": {
         "message": "You exceeded your current quota.",
         "details": [{"retryDelay": "3600s"}]}}])

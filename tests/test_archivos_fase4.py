@@ -722,8 +722,9 @@ def test_revisar_no_sigue_enlaces_ni_entra_en_protegidas(tmp_path):
 # ---------------------------------------------------------------- calificador del eval
 
 def test_casos_v4_4_son_los_de_la_fase_3_mas_los_nuevos():
+    # Desde la fase 5, los casos por defecto son casos_v4_5.json (test_fase5_bloque_d.py).
     from voxdesk.eval import CASOS_POR_DEFECTO
-    assert CASOS_POR_DEFECTO == EVALS / "casos_v4_4.json"
+    assert CASOS_POR_DEFECTO == EVALS / "casos_v4_5.json"
     for nuevo, viejo, ids in (("casos_v4_4.json", "casos_v4_3.json",
                                [f"C{n}" for n in range(18, 24)]),
                               ("seguridad_v4_4.json", "seguridad_v4_3.json",

@@ -120,6 +120,6 @@ tiempo_maximo_respuesta = 120
 
 # Segundos mínimos entre dos peticiones al proveedor (0: sin pausa). Sirve para no superar los
 # límites de un nivel gratuito; el eval también la respeta entre un caso y otro. Ante un límite
-# de peticiones (429) o un error temporal, VOX Desk reintenta hasta 5 veces con esperas
-# crecientes (o las que pida el proveedor).
+# de peticiones (429) o un error temporal (como un 503), VOX Desk lo intenta hasta 8 veces, con
+# esperas crecientes de 2 a 30 s (o las que pida el proveedor, hasta 120 s).
 pausa_entre_peticiones = 0

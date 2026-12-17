@@ -23,14 +23,18 @@ from voxdesk.acciones import NO_REDACTA, Acciones
 from voxdesk.archivos import MAXIMO_CONTENIDO
 from voxdesk.catalogo import EN_ESPERA, PARA_DESHACER, SIN_SI, forma_de_nombre
 from voxdesk.eval import (
+    BASE_DE_EJEMPLO,
     DIR_APP,
     AccionesEval,
     calcular_metricas,
+    carpetas_de_ejemplo,
     llamada_por_accion,
+    prompt_de,
     tamano_del_prompt,
     cargar_conocimiento,
 )
 from voxdesk.filtro import es_dictado
+from voxdesk.motor import contar_tokens_del_prompt
 
 PROMPT = (DIR_APP / "conocimiento" / "PROMPT.md").read_text(encoding="utf-8")
 NORMAL = " ".join(PROMPT.split())
@@ -181,11 +185,18 @@ def test_el_error_de_parametros_lista_los_validos_y_permite_reintentar(crear_acc
 
 
 def test_el_prompt_cabe_en_2300_tokens_y_el_reparto():
-    """Fase 4: 2 000 tokens (herramientas < 700). Fase 5 (D1): las acciones nuevas añaden una
-    línea cada una a las herramientas; el total, por debajo de 2 300, y el system, igual."""
+    """Fase 4: 2 000 tokens (herramientas < 700). Fase 5 (D1): con las acciones nuevas, el total
+    por debajo de 2 300 con cualquier perfil (con admin, todas las acciones van enteras) y el
+    system, con las reglas de las acciones nuevas, por debajo de 1 350."""
     tamano = tamano_del_prompt(cargar_conocimiento("conocimiento"))
     assert tamano["tokens_total"] < 2300
-    assert tamano["tokens_system"] < 1300
+    assert tamano["tokens_system"] < 1350
+    base = cargar_conocimiento("conocimiento")
+    for perfil in ("completo", "admin"):
+        herramientas = AccionesEval(perfil=perfil).herramientas()
+        con_todas = contar_tokens_del_prompt(prompt_de(base, carpetas_de_ejemplo(
+            BASE_DE_EJEMPLO)), herramientas)
+        assert con_todas["tokens_total"] < 2300, (perfil, con_todas)
 
 
 # ================================================================ C4: primero el Plan
@@ -265,7 +276,9 @@ def test_el_contenido_tiene_un_maximo_de_2000_caracteres(casa):
 def test_el_prompt_no_redacta():
     assert "No programas (eso lo hace el asistente de código) ni redactas textos." in NORMAL
     assert "redactar documentos o textos" in NORMAL
-    assert "crear_archivo_texto: solo el texto exacto que dictó el usuario." in NORMAL
+    # Fase 5: también editar_texto.
+    assert ("crear_archivo_texto y editar_texto: solo el texto exacto que dictó el usuario."
+            in NORMAL)
 
 
 # ================================================================ C6: Planes completos

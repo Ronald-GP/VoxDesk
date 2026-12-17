@@ -57,8 +57,10 @@ MAX_TOKENS = 16000  # motor sdk con la API
 BETA_FALLBACK = "server-side-fallback-2026-07-01"
 
 # MotorCompatible: reintentos ante límites de peticiones y errores temporales.
-MAX_INTENTOS = 5
+# Fase 5: 8 intentos (antes 5) para que una racha de 503 del proveedor no corte una sesión.
+MAX_INTENTOS = 8
 ESPERA_INICIAL = 2.0  # segundos; se duplica en cada intento si el proveedor no dice cuánto esperar
+ESPERA_TOPE = 30.0  # la espera creciente propia no pasa de aquí: 2, 4, 8, 16, 30, 30, 30 s
 ESPERA_MAXIMA = 120.0  # si el proveedor pide esperar más, no se reintenta
 ESTADOS_TEMPORALES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
 # Los servidores locales no suelen pedir clave, pero el cliente necesita un texto.
@@ -563,7 +565,7 @@ class MotorCompatible:
                                  f"{MAX_INTENTOS} intentos. Prueba en un momento o sube "
                                  "pausa_entre_peticiones en la sección [motor] de config.toml.")
             if espera is None:
-                espera = ESPERA_INICIAL * 2 ** (intento - 1)
+                espera = min(ESPERA_INICIAL * 2 ** (intento - 1), ESPERA_TOPE)
             if espera > ESPERA_MAXIMA:
                 raise ErrorMotor(f"Error: el proveedor pide esperar {espera:.0f} s por {motivo}: "
                                  f"{detalle} Prueba más tarde.")

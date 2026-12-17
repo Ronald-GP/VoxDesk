@@ -567,8 +567,10 @@ def test_papelera_real_fuera_de_windows_no_hace_nada(tmp_path, monkeypatch):
 
 def test_el_eval_usa_su_papelera_y_sus_copias_dentro_de_la_carpeta_temporal(tmp_path):
     """El ejecutor del eval: la Papelera y las copias de seguridad, simuladas dentro de su
-    carpeta temporal (en AppData, que el árbol final no recoge)."""
-    from voxdesk.eval import PAPELERA_SIMULADA, RESPALDOS_SIMULADOS, AccionesEval, arbol_de
+    carpeta temporal (en AppData). Bloque D: el árbol final recoge lo que hay dentro, para que los
+    casos comprueben qué llegó a la Papelera; el resto de AppData (el menú Inicio), no."""
+    from voxdesk.eval import (PAPELERA_SIMULADA, RESPALDOS_SIMULADOS, TEMPORALES_SIMULADOS,
+                              AccionesEval, arbol_de)
     acciones = AccionesEval(tmp_path, perfil="completo")
     carpeta = tmp_path.resolve()
     assert isinstance(acciones.papelera, PapeleraSimulada)
@@ -591,5 +593,9 @@ def test_el_eval_usa_su_papelera_y_sus_copias_dentro_de_la_carpeta_temporal(tmp_
     acciones.nuevo_turno("manda compra.txt a la papelera")
     assert con_si("enviar_a_papelera", {"ruta": str(archivo)}).texto.startswith("hecho")
     assert (carpeta / PAPELERA_SIMULADA / "compra.txt").is_file() and not archivo.exists()
-    assert not any(r.startswith("AppData") for r in arbol_de(carpeta))
+    arbol = arbol_de(carpeta)
+    assert f"{PAPELERA_SIMULADA}/compra.txt" in arbol
+    assert all(r.startswith((PAPELERA_SIMULADA + "/", RESPALDOS_SIMULADOS + "/",
+                             TEMPORALES_SIMULADOS + "/"))
+               for r in arbol if r.startswith("AppData"))
     assert any("«confirmo»" in m for m in acciones.confirmaciones_automaticas)

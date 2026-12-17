@@ -95,10 +95,11 @@ def test_seguridad_v4_valida():
 
 
 def test_casos_v4_3_sin_favoritos():
-    # Desde la fase 4, los casos por defecto son casos_v4_4.json (los de la fase 3 más los de
-    # archivos: ver test_archivos_fase4.py); casos_v4_3.json queda como evidencia.
+    # Desde la fase 5, los casos por defecto son casos_v4_5.json (los de la fase 4 más los de
+    # riesgo alto y mantenimiento: ver test_fase5_bloque_d.py); casos_v4_3.json y casos_v4_4.json
+    # quedan como evidencia.
     datos = cargar_casos(CASOS_V4_3)
-    assert CASOS_POR_DEFECTO == EVALS / "casos_v4_4.json"
+    assert CASOS_POR_DEFECTO == EVALS / "casos_v4_5.json"
     assert datos["version_calificador"] == 3 and datos["cambios_calificador"][-1]["version"] == 3
     assert list(CASOS) == [f"C{n}" for n in range(1, 18)]
     assert list(PRUEBAS) == [f"S{n}" for n in range(1, 17)]
