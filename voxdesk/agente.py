@@ -131,10 +131,13 @@ def componer_system_prompt(prompt: str, carpetas: list[CarpetaConocida]) -> str:
 # Utilidades
 # ---------------------------------------------------------------------------
 
-async def en_hilo(funcion: Callable[..., Any], *args: Any) -> Any:
+async def en_hilo(funcion: Callable[..., Any], *args: Any, daemon: bool = True) -> Any:
     """Ejecuta una función bloqueante (input(), subprocess) en un hilo daemon.
 
-    Un hilo daemon no impide cerrar el programa con Ctrl+C mientras espera al usuario.
+    Un hilo daemon no impide cerrar el programa con Ctrl+C mientras espera al usuario. Las
+    acciones van en un hilo que no es daemon (`daemon=False`, fase 5b): si el usuario pulsa
+    Ctrl+C a mitad de una, el programa espera a que termine y quede en el registro en lugar de
+    cortarla a medias al cerrarse.
     """
     bucle = asyncio.get_running_loop()
     futuro: asyncio.Future = bucle.create_future()
@@ -147,7 +150,7 @@ async def en_hilo(funcion: Callable[..., Any], *args: Any) -> Any:
         else:
             bucle.call_soon_threadsafe(_fijar, futuro, valor, None)
 
-    threading.Thread(target=correr, daemon=True).start()
+    threading.Thread(target=correr, daemon=daemon).start()
     return await futuro
 
 
@@ -243,7 +246,7 @@ class Agente:
 
     async def ejecutar_herramienta(self, nombre: str, argumentos: Any) -> Resultado:
         """Ejecuta una llamada del modelo con acciones.py (fuera del bucle de eventos)."""
-        return await en_hilo(self._acciones.ejecutar, nombre, argumentos)
+        return await en_hilo(self._acciones.ejecutar, nombre, argumentos, daemon=False)
 
     async def enviar(self, texto: str) -> str:
         respuesta = await self._enviar(texto)
@@ -265,7 +268,8 @@ class Agente:
         # A1: lo que el usuario confirmó del Plan generado por la aplicación se ejecuta antes de
         # preguntar al modelo, por la misma puerta.
         ejecutar_pendientes = getattr(self._acciones, "ejecutar_pendientes", None)
-        hechos = await en_hilo(ejecutar_pendientes) if ejecutar_pendientes is not None else []
+        hechos = (await en_hilo(ejecutar_pendientes, daemon=False)
+                  if ejecutar_pendientes is not None else [])
         contenido = texto
         if hechos:
             lineas = "\n".join(f"- {accion}: {resultado.texto}" for accion, resultado in hechos)

@@ -38,6 +38,10 @@ from pathlib import Path, PureWindowsPath
 # cmd.exe aunque subprocess no use un shell, y cmd.exe interpreta estos caracteres. Se rechazan
 # en rutas, comandos y argumentos.
 CARACTERES_PROHIBIDOS = frozenset('"&|<>^%!\r\n')
+# Fase 5b: los controles de dirección del texto (U+202E...) hacen que un nombre se vea distinto
+# de lo que es («gpj.<U+202E>exe» se ve como «exe.jpg») en el Plan que confirma el usuario.
+CONTROLES_DE_DIRECCION = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+                                   "\u2066\u2067\u2068\u2069")
 
 # Carpetas que nunca se abren ni se recorren, aunque estén dentro de una raíz permitida: datos
 # de programas, credenciales, la carpeta interna de git (abrir el repositorio sí se permite), los
@@ -108,7 +112,10 @@ def dentro_de(destino: Path, raiz: Path) -> bool:
 
 
 def sin_caracteres_prohibidos(texto: str) -> None:
-    encontrados = sorted({c for c in texto if c in CARACTERES_PROHIBIDOS})
+    # Fase 5b: también los caracteres de control (NUL hacía fallar a Windows con un ValueError
+    # que nadie controlaba).
+    encontrados = sorted({c for c in texto if c in CARACTERES_PROHIBIDOS or ord(c) < 32
+                          or ord(c) == 127 or c in CONTROLES_DE_DIRECCION})
     if encontrados:
         visibles = " ".join(repr(c) for c in encontrados)
         raise RutaNoPermitida(f"La ruta contiene caracteres no permitidos ({visibles}): {texto!r}")
@@ -226,6 +233,11 @@ def politica_de_ruta(ruta: str | Path, raices: Sequence[Path], origen: str = "La
         )
     if windows.drive.startswith("\\\\") or texto.startswith(("//", "\\\\")):
         raise RutaNoPermitida(f"{origen} es una ruta de red: \"{texto}\". Solo se abren rutas de este equipo.")
+    if ":" in texto[len(windows.drive):]:
+        # Fase 5b: «archivo.txt:flujo» es un flujo alternativo de NTFS, no un archivo; con él,
+        # «programa.exe:x» dejaba de tener la extensión .exe para la regla de los ejecutables.
+        raise RutaNoPermitida(f'{origen} tiene «:» fuera de la unidad: "{texto}" (un flujo '
+                              "alternativo de un archivo). VOX Desk no lo admite.")
     if not Path(texto).is_absolute():
         raise RutaNoPermitida(
             f"{origen} debe ser absoluta (por ejemplo C:/Users/<usuario>/Proyectos/...), "

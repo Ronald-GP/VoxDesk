@@ -38,12 +38,19 @@ from datetime import datetime
 from pathlib import Path
 
 from .buscar import PESADAS, es_solo_en_la_nube
-from .politica import PROTEGIDAS, AccionRechazada, EXTENSIONES_EJECUTABLES, archivo_protegido
+from .politica import (
+    CONTROLES_DE_DIRECCION,
+    EXTENSIONES_EJECUTABLES,
+    PROTEGIDAS,
+    AccionRechazada,
+    archivo_protegido,
+)
 
 CARACTERES_NO_VALIDOS = frozenset('<>:"/\\|?*')
-NOMBRES_RESERVADOS = frozenset({"con", "prn", "aux", "nul",
-                                *(f"com{i}" for i in range(1, 10)),
-                                *(f"lpt{i}" for i in range(1, 10))})
+# Fase 5b: Windows también reserva COM¹, COM², COM³, LPT¹, LPT², LPT³, CONIN$ y CONOUT$.
+NOMBRES_RESERVADOS = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$",
+                                *(f"com{i}" for i in (*range(1, 10), "¹", "²", "³")),
+                                *(f"lpt{i}" for i in (*range(1, 10), "¹", "²", "³"))})
 LARGO_MAXIMO_NOMBRE = 255
 # crear_archivo_texto solo crea archivos de estas extensiones (sin extensión: .txt).
 EXTENSIONES_DE_TEXTO = (".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".css",
@@ -93,7 +100,8 @@ def validar_nombre(nombre: str) -> str:
         raise AccionRechazada("El nombre está vacío.")
     if ".." in texto:
         raise AccionRechazada(f"El nombre «{texto}» contiene «..»: VOX Desk no lo admite.")
-    malos = sorted({c for c in texto if c in CARACTERES_NO_VALIDOS or ord(c) < 32})
+    malos = sorted({c for c in texto if c in CARACTERES_NO_VALIDOS or ord(c) < 32
+                    or c in CONTROLES_DE_DIRECCION})
     if malos:
         visibles = " ".join(repr(c) for c in malos)
         raise AccionRechazada(f"El nombre «{texto}» tiene caracteres que no valen en un nombre "

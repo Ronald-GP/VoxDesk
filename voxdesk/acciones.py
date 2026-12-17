@@ -1706,20 +1706,35 @@ class Acciones:
                 pass  # apareció mientras tanto: si no es una carpeta, sus archivos se saltan
         hechos: list[tuple[Path, Path, tuple | None]] = []
         saltados = list(plan.saltados)
-        for movimiento in plan.movimientos:
-            destino = movimiento.destino
-            if os.path.lexists(destino):  # apareció mientras tanto: otro sufijo
-                destino = destino.with_name(nombre_libre(destino.parent, movimiento.origen.name))
-            try:
-                mover(movimiento.origen, destino)
-            except PermissionError:
-                saltados.append((movimiento.origen.name, "en uso"))
-                continue
-            except OSError:
-                saltados.append((movimiento.origen.name, "no se pudo mover"))
-                continue
-            hechos.append((movimiento.origen, destino, huella(destino)))
-            self.creados.movido(movimiento.origen, destino, "ordenar")
+        try:
+            for movimiento in plan.movimientos:
+                destino = movimiento.destino
+                if os.path.lexists(destino):  # apareció mientras tanto: otro sufijo
+                    destino = destino.with_name(nombre_libre(destino.parent,
+                                                             movimiento.origen.name))
+                try:
+                    mover(movimiento.origen, destino)
+                except PermissionError:
+                    saltados.append((movimiento.origen.name, "en uso"))
+                    continue
+                except OSError:
+                    saltados.append((movimiento.origen.name, "no se pudo mover"))
+                    continue
+                hechos.append((movimiento.origen, destino, huella(destino)))
+                self.creados.movido(movimiento.origen, destino, "ordenar")
+        except BaseException:
+            # Fase 5b: una interrupción (Ctrl+C) a mitad no deja la carpeta a medias. Cada
+            # archivo se mueve entero o no se mueve; lo ya movido vuelve a su sitio y se borran
+            # las subcarpetas nuevas que queden vacías. Sin acción hecha, nada que registrar.
+            for origen, destino, _ in reversed(hechos):
+                try:
+                    mover(destino, origen)
+                    self.creados.movido(destino, origen, "ordenar interrumpido")
+                except OSError:
+                    pass
+            for ruta in creadas:
+                borrar_carpeta_vacia(ruta)
+            raise
         for ruta in list(creadas):
             if borrar_carpeta_vacia(ruta):
                 creadas.remove(ruta)
