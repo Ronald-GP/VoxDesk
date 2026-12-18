@@ -161,7 +161,7 @@ def test_opciones_del_agent_sdk_son_restrictivas(app_tmp, crear_acciones):
     assert opciones.allowed_tools == [
         "mcp__voxdesk__listar_acciones", "mcp__voxdesk__ejecutar_accion",
     ]
-    assert opciones.system_prompt == construir_system_prompt(app_tmp)
+    assert opciones.system_prompt == construir_system_prompt(app_tmp, perfil="estandar")
 
 
 def test_herramientas_del_agent_sdk_pasan_por_acciones(app_tmp, crear_acciones, espias,

@@ -69,6 +69,14 @@ def clave_de(texto: str) -> str | None:
     return None
 
 
+def nombrada_en(nombre: str, texto: str) -> bool:
+    """`texto` nombra la carpeta `nombre`; si es una conocida, vale cualquiera de sus nombres."""
+    clave = clave_de(nombre)
+    dicho = f" {_normalizar(texto)} "
+    formas = (_normalizar(n) for n in (CARPETAS[clave][3] if clave else (nombre,)))
+    return any(f" {forma} " in dicho for forma in formas if forma)
+
+
 # ---------------------------------------------------------------- rutas
 
 def _guid(texto: str):  # pragma: no cover — solo en Windows

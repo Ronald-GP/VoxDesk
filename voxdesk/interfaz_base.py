@@ -57,6 +57,11 @@ class DatosInterfaz:
     carpeta: str
     avisos: tuple[str, ...] = ()
 
+    @property
+    def motor(self) -> str:
+        """La segunda línea de la cabecera."""
+        return f"{self.modelo} · {self.perfil} · {'local' if self.local else 'remoto'}"
+
 
 def abreviar(carpeta: Path, casa: Path) -> str:
     """La carpeta con ~ en lugar de la carpeta personal."""
@@ -313,8 +318,7 @@ class InterfazBase(App[None]):
             yield self._hueco
             with Vertical(id="datos"):
                 yield Static(TITULO, id="titulo", markup=False)
-                yield Static(f"{datos.modelo} · {datos.perfil} · "
-                             f"{'local' if datos.local else 'remoto'}", id="motor", markup=False)
+                yield Static(datos.motor, id="motor", markup=False)
                 yield Static(datos.carpeta, id="carpeta", markup=False)
         yield self.componer_transcripcion()
         with Horizontal(id="caja", classes="ascii" if self._ascii else ""):

@@ -21,6 +21,7 @@ from . import __version__
 from .acciones import Acciones
 from .agente import Eventos, ajustes_del_motor, crear_agente, en_hilo
 from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
+from .comandos import Comandos, es_comando
 from .config import (SALIR, Configuracion, ErrorConfiguracion, activar,
                      cargar_configuracion)
 from .motor import ErrorMotor
@@ -97,11 +98,12 @@ def avisos_del_banner(local: bool, config: Configuracion,
 async def bucle(config: Configuracion) -> None:
     acciones = crear_acciones(config)
     agente = crear_agente(DIR_APP, acciones)
+    comandos = Comandos(acciones, confirmar_en_consola, agente.hay_plan)
     capacidad = resultado_guardado(ajustes_del_motor(DIR_APP, config))
 
     for linea in lineas_del_banner(agente, config, capacidad):
         print(linea)
-    print('Escribe una orden ("salir" para terminar).\n')
+    print('Escribe una orden ("salir" para terminar; /ayuda para ver los comandos).\n')
 
     async with agente:
         while True:
@@ -113,6 +115,14 @@ async def bucle(config: Configuracion) -> None:
                 continue
             if orden.lower() in SALIR:
                 break
+            if es_comando(orden):  # no llega al modelo
+                respuesta = await en_hilo(comandos.ejecutar, orden)
+                if respuesta.salir:
+                    break
+                print(f"\n{respuesta.texto}\n")
+                if respuesta.perfil and agente.actualizar_perfil():
+                    await agente.reabrir()
+                continue
 
             print("…pensando")
             respuesta = await agente.enviar(orden)

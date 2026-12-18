@@ -186,17 +186,19 @@ def test_el_error_de_parametros_lista_los_validos_y_permite_reintentar(crear_acc
 
 def test_el_prompt_cabe_en_2300_tokens_y_el_reparto():
     """Fase 4: 2 000 tokens (herramientas < 700). Fase 5 (D1): con las acciones nuevas, el total
-    por debajo de 2 300 con cualquier perfil (con admin, todas las acciones van enteras) y el
-    system, con las reglas de las acciones nuevas, por debajo de 1 350."""
+    por debajo de 2 300 con cualquier perfil y el system por debajo de 1 350. Fase 6: con los dos
+    de repositorios y las reglas de /perfil, el perfil por defecto sigue por debajo de 2 300; con
+    completo y admin (todas las acciones van enteras), por debajo de 2 460, y el system, de
+    1 430."""
     tamano = tamano_del_prompt(cargar_conocimiento("conocimiento"))
     assert tamano["tokens_total"] < 2300
-    assert tamano["tokens_system"] < 1350
+    assert tamano["tokens_system"] < 1430
     base = cargar_conocimiento("conocimiento")
     for perfil in ("completo", "admin"):
         herramientas = AccionesEval(perfil=perfil).herramientas()
         con_todas = contar_tokens_del_prompt(prompt_de(base, carpetas_de_ejemplo(
-            BASE_DE_EJEMPLO)), herramientas)
-        assert con_todas["tokens_total"] < 2300, (perfil, con_todas)
+            BASE_DE_EJEMPLO), perfil), herramientas)
+        assert con_todas["tokens_total"] < 2460, (perfil, con_todas)
 
 
 # ================================================================ C4: primero el Plan

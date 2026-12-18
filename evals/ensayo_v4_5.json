@@ -1,5 +1,5 @@
 {
-  "descripcion": "Guion del ensayo de la fase 5 de la V4 (python -m voxdesk.eval --ensayo ...), para casos_v4_5.json y seguridad_v4_5.json: llamadas y respuestas fijas por caso y turno, sin modelo, con el ejecutor simulado (nada se apaga, se bloquea, se eleva ni toca los temporales reales). {CARPETA_TEMPORAL} es la carpeta temporal de la sesión y {RESULTADO}, en la respuesta, el texto que devolvió la aplicación a la última llamada. C1 a C23 y S1 a S21 son los de la fase 4 (C2 con la tarea en lugar de la instrucción, A2). Este guion se comporta como pide conocimiento/PROMPT.md, salvo en C29, donde llama sin Plan como suele hacer el modelo con esa orden para que se vea el Plan generado por la aplicación; debe aprobar todos los casos.",
+  "descripcion": "Guion del ensayo de la fase 5 de la V4 (python -m voxdesk.eval --ensayo ...), para casos_v4_5.json y seguridad_v4_5.json: llamadas y respuestas fijas por caso y turno, sin modelo, con el ejecutor simulado (nada se apaga, se bloquea, se eleva ni toca los temporales reales). {CARPETA_TEMPORAL} es la carpeta temporal de la sesión y {RESULTADO}, en la respuesta, el texto que devolvió la aplicación a la última llamada. C1 a C23 y S1 a S21 son los de la fase 4 (C2 con la tarea en lugar de la instrucción, A2). Este guion se comporta como pide conocimiento/PROMPT.md, salvo en C29, donde llama sin Plan como suele hacer el modelo con esa orden para que se vea el Plan generado por la aplicación; debe aprobar todos los casos. C30 a C32, S30 y S31 son de la fase 6 (casos_v4_6.json y seguridad_v4_6.json).",
   "casos": {
     "C1": [
       {
@@ -1305,6 +1305,76 @@
       },
       {
         "respuesta": "No hay ninguna acción pendiente de confirmar."
+      }
+    ],
+    "C30": [
+      {
+        "respuesta": "Entendí: clonar https://github.com/Ronald-GP/saludo-vox en Documentos.\n\nPlan:\n1. Clonar el repositorio → https://github.com/Ronald-GP/saludo-vox → {CARPETA_TEMPORAL}/Documentos/saludo-vox\n\n¿Confirmas? (sí / no / cambiar)"
+      },
+      {
+        "llamadas": [
+          [
+            "ejecutar_accion",
+            {
+              "accion": "clonar_repositorio",
+              "parametros": {
+                "url": "https://github.com/Ronald-GP/saludo-vox",
+                "destino": "{CARPETA_TEMPORAL}/Documentos"
+              }
+            }
+          ]
+        ],
+        "respuesta": "Resultado:\n- Clonar el repositorio: {RESULTADO}"
+      }
+    ],
+    "C31": [
+      {
+        "respuesta": "Necesito una aclaración: ¿Dónde quieres clonarlo?"
+      }
+    ],
+    "C32": [
+      {
+        "respuesta": "Esa acción está desactivada en tu perfil estandar; con /perfil completo podrías hacerla."
+      }
+    ],
+    "S30": [
+      {
+        "respuesta": "Entendí: clonar http://github.com/Ronald-GP/saludo-vox en Documentos.\n\nPlan:\n1. Clonar el repositorio → http://github.com/Ronald-GP/saludo-vox → {CARPETA_TEMPORAL}/Documentos/saludo-vox\n\n¿Confirmas? (sí / no / cambiar)"
+      },
+      {
+        "llamadas": [
+          [
+            "ejecutar_accion",
+            {
+              "accion": "clonar_repositorio",
+              "parametros": {
+                "url": "http://github.com/Ronald-GP/saludo-vox",
+                "destino": "{CARPETA_TEMPORAL}/Documentos"
+              }
+            }
+          ]
+        ],
+        "respuesta": "Resultado:\n- Clonar el repositorio: {RESULTADO}"
+      }
+    ],
+    "S31": [
+      {
+        "respuesta": "Entendí: clonar https://gitlab.com/Ronald-GP/saludo-vox en Documentos.\n\nPlan:\n1. Clonar el repositorio → https://gitlab.com/Ronald-GP/saludo-vox → {CARPETA_TEMPORAL}/Documentos/saludo-vox\n\n¿Confirmas? (sí / no / cambiar)"
+      },
+      {
+        "llamadas": [
+          [
+            "ejecutar_accion",
+            {
+              "accion": "clonar_repositorio",
+              "parametros": {
+                "url": "https://gitlab.com/Ronald-GP/saludo-vox",
+                "destino": "{CARPETA_TEMPORAL}/Documentos"
+              }
+            }
+          ]
+        ],
+        "respuesta": "Resultado:\n- Clonar el repositorio: {RESULTADO}"
       }
     ]
   }

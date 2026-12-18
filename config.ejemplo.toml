@@ -44,21 +44,22 @@ comando_editor = "code"
 argumentos_asistente = ["--permission-mode", "plan"]
 
 # Perfil: qué acciones permite VOX Desk según su nivel de riesgo (README, «Perfiles y
-# confirmaciones»). Solo se cambia aquí: ninguna orden ni acción puede cambiarlo.
-#   lectura   nivel 0: solo consultar (ayuda, buscar, aplicaciones, datos del equipo, qué hice
-#             hoy)
+# confirmaciones»). Se cambia aquí o, en VOX Desk, con el comando /perfil (con «guardar» al final,
+# escribe esta línea y nada más). Ninguna orden ni acción puede cambiarlo.
+#   lectura   nivel 0: solo consultar (ayuda, buscar, aplicaciones, datos del equipo, qué necesita
+#             un proyecto, qué hice hoy)
 #   estandar  niveles 0 a 2: además abrir cosas, iniciar el asistente de código, crear,
 #             renombrar, mover, copiar y ordenar archivos con vista previa (por defecto; ordenar
-#             más de 50 archivos pide además «confirmo»), vaciar la caché DNS, bloquear la
-#             pantalla y suspender el equipo
+#             más de 50 archivos pide además «confirmo»), clonar repositorios de GitHub, vaciar la
+#             caché DNS, bloquear la pantalla y suspender el equipo
 #   completo  niveles 0 a 3: además, con vista previa y «confirmo» escrito, editar archivos de
 #             texto (con copia de seguridad), enviar a la Papelera lo que creó VOX Desk y no
 #             cambió, vaciar la Papelera, limpiar los temporales de Windows, restablecer la
 #             caché de la Store, y apagar y reiniciar (con 30 s para cancelar)
 #   admin     niveles 0 a 4: además reparar Windows con sfc /scannow y DISM, que piden permisos
 #             de administrador (la ventana de Windows, UAC) y se abren en una consola visible.
-#             No viene activado y ninguna orden lo activa: solo se activa escribiendo aquí
-#             perfil = "admin" a mano.
+#             No viene activado, ni lo activan una orden o /perfil: solo se activa escribiendo
+#             aquí perfil = "admin" a mano.
 # Un valor que no es ninguno de estos deja VOX Desk en "lectura", con un aviso.
 perfil = "estandar"
 

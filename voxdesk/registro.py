@@ -22,6 +22,8 @@ _OTRAS_CLAVES = re.compile(r"\b(?:sk-(?!ant-)[A-Za-z0-9_\-]{16,}|gsk_[A-Za-z0-9]
 # de 32 o más letras y números): los de arriba conservan su marca.
 _PATRONES_DEL_FILTRO = tuple(patron for nombre, patron in PATRONES_DE_CLAVE
                              if nombre not in ("sk-", "gsk_", "AIza"))
+# El usuario y la contraseña de una dirección (https://usuario:contraseña@servidor/...).
+_EN_LA_DIRECCION = re.compile(r"(?<=://)[^/\s@]+(?=@)")
 # Claves de este proceso (la del motor), que nunca se escriben aunque aparezcan en una orden.
 _SECRETOS: set[str] = set()
 
@@ -39,6 +41,7 @@ def _limpiar(texto: str) -> str:
         linea = linea.replace(secreto, "***")
     linea = _CLAVES.sub("sk-ant-***", linea)
     linea = _OTRAS_CLAVES.sub("***", linea)
+    linea = _EN_LA_DIRECCION.sub("***", linea)
     for patron in _PATRONES_DEL_FILTRO:
         linea = patron.sub("***", linea)
     return linea

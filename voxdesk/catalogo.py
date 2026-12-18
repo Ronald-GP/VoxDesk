@@ -51,6 +51,13 @@ Plan con origen y destino: una acción puede exigir que el Plan confirmado muest
 la vez (`Preparada.objetivos_todos`: una de cada grupo), por ejemplo el origen y el destino de
 mover.
 
+Pregunta en lugar de error: si falta un dato que solo puede dar el usuario (`Parametro.si_falta`,
+el destino de clonar_repositorio), la acción lanza `FaltaDato` y el resultado es la pregunta. No
+cuenta como parámetro mal puesto ni se reintenta: la orden siguiente trae la respuesta.
+
+Perfil: sale de config.toml y solo lo cambia el usuario, editando el archivo o con el comando de la
+aplicación /perfil (comandos.py), que llama a `Puerta.cambiar_perfil`. Ninguna acción puede.
+
 Reintento: si una llamada trae parámetros que la acción no tiene o le faltan los obligatorios
 (`ParametrosInvalidos`), la respuesta lista los parámetros válidos y el modelo puede repetirla
 una vez en el mismo turno, sin otro «sí», con la misma acción y el mismo destino. Un segundo
@@ -79,6 +86,11 @@ class ParametrosInvalidos(AccionRechazada):
     """La llamada trae parámetros que la acción no tiene, o le faltan obligatorios: se puede
     reintentar una vez (ver el docstring del módulo)."""
 
+
+class FaltaDato(AccionRechazada):
+    """Falta algo que solo puede decir el usuario: el mensaje es la pregunta."""
+
+
 NIVELES = {
     0: "sin confirmación",
     1: "con tu «sí» a un Plan",
@@ -88,6 +100,8 @@ NIVELES = {
 }
 PERFILES = {"lectura": 0, "estandar": 2, "completo": 3, "admin": 4}
 PERFIL_POR_DEFECTO = "estandar"
+# El que solo se activa editando config.toml a mano.
+PERFIL_A_MANO = "admin"
 CADUCIDAD_S = 60.0
 PALABRA_CONFIRMO = "confirmo"
 MAX_TEXTO_PARAMETRO = 2000
@@ -108,6 +122,8 @@ PIE_PLAN = "¿Confirmas? (sí / no / cambiar)"
 YA_EJECUTADA = "no se repitió: la aplicación ya la ejecutó tras el «sí» del usuario. Resultado: {}"
 # Largo máximo de un parámetro en una línea del Plan generado.
 MAXIMO_EN_EL_PLAN = 160
+# Lo que recibe el modelo cuando falta un dato que solo puede dar el usuario.
+PREGUNTAR = "falta un dato y no se hizo nada. Pregunta al usuario, sin proponer nada: «{}»"
 # Para el Plan de «deshaz lo último»: al final del resultado de lo que se puede deshacer.
 PARA_DESHACER = "Para deshacerla: {}."
 
@@ -164,6 +180,8 @@ class Parametro:
     tipo: str = "texto"
     obligatorio: bool = False
     maximo: int = MAX_TEXTO_PARAMETRO
+    # Obligatorio, pero solo lo sabe el usuario: si falta, la acción hace esta pregunta.
+    si_falta: str = ""
 
     def validar(self, valor: Any) -> str:
         if self.tipo == "reemplazo":
@@ -317,6 +335,11 @@ def descripcion_para_el_modelo(catalogo: Catalogo, nivel_maximo: int) -> str:
     return "\n".join(lineas)
 
 
+def perfil_para(nivel: int) -> str:
+    """El perfil más bajo que permite las acciones de ese nivel."""
+    return min((p for p in PERFILES if PERFILES[p] >= nivel), key=PERFILES.__getitem__)
+
+
 def _detalle_de(accion: Accion, nivel_maximo: int) -> list[str]:
     estado = "activa" if accion.nivel <= nivel_maximo else "desactivada en tu perfil"
     lineas = [f"- {accion.id} · nivel {accion.nivel} ({NIVELES[accion.nivel]}) · {estado}:"
@@ -442,11 +465,8 @@ class Puerta:
     def __init__(self, catalogo: Catalogo, preguntar: Preguntar, perfil: str = PERFIL_POR_DEFECTO,
                  registro: Any = None, reloj: Callable[[], float] = time.monotonic,
                  simular: bool = False, confirmacion_previa: bool = False):
-        if perfil not in PERFILES:
-            raise ValueError(f"Perfil desconocido: {perfil!r}")
         self.catalogo = catalogo
-        self.perfil = perfil
-        self.nivel_maximo = PERFILES[perfil]
+        self._fijar_perfil(perfil)
         self._preguntar = preguntar
         self.registro = registro
         self.reloj = reloj
@@ -474,6 +494,21 @@ class Puerta:
         # Verdadero mientras la aplicación ejecuta las llamadas en espera que confirmó el «sí».
         self.por_la_app = False
         self._comando: str | None = None
+
+    # ---------- perfil ----------
+
+    def _fijar_perfil(self, perfil: str) -> None:
+        if perfil not in PERFILES:
+            raise ValueError(f"Perfil desconocido: {perfil!r}")
+        self.perfil = perfil
+        self.nivel_maximo = PERFILES[perfil]
+
+    def cambiar_perfil(self, perfil: str) -> None:
+        """Otro perfil para lo que queda de sesión (comando /perfil). Lo que estaba en espera o
+        confirmado con el anterior deja de valer."""
+        self._fijar_perfil(perfil)
+        self._permiso = None
+        self._pendientes, self._confirmados = [], []
 
     # ---------- turnos del usuario ----------
 
@@ -512,6 +547,15 @@ class Puerta:
 
     def hay_pendientes(self) -> bool:
         return bool(self._pendientes)
+
+    def en_espera(self) -> list[tuple[str, dict[str, str]]]:
+        """Las llamadas de este turno que esperan el «sí» (acción y parámetros): así una puede
+        contar con lo que hará otra del mismo Plan (clonar en una carpeta que se va a crear)."""
+        return [(p.accion, dict(p.parametros)) for p in self._pendientes]
+
+    def confirmado_en_el_plan(self, texto: str) -> bool:
+        """El Plan al que el usuario acaba de decir «sí» muestra `texto`."""
+        return self._permiso is not None and aparece_en(texto, self._permiso.plan)
 
     def pendientes_confirmados(self) -> list[tuple[str, dict[str, str]]]:
         """Las llamadas en espera que confirmó el «sí» de este turno (acción y parámetros), para
@@ -586,6 +630,8 @@ class Puerta:
             preparada = accion.preparar(args)
         except ParametrosInvalidos as error:  # un valor fuera de su lista (página, tema...)
             return self._fallo_de_parametros(accion.id, args, error)
+        except FaltaDato as pregunta:
+            return self._fin(accion.id, args, accion.nivel, PREGUNTAR.format(pregunta), False)
         except AccionRechazada as error:
             return self._fin(accion.id, args, accion.nivel, f"no se ejecutó: {error}", True)
         self._comando = preparada.comando
@@ -684,6 +730,8 @@ class Puerta:
         texto = (f"no se ejecutó: Esa acción está desactivada en tu perfil (perfil "
                  f"«{self.perfil}»: acciones hasta el nivel {self.nivel_maximo}; esta es de nivel "
                  f"{nivel}).")
+        if perfil_para(nivel) != PERFIL_A_MANO:
+            texto += f" Con /perfil {perfil_para(nivel)}, el usuario podría hacerla."
         if nivel == 4:
             texto += (' Las de nivel 4 solo funcionan con el perfil admin, que se activa '
                       'escribiendo perfil = "admin" a mano en config.toml.')
@@ -714,7 +762,8 @@ class Puerta:
             if valor is None or (valor == "" and not conocidos[nombre].obligatorio):
                 continue
             args[nombre] = conocidos[nombre].validar(valor)
-        faltan = [p.nombre for p in accion.parametros if p.obligatorio and p.nombre not in args]
+        faltan = [p.nombre for p in accion.parametros
+                  if p.obligatorio and not p.si_falta and p.nombre not in args]
         if faltan:
             raise ParametrosInvalidos(f"Faltan parámetros en {accion.id}: {', '.join(faltan)}.")
         if accion.validar is not None:
@@ -878,7 +927,7 @@ def accion_que_hice_hoy(registro_de: Callable[[], Any]) -> Accion:
 # Lo que «qué hice hoy» no resume: las consultas (nivel 0) y las órdenes sin acción.
 # listar_favoritos se retiró en la fase 3, pero puede seguir en registros anteriores.
 NO_SE_RESUMEN = ("que_hice_hoy", "sin acción", "buscar", "listar_aplicaciones", "info_equipo",
-                 "listar_favoritos", "ayuda")
+                 "listar_favoritos", "ayuda", "analizar_dependencias")
 
 
 def resumen_de_hoy(registro: Any, hoy: datetime | None = None) -> str:

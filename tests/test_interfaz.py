@@ -632,6 +632,107 @@ def test_lo_que_se_hizo_solo_cuenta_lo_ejecutado():
     ]) == ["abrir_carpeta: explorer C:/a", "mover: falló: acceso denegado"]
 
 
+# ---------------------------------------------------------------- comandos con «/»
+
+def cabecera(app: Interfaz) -> str:
+    return str(app.query_one("#motor", Static).render())
+
+
+async def mandar(piloto, linea: str) -> None:
+    """Escribe un comando y espera a que la caja vuelva a estar lista."""
+    await escribir(piloto, linea)
+    await hasta(piloto, lambda: not piloto.app.query_one(Input).disabled)
+    await piloto.pause()
+
+
+def test_un_comando_no_llega_al_agente():
+    app = crear("Hola.")
+
+    async def prueba(piloto):
+        await mandar(piloto, "/ayuda")
+        assert "V▮ /ayuda" in textos(app) and any("/perfil <nombre>" in t for t in textos(app))
+        await mandar(piloto, "/otro")
+        assert textos(app)[-3:] == ["V▮ /otro", "Comando desconocido. Escribe /ayuda", ""]
+        assert app.agente.motor.pedidos == [] and app.agente._mensajes == []
+        assert app.acciones.registro.entradas() == [] and app.estados == ["reposo"]
+        await ordenar(piloto, "hola")
+        [pedido] = app.agente.motor.pedidos
+        assert [m["texto"] for m in pedido] == ["hola"]
+    abrir(app, prueba)
+
+
+def test_subir_de_perfil_con_confirmo_y_bajar_sin_el():
+    app = crear()
+
+    async def prueba(piloto):
+        assert cabecera(app) == "modelo-x · estandar · remoto"
+        await escribir(piloto, "/perfil completo")
+        await hasta(piloto, lambda: app._pregunta is not None)
+        assert estado(app) == "perfil estandar · esperando «confirmo» · Esc cancelar"
+        assert app.query_one(Input).placeholder == "confirmo"
+        await escribir(piloto, "confirmo")
+        await hasta(piloto, lambda: app.datos.perfil == "completo")
+        await piloto.pause()
+        assert cabecera(app) == "modelo-x · completo · remoto"
+        assert estado(app).startswith("perfil completo · ") and app.reproductor.estado == "reposo"
+        assert app.acciones.puerta.perfil == "completo" and PENSANDO not in textos(app)
+        await mandar(piloto, "/perfil lectura")
+        assert cabecera(app) == "modelo-x · lectura · remoto"
+        assert "perfil lectura" in estado(app) and app.acciones.puerta.nivel_maximo == 0
+    abrir(app, prueba)
+
+
+def test_esc_no_sube_de_perfil():
+    app = crear()
+
+    async def prueba(piloto):
+        await escribir(piloto, "/perfil completo")
+        await hasta(piloto, lambda: app._pregunta is not None)
+        await piloto.press("escape")
+        await hasta(piloto, lambda: not app.query_one(Input).disabled)
+        await piloto.pause()
+        assert textos(app)[-2] == "Cancelado: tu perfil sigue siendo estandar."
+        assert "estandar" in cabecera(app) and app.acciones.puerta.perfil == "estandar"
+    abrir(app, prueba)
+
+
+def test_un_plan_sigue_pendiente_salvo_si_cambia_el_perfil(tmp_path):
+    app = crear([carpeta(tmp_path, "fotos")], "Entendí: crear «fotos».")
+
+    async def prueba(piloto):
+        await ordenar(piloto, "crea fotos")
+        await mandar(piloto, "/ayuda")
+        assert "esperando «sí»" in estado(app) and app.reproductor.estado == "esperando"
+        await mandar(piloto, "/perfil lectura")
+        assert any("ya no vale: repite la orden" in t for t in textos(app))
+        assert "esperando" not in estado(app) and app.reproductor.estado == "reposo"
+        await ordenar(piloto, "sí")
+        assert textos(app)[-2] == SIN_PENDIENTE and not (tmp_path / "fotos").exists()
+    abrir(app, prueba)
+
+
+def test_con_un_motor_que_fija_el_perfil_se_vuelve_a_abrir():
+    app = crear("Hola.")
+    motor, pasos = app.agente.motor, []
+    abrir_motor, cerrar_motor = motor.abrir, motor.cerrar
+
+    async def con_nota(nombre, hacer):
+        pasos.append(nombre)
+        await hacer()
+    motor.abrir = lambda: con_nota("abre", abrir_motor)
+    motor.cerrar = lambda: con_nota("cierra", cerrar_motor)
+    motor.recomponer = lambda system, herramientas: pasos.append("recompone")
+
+    async def prueba(piloto):
+        await mandar(piloto, "/perfil lectura")
+        await ordenar(piloto, "hola")  # espera a que esté abierto otra vez
+        assert pasos == ["abre", "recompone", "cierra", "abre"] and textos(app)[-2] == "Hola."
+        await escribir(piloto, "/exit")
+        await hasta(piloto, lambda: app._exit)
+        assert pasos[-1] == "cierra" and motor.abierto is False
+    abrir(app, prueba)
+
+
 # ---------------------------------------------------------------- salir
 
 @pytest.mark.parametrize("orden", ["/exit", "salir", "EXIT", "quit"])

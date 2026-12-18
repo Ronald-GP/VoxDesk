@@ -10,6 +10,9 @@ Dos hilos: las acciones corren en el suyo (agente.en_hilo). Cuando la puerta pre
 (`Interfaz.confirmar`) o hay una cuenta atrás (`Interfaz.cuenta_atras`), ese hilo espera a lo que
 haga el usuario en la interfaz.
 
+Las líneas que empiezan por «/» son comandos de la aplicación (comandos.py): no pasan por el agente.
+Corren en su propio hilo, porque pueden pedir «confirmo» con la misma pregunta que las acciones.
+
 Cancelar un turno (Esc) no corta nada a medias: se cancela la tarea, `Freno` no deja empezar más
 acciones, se espera a la que esté en marcha y se anota en el historial del agente lo que pasó.
 """
@@ -35,8 +38,9 @@ from textual.widgets import Input, Static
 
 from . import identidad
 from .acciones import Resultado
-from .agente import Eventos, espera_respuesta
+from .agente import Eventos, en_hilo, espera_respuesta
 from .catalogo import PALABRA_CONFIRMO, tiene_plan
+from .comandos import Comandos, es_comando
 from .config import SALIR, ConfigInterfaz
 from .identidad import CELDA, FONDO, Opciones
 from .interfaz_base import (DatosInterfaz, InterfazBase, conocer_terminal, ensamblar,
@@ -181,7 +185,9 @@ class Interfaz(InterfazBase, Eventos):
         self._escritas: frozenset[int] = frozenset()  # filas del último refresco de Textual
         self._salir_al_terminar = False
         self._abierto, self._cierre = asyncio.Event(), asyncio.Event()
+        self._reabrir = False  # cerrar el motor y volver a abrirlo, sin salir
         self.acciones, self.agente = crear(self)
+        self.comandos = Comandos(self.acciones, self.confirmar, self.agente.hay_plan)
         self._freno = Freno(self.acciones.ejecutar)
         self.acciones.ejecutar = self._freno.ejecutar
 
@@ -290,11 +296,17 @@ class Interfaz(InterfazBase, Eventos):
 
     async def _abrir_motor(self) -> None:
         """Abre y cierra el motor en la misma tarea. La interfaz ya se puede usar mientras se abre:
-        la primera orden espera."""
+        la primera orden espera. Lo vuelve a abrir si un perfil nuevo lo necesita."""
         try:
-            async with self.agente:
-                self._abierto.set()
-                await self._cierre.wait()
+            abrir = True
+            while abrir:
+                async with self.agente:
+                    self._abierto.set()
+                    await self._cierre.wait()
+                abrir = self._reabrir
+                if abrir:
+                    self._reabrir = False
+                    self._cierre.clear()
         except ErrorMotor as error:
             self.error = error
         except asyncio.CancelledError:
@@ -303,6 +315,7 @@ class Interfaz(InterfazBase, Eventos):
         self.exit()
 
     def _cerrar(self) -> None:
+        self._reabrir = False
         self._cierre.set()
         if not self._abierto.is_set():
             self._sesion.cancel()
@@ -327,6 +340,13 @@ class Interfaz(InterfazBase, Eventos):
             return
         if orden.lower() in SALIR | {ORDEN_DE_SALIR}:
             self._cerrar()
+            return
+        if es_comando(orden):
+            self._freno.soltar()
+            self.transcripcion.siguiendo = True
+            self.transcripcion.orden(orden)
+            self._deshabilitar_caja()
+            self.run_worker(self._atender_comando(orden), name="comando")
             return
         self._plan = False
         self._freno.soltar()
@@ -364,6 +384,30 @@ class Interfaz(InterfazBase, Eventos):
             self._cerrar()
         else:
             self._habilitar_caja()
+
+    async def _atender_comando(self, linea: str) -> None:
+        """Un comando de la aplicación: ni el agente ni su historial se enteran."""
+        respuesta = await en_hilo(self.comandos.ejecutar, linea)
+        if respuesta.salir:
+            self._cerrar()
+            return
+        if respuesta.perfil:
+            self._cambiar_perfil(respuesta.perfil)
+        self.transcripcion.esperar(None)
+        self.transcripcion.respuesta(f"{respuesta.texto}\n")
+        self.listo()
+        self._habilitar_caja()
+
+    def _cambiar_perfil(self, perfil: str) -> None:
+        """La puerta ya tiene el perfil nuevo: lo muestran la cabecera y la línea de estado, y el
+        agente recompone lo que sabe de él."""
+        self.datos = replace(self.datos, perfil=perfil)
+        self.query_one("#motor", Static).update(self.datos.motor)
+        self._plan = False
+        if self.agente.actualizar_perfil():
+            self._abierto.clear()
+            self._reabrir = True
+            self._cierre.set()
 
     # ------------------------------------------------------------ cancelar
 

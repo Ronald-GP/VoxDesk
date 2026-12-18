@@ -8,8 +8,9 @@ Campo profundidad_busqueda: cuántos niveles de carpetas recorre la acción busc
 cada carpeta de partida (de 1 a 10; por defecto 5).
 
 Campo perfil: el nivel de riesgo máximo de las acciones (lectura, estandar, completo, admin; ver
-voxdesk/catalogo.py). Solo se cambia editando este archivo: ninguna acción puede tocarlo. Un perfil
-que no existe deja VOX Desk en "lectura" (el más restrictivo), con un aviso.
+voxdesk/catalogo.py). Solo lo cambia el usuario: editando este archivo o con el comando /perfil
+<nombre> guardar (`guardar_perfil`, que escribe esa línea y nada más). Ninguna acción puede tocarlo.
+Un perfil que no existe deja VOX Desk en "lectura" (el más restrictivo), con un aviso.
 
 Sección [importantes] (fase 5): nombres, extensiones y palabras de ruta que se añaden a las reglas
 de archivo importante de politica.py (lo importante nunca va a la Papelera con VOX Desk). Solo
@@ -549,6 +550,55 @@ def configuracion_activa() -> Configuracion:
     return _activa if _activa is not None else cargar_configuracion()
 
 
+# ---------------------------------------------------------------- escritura del perfil
+
+_PERFIL = re.compile(r"(?m)^([ \t]*(?:perfil|\"perfil\"|'perfil')[ \t]*=[ \t]*)"
+                     r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*')")
+_SECCION = re.compile(r"(?m)^[ \t]*\[")
+
+
+def con_perfil(texto: str, perfil: str) -> str:
+    """El texto de config.toml con `perfil = "<perfil>"` y todo lo demás igual, letra a letra. Sin
+    esa línea, la añade antes de la primera sección. Lanza `ErrorConfiguracion` si no puede cambiar
+    solo eso."""
+    seccion = _SECCION.search(texto)
+    corte = seccion.start() if seccion else len(texto)
+    arriba, abajo = texto[:corte], texto[corte:]
+    nuevo, cambios = _PERFIL.subn(lambda m: f'{m[1]}"{perfil}"', arriba, count=1)
+    if not cambios:
+        salto = "\r\n" if "\r\n" in texto else "\n"
+        pegado = arriba and not arriba.endswith("\n")
+        nuevo = f'{arriba}{salto if pegado else ""}perfil = "{perfil}"{salto}'
+    nuevo += abajo
+    try:
+        esperado = tomllib.loads(texto) | {"perfil": perfil}
+        bien = tomllib.loads(nuevo) == esperado
+    except tomllib.TOMLDecodeError:
+        bien = False
+    if not bien:
+        raise ErrorConfiguracion("no pude cambiar el perfil sin tocar nada más. Edítalo a mano: "
+                                 f'perfil = "{perfil}"')
+    return nuevo
+
+
+def guardar_perfil(archivo: Path, perfil: str) -> None:
+    """Escribe el perfil en config.toml. Solo lo llama el comando /perfil <nombre> guardar."""
+    if perfil not in PERFILES:
+        raise ValueError(f"Perfil desconocido: {perfil!r}")
+    if not Path(archivo).is_file():
+        raise ErrorConfiguracion("no existe; copia config.ejemplo.toml para crearlo.")
+    marca = b"\xef\xbb\xbf"
+    contenido = Path(archivo).read_bytes()
+    con_marca = contenido.startswith(marca)
+    try:
+        texto = contenido.removeprefix(marca).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ErrorConfiguracion("no es un archivo UTF-8.") from None
+    nuevo = con_perfil(texto, perfil)
+    if nuevo != texto:
+        Path(archivo).write_bytes((marca if con_marca else b"") + nuevo.encode("utf-8"))
+
+
 # ---------------------------------------------------------------- escritura (primer arranque)
 
 def _cadena(texto: str) -> str:
@@ -597,7 +647,8 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         f"argumentos_asistente = [{argumentos}]",
         "",
         "# Perfil: lectura | estandar | completo | admin (nivel de riesgo máximo de las",
-        "# acciones; config.ejemplo.toml lo explica). Solo se cambia editando este archivo.",
+        "# acciones; config.ejemplo.toml lo explica). Se cambia aquí o con /perfil en VOX Desk;",
+        "# admin, solo aquí.",
         f"perfil = {_cadena(PERFIL_POR_DEFECTO)}",
         "",
         "# Niveles de carpetas que recorre la acción buscar (de 1 a 10).",

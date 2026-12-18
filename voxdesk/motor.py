@@ -40,7 +40,7 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -768,18 +768,19 @@ class MotorSDK:
         self.modelo = modelo
         self.esfuerzo = esfuerzo
         self._llamadas: list[Llamada] = []
+        self._ejecutar = ejecutar
+        self._sesion: str | None = None  # la conversación, para seguirla si hay que reabrir
 
         def anotar(nombre: str, argumentos: Any) -> None:
             self._llamadas.append(Llamada(id=f"sdk-{len(self._llamadas) + 1}", nombre=nombre,
                                           argumentos=argumentos))
 
-        self.herramientas_sdk = herramientas_sdk(herramientas, ejecutar, anotar)
+        self._anotar = anotar
+        servidor = self._servidor(herramientas)
         nombres = [d["name"] for d in herramientas]
-        servidor = sdk.create_sdk_mcp_server(name=self.SERVIDOR, version="1.0.0",
-                                             tools=self.herramientas_sdk)
         self.opciones = sdk.ClaudeAgentOptions(
             system_prompt=system_prompt,
-            mcp_servers={self.SERVIDOR: servidor},
+            mcp_servers=servidor,
             tools=[],  # sin herramientas integradas del SDK (Bash, Read, Write, Edit...)
             # Solo las herramientas que ofrecen estas acciones.
             allowed_tools=[f"mcp__{self.SERVIDOR}__{n}" for n in nombres],
@@ -800,10 +801,32 @@ class MotorSDK:
     def descripcion(self) -> str:
         return f"SDK de agentes con tu sesión local · esfuerzo {self.esfuerzo}"
 
+    def _servidor(self, herramientas: list[dict[str, Any]]) -> dict[str, Any]:
+        """El servidor que ofrece las herramientas al SDK."""
+        sdk = importar_opcional("claude_agent_sdk")
+        self.herramientas_sdk = herramientas_sdk(herramientas, self._ejecutar, self._anotar)
+        return {self.SERVIDOR: sdk.create_sdk_mcp_server(name=self.SERVIDOR, version="1.0.0",
+                                                         tools=self.herramientas_sdk)}
+
+    def recomponer(self, system_prompt: str, herramientas: list[dict[str, Any]]) -> None:
+        """Otro system prompt y otras herramientas. El SDK los fija al abrir: valen cuando se
+        cierre y se vuelva a abrir, con la misma conversación."""
+        self.opciones = replace(self.opciones, system_prompt=system_prompt,
+                                mcp_servers=self._servidor(herramientas), resume=self._sesion)
+
     async def abrir(self) -> None:
         sdk = importar_opcional("claude_agent_sdk")
+        self._a_medias = False
         self._cliente = sdk.ClaudeSDKClient(options=self.opciones)
-        await self._cliente.connect()
+        try:
+            await self._cliente.connect()
+        except sdk.ClaudeSDKError:
+            if self.opciones.resume is None:
+                raise
+            # La conversación anterior ya no está: se sigue con una nueva.
+            self.opciones = replace(self.opciones, resume=None)
+            self._cliente = sdk.ClaudeSDKClient(options=self.opciones)
+            await self._cliente.connect()
 
     async def cerrar(self) -> None:
         if self._cliente is not None:
@@ -850,6 +873,7 @@ class MotorSDK:
                 elif isinstance(mensaje, sdk.ResultMessage):
                     final = mensaje
             self._a_medias = False
+            self._sesion = getattr(final, "session_id", None) or self._sesion
         except sdk.ClaudeSDKError as error:
             raise ErrorMotor(f"Error del SDK de agentes: {error}") from None
 

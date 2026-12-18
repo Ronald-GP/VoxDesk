@@ -15,8 +15,9 @@ Fase 5, bloque A:
 - A5: un «sí» sin nada pendiente (la respuesta anterior no tenía Plan ni pregunta) recibe solo
   `SIN_PENDIENTE`, sin llamar al modelo.
 
-System prompt (`construir_system_prompt`): conocimiento/PROMPT.md y las carpetas conocidas de este
-equipo con su ruta (`carpetas_compactas`). El catálogo de acciones no va en el prompt: va en la
+System prompt (`construir_system_prompt`): conocimiento/PROMPT.md, las carpetas conocidas de este
+equipo con su ruta (`carpetas_compactas`) y el perfil del usuario (`perfil_compacto`). Si el usuario
+lo cambia con /perfil, `Agente.actualizar_perfil` lo recompone. El catálogo de acciones no va en el prompt: va en la
 descripción de la herramienta ejecutar_accion, generada desde el código.
 
 El motor sale de la sección [motor] de config.toml (`crear_agente`):
@@ -41,7 +42,7 @@ from dotenv import dotenv_values
 
 from . import registro
 from .acciones import Acciones, Resultado
-from .catalogo import es_afirmacion, tiene_plan
+from .catalogo import PERFILES, es_afirmacion, tiene_plan
 # Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
 from .config import (
     ESFUERZO_POR_DEFECTO,
@@ -94,8 +95,10 @@ def extraer_reglas_no_negociables(especificacion: str) -> str | None:
     return coincidencia.group(0).strip() if coincidencia else None
 
 
-def construir_system_prompt(dir_app: Path, carpetas: list[CarpetaConocida] | None = None) -> str:
-    """conocimiento/PROMPT.md (o las reglas de la especificación) + las carpetas conocidas.
+def construir_system_prompt(dir_app: Path, carpetas: list[CarpetaConocida] | None = None,
+                            perfil: str | None = None) -> str:
+    """conocimiento/PROMPT.md (o las reglas de la especificación) + las carpetas conocidas + el
+    perfil del usuario.
 
     El prompt se llama PROMPT.md a propósito, no como el archivo de instrucciones que el
     asistente de código carga solo en las carpetas en las que trabaja: así no se convierte en
@@ -111,7 +114,7 @@ def construir_system_prompt(dir_app: Path, carpetas: list[CarpetaConocida] | Non
             "proyectos y aplicaciones y prepara sesiones del asistente de código. Responde "
             "siempre en español y de forma breve.\n\n" + reglas
         )
-    return componer_system_prompt(base, carpetas or [])
+    return componer_system_prompt(base, carpetas or [], perfil)
 
 
 def carpetas_compactas(carpetas: list[CarpetaConocida]) -> str:
@@ -121,10 +124,18 @@ def carpetas_compactas(carpetas: list[CarpetaConocida]) -> str:
     return "\n".join(f"- {c.nombre}: {c.ruta.as_posix()}" for c in carpetas)
 
 
-def componer_system_prompt(prompt: str, carpetas: list[CarpetaConocida]) -> str:
-    """Prompt principal + carpetas conocidas. Lo usan la app, el eval y la prueba de capacidad."""
-    return (f"{prompt.strip()}\n\n<carpetas_conocidas>\n{carpetas_compactas(carpetas)}\n"
-            "</carpetas_conocidas>")
+def perfil_compacto(perfil: str) -> str:
+    """El perfil del usuario y el nivel máximo de cada uno, en una línea."""
+    return f"{perfil} (nivel: {', '.join(f'{p} {n}' for p, n in PERFILES.items())})"
+
+
+def componer_system_prompt(prompt: str, carpetas: list[CarpetaConocida],
+                           perfil: str | None = None) -> str:
+    """Prompt principal + carpetas conocidas + perfil. Lo usan la app, el eval y la prueba de
+    capacidad."""
+    texto = (f"{prompt.strip()}\n\n<carpetas_conocidas>\n{carpetas_compactas(carpetas)}\n"
+             "</carpetas_conocidas>")
+    return f"{texto}\n<perfil>{perfil_compacto(perfil)}</perfil>" if perfil else texto
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +224,8 @@ class Agente:
         self.motor = motor
         self._eventos = eventos or Eventos()
         self._system = system_prompt
+        # Cómo volver a componerlo si cambia el perfil (None: el que recibió, tal cual).
+        self.componer_system: Callable[[], str] | None = None
         self._acciones = acciones
         # Las herramientas de acciones.py (V4: listar_acciones y ejecutar_accion, generadas del
         # catálogo); cada motor las traduce.
@@ -268,6 +281,30 @@ class Agente:
 
     async def __aexit__(self, *exc: Any) -> None:
         await self.motor.cerrar()
+
+    def hay_plan(self) -> bool:
+        """La última respuesta tiene un Plan sin contestar."""
+        return tiene_plan(self._ultima_respuesta)
+
+    def actualizar_perfil(self) -> bool:
+        """El usuario cambió de perfil con /perfil: recompone el system prompt y las herramientas.
+        La conversación sigue, salvo un Plan sin contestar, que ya no se puede confirmar. Devuelve
+        si hay que cerrar y volver a abrir el motor para que los use (`reabrir`)."""
+        if self.componer_system is not None:
+            self._system = self.componer_system()
+        self._herramientas = self._acciones.herramientas()
+        if self.hay_plan():
+            self._ultima_respuesta = None
+        recomponer = getattr(self.motor, "recomponer", None)
+        if recomponer is None:
+            return False
+        recomponer(self._system, self._herramientas)
+        return True
+
+    async def reabrir(self) -> None:
+        """Cierra y vuelve a abrir el motor, en la tarea que lo abrió."""
+        await self.motor.cerrar()
+        await self.motor.abrir()
 
     async def ejecutar_herramienta(self, nombre: str, argumentos: Any) -> Resultado:
         """Ejecuta una llamada del modelo con acciones.py (fuera del bucle de eventos)."""
@@ -460,10 +497,22 @@ def crear_agente(dir_app: Path, acciones: Acciones, system_prompt: str | None = 
     usa el eval); `eventos` recibe los avisos de lo que va haciendo. Lanza `ErrorMotor` si el motor
     no se puede crear (clave o paquetes que faltan).
     """
-    entorno = leer_configuracion(dir_app)
-    if system_prompt is None:
+    if system_prompt is not None:
+        return _con_motor(dir_app, acciones, system_prompt, eventos)
+
+    def componer() -> str:
         carpetas = getattr(acciones, "carpetas_conocidas", None)
-        system_prompt = construir_system_prompt(dir_app, carpetas() if carpetas else [])
+        puerta = getattr(acciones, "puerta", None)
+        return construir_system_prompt(dir_app, carpetas() if carpetas else [],
+                                       getattr(puerta, "perfil", None))
+    agente = _con_motor(dir_app, acciones, componer(), eventos)
+    agente.componer_system = componer
+    return agente
+
+
+def _con_motor(dir_app: Path, acciones: Acciones, system_prompt: str,
+               eventos: Eventos | None) -> Agente:
+    entorno = leer_configuracion(dir_app)
     config = getattr(acciones, "config", None)
     motor = getattr(config, "motor", None) or ConfigMotor()
     ajustes = ajustes_del_motor(dir_app, config, entorno)

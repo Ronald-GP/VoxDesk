@@ -18,7 +18,14 @@
   reiniciar (3), sfc_scannow (4) y dism_restaurar (4). No hay comando libre: las de
   mantenimiento son programas de System32 con argumentos fijos (`MANTENIMIENTO`, `ELEVADOS`).
   Nada se borra para siempre salvo al deshacer lo que creó VOX Desk, al limpiar los temporales
-  (en Python, solo dentro de %TEMP%) y al vaciar la Papelera.
+  (en Python, solo dentro de %TEMP%) y al vaciar la Papelera. Fase 6: clonar_repositorio (2) y
+  analizar_dependencias (0).
+- Repositorios (fase 6): clonar_repositorio solo acepta https://github.com/<usuario>/<repositorio>
+  y la carpeta que dijo el usuario (si no la dijo, pregunta); la vista previa sale de la API pública
+  de GitHub y sin licencia reconocible pide «confirmo». git se llama sin la configuración del
+  usuario, sin hooks, filtros ni credenciales (repositorios.py) y nada de lo clonado se ejecuta.
+  Deshacer lo envía a la Papelera si sigue intacto (`politica.motivos_de_un_clon`).
+  analizar_dependencias (dependencias.py) solo lee.
 - Archivos de riesgo alto (fase 5): editar_texto guarda antes una copia de seguridad;
   enviar_a_papelera solo envía lo que creó VOX Desk, no cambió y no es importante
   (`politica.motivos_importante`), y siempre a la Papelera de reciclaje (papelera.py).
@@ -40,10 +47,11 @@
 - Destino de las que abren algo: `ruta`, una ruta absoluta (la que dio el usuario, la de una
   carpeta conocida o un resultado de buscar) o el nombre de una carpeta conocida (carpetas.py).
   Todo pasa por la política de rutas antes de ejecutar nada.
-- `subprocess.run` recibe siempre una lista de argumentos, nunca una cadena para un shell; cada
+- `subprocess` recibe siempre una lista de argumentos, nunca una cadena para un shell; cada
   programa se lanza por su ruta absoluta (`candidatos_de_comando`) y las consultas usan comandos
-  fijos (`_consultar`). El único texto del modelo que llega a un comando es la instrucción para
-  el asistente, saneada y como un argumento más.
+  fijos (`_consultar`). Del texto del modelo solo llegan a un comando, cada uno como un argumento
+  más, la instrucción para el asistente, saneada, y la dirección de un repositorio, rehecha a partir
+  de su usuario y su nombre ya validados.
 - El asistente de código se lanza con argumentos_asistente de config.toml (por defecto
   `--permission-mode plan`, `MODO_PERMISOS_PLAN`): propone los cambios antes de aplicarlos.
 - Su instrucción pasa por el filtro de filtro.py: con algo que parezca una clave, se rechaza; con
@@ -70,6 +78,7 @@ import os
 import time
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -84,6 +93,7 @@ from .aplicaciones import Aplicacion, Menu, elegir, es_nombre_de_aplicacion, fil
 from .archivos import (
     CRITERIOS,
     EXTENSIONES_DE_TEXTO,
+    NOMBRES_RESERVADOS,
     MAXIMO_BYTES_COPIA,
     MAXIMO_ARCHIVOS_COPIA,
     MAXIMO_CONTENIDO,
@@ -113,11 +123,12 @@ from .archivos import (
     validar_nombre,
 )
 from .buscar import TIPOS, buscar, es_solo_en_la_nube, normalizar_nombre, texto_del_resultado
-from .carpetas import CarpetaConocida, Resolver, carpetas_conocidas, clave_de
+from .carpetas import CarpetaConocida, Resolver, carpetas_conocidas, clave_de, nombrada_en
 from .catalogo import (
     NIVELES,
     Accion,
     Catalogo,
+    FaltaDato,
     Inverso,
     Parametro,
     ParametrosInvalidos,
@@ -131,6 +142,7 @@ from .catalogo import (
 )
 from .catalogo import herramientas as herramientas_del_catalogo
 from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
+from .dependencias import COMANDOS_DE_VERSION, analizar, texto_del_analisis
 from .equipo import TEMAS, Equipo, validar_host
 from .papelera import ErrorPapelera, PapeleraDeWindows, PapeleraSimulada
 from .registro import RegistroCreados, carpeta_de_respaldos
@@ -141,15 +153,35 @@ from .politica import (
     PROTEGIDAS,
     ZONAS_PROTEGIDAS,
     AccionRechazada,
+    RutaNoEncontrada,
     RutaNoPermitida,
     archivo_protegido,
     dentro_de,
     es_raiz,
     exigir_archivo_permitido,
     exigir_existencia,
+    motivos_de_un_clon,
     motivos_importante,
     politica_de_ruta,
     sin_caracteres_prohibidos,
+)
+from .repositorios import (
+    LICENCIAS,
+    TIEMPO_CLONAR_S,
+    TIEMPO_ESTADO_S,
+    EstadoDelClon,
+    Ficha,
+    GitHubNoResponde,
+    Repositorio,
+    RepositorioNoExiste,
+    argumentos_de_clonar,
+    argumentos_de_estado,
+    consultar_github,
+    entorno_de_git,
+    leer_estado,
+    leer_ficha,
+    leer_url,
+    una_linea,
 )
 
 # Las dos herramientas que ve el modelo.
@@ -232,6 +264,8 @@ MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
 
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
+TIEMPO_VERSION_S = 10  # `programa --version`
+VIGENCIA_FICHA_S = 300.0  # la ficha de GitHub: entre el Plan y su «sí» no se pide dos veces
 SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
 SIN_DESHACER_MANTENIMIENTO = "no tiene deshacer: es una acción de mantenimiento de Windows"
 # Lo que VOX Desk no hace (acción ayuda).
@@ -239,7 +273,8 @@ NO_HACE = ("borrar archivos o carpetas para siempre (solo envía a la Papelera d
            "archivo que creó él, que no cambió y que no es importante, y deshace lo que creó si "
            "no ha cambiado), sobrescribir nada (editar un texto guarda antes una copia de "
            "seguridad), instalar programas, ejecutar comandos o programas que no estén en su "
-           "catálogo, git push, cambiar la configuración de Windows (solo abre sus páginas), "
+           "catálogo ni nada de un repositorio clonado, git push, cambiar la configuración de "
+           "Windows (solo abre sus páginas), "
            "usar permisos de administrador (salvo sfc y DISM con el perfil admin), ni manejar "
            "contraseñas o claves")
 SIN_DESHACER_SIMULADO = "no tiene deshacer: era una simulación y no se tocó nada"
@@ -250,6 +285,11 @@ PALABRAS_DEL_CRITERIO = {"tipo": ("tipo", "tipos", "extensión", "extensiones", 
 # Estado de git de un repositorio: (tiene cambios sin confirmar, detalle); None si no se pudo
 # comprobar con seguridad.
 EstadoGit = Callable[[Path], tuple[bool | None, str]]
+# Fase 6: quien ejecuta git (argumentos sin el programa y segundos como máximo), quien consulta la
+# API de GitHub (usuario y repositorio) y quien dice la versión de un programa (None: no está).
+EjecutarGit = Callable[[list[str], float], subprocess.CompletedProcess]
+ConsultarGitHub = Callable[[str, str], dict[str, Any]]
+VersionDe = Callable[[str], str | None]
 # Errores de Windows al abrir una aplicación: permisos cancelados (UAC) o destino que no existe.
 _PERMISOS_CANCELADOS = {5, 740, 1223}
 _NO_EXISTE = {2, 3, 1155}
@@ -354,7 +394,8 @@ def _mostrar(argv: list[str]) -> str:
     return " ".join(partes)
 
 
-def _consultar(argv: list[str]) -> str:
+def _consultar(argv: list[str], carpeta: Path | None = None,
+               limite: float = TIEMPO_LIMITE_S) -> str:
     """Salida de un comando fijo de consulta (Get-StartApps, tasklist). Lista y sin shell."""
     proceso = subprocess.run(
         argv,
@@ -362,8 +403,9 @@ def _consultar(argv: list[str]) -> str:
         capture_output=True,
         text=True,
         errors="replace",
-        timeout=TIEMPO_LIMITE_S,
+        timeout=limite,
         check=False,
+        cwd=carpeta,
     )
     if proceso.returncode != 0:
         raise OSError(f"{Path(argv[0]).stem} terminó con el código {proceso.returncode}")
@@ -371,8 +413,8 @@ def _consultar(argv: list[str]) -> str:
 
 
 def _lanzar(argv: list[str]) -> subprocess.CompletedProcess:
-    """Lanza un programa. Con `_consultar`, los únicos puntos del programa que llaman a
-    subprocess: siempre con lista y sin shell."""
+    """Lanza un programa. Con `_consultar` y `_correr_git`, los únicos puntos del programa que
+    llaman a subprocess: siempre con lista y sin shell."""
     return subprocess.run(
         argv,
         stdin=subprocess.DEVNULL,
@@ -383,6 +425,74 @@ def _lanzar(argv: list[str]) -> subprocess.CompletedProcess:
         timeout=TIEMPO_LIMITE_S,
         check=False,
     )
+
+
+def _del_path(nombre: str) -> str | None:
+    """La ruta de un programa en las carpetas del PATH. No mira la carpeta actual, como sí hace
+    Windows: VOX Desk puede haberse abierto dentro de un repositorio ajeno."""
+    extensiones = (".exe", ".cmd", ".bat") if sys.platform == "win32" else ("",)
+    for carpeta in os.environ.get("PATH", "").split(os.pathsep):
+        carpeta = carpeta.strip('"')
+        for extension in extensiones if os.path.isabs(carpeta) else ():
+            ruta = os.path.join(carpeta, nombre + extension)
+            if os.path.isfile(ruta) and os.access(ruta, os.X_OK):
+                return ruta
+    return None
+
+
+def _correr_git(argv: list[str], limite: float) -> subprocess.CompletedProcess:
+    """Ejecuta git con el entorno de `entorno_de_git`. Si se agota el tiempo, lo termina con los
+    procesos que haya abierto (el que descarga no es git, sino un hijo suyo) y lanza
+    TimeoutExpired. La salida va a archivos temporales: con tuberías, esperaría a esos hijos."""
+    aparte = {} if sys.platform == "win32" else {"start_new_session": True}
+    with tempfile.TemporaryFile() as salida, tempfile.TemporaryFile() as errores:
+        proceso = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=salida, stderr=errores,
+                                   env=entorno_de_git(os.environ), **aparte)
+        try:
+            codigo = proceso.wait(limite)
+        except subprocess.TimeoutExpired:
+            if sys.platform == "win32":
+                _lanzar([os.path.expandvars("%SystemRoot%\\System32\\taskkill.exe"), "/PID",
+                         str(proceso.pid), "/T", "/F"])
+            else:
+                os.killpg(proceso.pid, signal.SIGKILL)
+            proceso.wait(TIEMPO_LIMITE_S)
+            raise
+        textos = []
+        for archivo in (salida, errores):
+            archivo.seek(0)
+            textos.append(archivo.read().decode("utf-8", errors="replace"))
+    return subprocess.CompletedProcess(argv, codigo, *textos)
+
+
+def _git(argumentos: list[str], limite: float) -> subprocess.CompletedProcess:
+    """git instalado en el equipo. Sin él, `AccionRechazada` con cómo instalarlo."""
+    ejecutable = _del_path("git")
+    if ejecutable is None:
+        raise AccionRechazada("git no está instalado en este equipo (no está en el PATH). "
+                              "Instálalo desde https://git-scm.com/downloads y repite la orden.")
+    return _correr_git([ejecutable, *argumentos], limite)
+
+
+def _version_instalada(programa: str) -> str | None:
+    """La versión de un programa de `COMANDOS_DE_VERSION`: vacía si está pero no la dice; None si
+    no está. El comando es fijo y corre en la carpeta del propio programa, no en la del proyecto."""
+    estado = None
+    for nombre, opcion in COMANDOS_DE_VERSION[programa]:
+        ejecutable = _del_path(nombre)
+        if ejecutable is None:
+            continue
+        carpeta = Path(ejecutable).parent
+        try:
+            salida = _consultar([ejecutable, opcion], carpeta=carpeta, limite=TIEMPO_VERSION_S)
+        except (OSError, subprocess.SubprocessError):
+            # Windows trae un «python» que solo lleva a la Store: no está instalado.
+            if carpeta.name.casefold() != "windowsapps":
+                estado = ""
+            continue
+        version = re.search(r"\d+(?:\.\d+)+", salida)
+        return version[0] if version else ""
+    return estado
 
 
 def _lanzar_elevado(programa: str, parametros: str) -> int:
@@ -467,6 +577,13 @@ P_TEXTO_NUEVO = Parametro("texto_nuevo", "Texto completo nuevo, exacto como lo d
 P_REEMPLAZAR = Parametro("reemplazar", 'Objeto {"buscar": texto que aparece una vez, "por": '
                          "texto dictado por el usuario}.", tipo="reemplazo",
                          maximo=2 * MAXIMO_CONTENIDO + 40)
+# Repositorios (fase 6).
+P_URL = Parametro("url", "https://github.com/<usuario>/<repositorio>, la que dio el usuario.",
+                  obligatorio=True, maximo=300)
+P_DONDE_CLONAR = Parametro("destino", "Carpeta donde clonar, como ruta: la que dijo el usuario. Si "
+                           "no la dijo, pregúntale.", obligatorio=True,
+                           si_falta="¿Dónde quieres clonarlo?")
+P_RUTA_PROYECTO = Parametro("ruta", "Carpeta del proyecto, como ruta.", obligatorio=True)
 # editar_texto: solo archivos de texto plano de hasta 1 MB.
 MAXIMO_EDITABLE = 1024 * 1024
 MAXIMO_LINEAS_DIFF = 40
@@ -655,7 +772,9 @@ class Acciones:
                  papelera: Any = None, respaldos: Path | None = None,
                  ultimo_commit: Callable[[Path], float | None] | None = None,
                  temporales: Path | None = None,
-                 cuenta_atras: Callable[[int, str], bool] | None = None):
+                 cuenta_atras: Callable[[int, str], bool] | None = None,
+                 git: EjecutarGit | None = None, github: ConsultarGitHub | None = None,
+                 version_de: VersionDe | None = None):
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
@@ -689,6 +808,12 @@ class Acciones:
         self._temporales = temporales
         self._cuenta_atras = cuenta_atras or (
             (lambda segundos, aviso: True) if simular else cuenta_atras_en_consola)
+        # Repositorios (fase 6): quien ejecuta git, quien consulta GitHub y quien mira las
+        # versiones instaladas; las fichas ya consultadas, con su hora.
+        self._git = git or _git
+        self._github = github or consultar_github
+        self._version_de = version_de or _version_instalada
+        self._fichas: dict[Repositorio, tuple[float, Ficha]] = {}
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -780,6 +905,12 @@ class Acciones:
                    self._preparar_elevado("sfc_scannow")),
             Accion("dism_restaurar", "Repara la imagen de Windows con DISM (administrador).", 4,
                    (), self._preparar_elevado("dism_restaurar")),
+            # Repositorios (fase 6).
+            Accion("clonar_repositorio", "Clona un repositorio de GitHub.", 2,
+                   (P_URL, P_DONDE_CLONAR), self._preparar_clonar, destinos=("url", "destino")),
+            Accion("analizar_dependencias", "Qué programas y paquetes pide un proyecto y "
+                   "qué no ejecutará VOX.", 0,
+                   (P_RUTA_PROYECTO,), self._preparar_analizar, destinos=ruta),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
         ]
@@ -1339,19 +1470,25 @@ class Acciones:
         return destino
 
     @staticmethod
-    def _git_para_consultar(repositorio: Path) -> tuple[str | None, str]:
-        """El ejecutable de git para consultar `repositorio`, o None y el motivo. No se consulta,
-        por prudencia, si su .git apunta a otro sitio o su configuración puede ejecutar programas
-        (filtros, fsmonitor, include)."""
+    def _motivo_para_no_consultar(repositorio: Path) -> str | None:
+        """Por qué no se llama a git dentro de `repositorio`, por prudencia: su .git apunta a otro
+        sitio o su configuración puede ejecutar programas (filtros, fsmonitor, include)."""
         git = repositorio / ".git"
         if not git.is_dir():
-            return None, "su .git apunta a otro sitio (worktree o submódulo)"
+            return "su .git apunta a otro sitio (worktree o submódulo)"
         try:
             config = (git / "config").read_text(encoding="utf-8", errors="replace").casefold()
         except OSError:
             config = ""
         if any(clave in config for clave in ("fsmonitor", "[filter", "[include")):
-            return None, "su configuración de git ejecutaría programas al consultarlo"
+            return "su configuración de git ejecutaría programas al consultarlo"
+        return None
+
+    def _git_para_consultar(self, repositorio: Path) -> tuple[str | None, str]:
+        """El ejecutable de git para consultar `repositorio`, o None y el motivo."""
+        motivo = self._motivo_para_no_consultar(repositorio)
+        if motivo:
+            return None, motivo
         ejecutable = shutil.which("git.exe") or shutil.which("git")
         if not ejecutable:
             return None, "git no está instalado"
@@ -2186,3 +2323,197 @@ class Acciones:
                 raise AccionRechazada(str(error)) from None
             return Preparada(ejecutar=lambda: self.equipo.conexion(host))
         return Preparada(ejecutar=getattr(self.equipo, tema))
+
+    # ---------- repositorios (fase 6) ----------
+
+    def _preparar_clonar(self, args: dict[str, str]) -> Preparada:
+        nada = "No se clonó nada."
+        try:
+            repositorio = leer_url(args["url"])
+        except ValueError as error:
+            raise AccionRechazada(f"{error} {nada}") from None
+        destino = args.get("destino", "").strip()
+        if not destino or not self._lo_dijo_el_usuario(destino):
+            raise FaltaDato(P_DONDE_CLONAR.si_falta)
+        carpeta = self._donde_clonar(destino)
+        final = self._carpeta_del_clon(carpeta, repositorio.nombre)
+        self._git(["--version"], TIEMPO_LIMITE_S)  # si no está instalado, lo dice ahora
+        ficha, problema = self._ficha(repositorio)
+        comando = f'git clone --no-recurse-submodules {repositorio.url}.git "{final}"'
+        seguro = ficha is not None and ficha.licencia_reconocida
+
+        def operar() -> Resultado:
+            try:
+                proceso = self._git(argumentos_de_clonar(repositorio, final), TIEMPO_CLONAR_S)
+            except subprocess.TimeoutExpired:
+                return Resultado(f"falló: la descarga pasó de {TIEMPO_CLONAR_S:.0f} s y se paró. "
+                                 + self._retirar_a_medias(final), True)
+            if proceso.returncode != 0:
+                ultima = (str(proceso.stderr or "").strip().splitlines() or [""])[-1]
+                detalle = una_linea(ultima, 200) or f"código {proceso.returncode}"
+                return Resultado(f"falló: git no pudo clonar {repositorio.url} ({detalle}). "
+                                 + self._retirar_a_medias(final), True)
+            estado, _ = self._estado_del_clon(final)
+            commit = estado.commit if estado else ""
+            self.creados.anotar("creado", final, "repositorio", commit, "clonar_repositorio")
+            return Resultado(f'hecho: clonado {repositorio.url} en "{final}"'
+                             + (f" (commit {commit[:7]})" if commit[:1].isalnum() else "")
+                             + ". No se ejecutó nada de su contenido.",
+                             inverso=self._inverso_clonado(final, estado))
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=self._vista_del_clon(repositorio, final, ficha, problema),
+                         nivel_confirmacion=None if seguro else 3,
+                         objetivos_todos=((repositorio.url, f"{repositorio.url}.git",
+                                           repositorio.completo),
+                                          (*self._alternativas(destino, carpeta), str(final))),
+                         como_deshacer=self._como("enviarlo a la Papelera si sigue sin cambios"))
+
+    def _lo_dijo_el_usuario(self, destino: str) -> bool:
+        """¿Es `destino` una carpeta que nombró el usuario en esta sesión (por su ruta, su nombre o
+        el de la carpeta conocida), o que vio en el Plan que acaba de confirmar? Sin turnos del
+        usuario (llamadas directas de código), sí."""
+        if not self._turnos_usuario or self.puerta.confirmado_en_el_plan(destino):
+            return True
+        ruta = destino.strip('"').rstrip("\\/")
+        conocida = next((c.nombre for c in self.carpetas_conocidas()
+                         if os.path.normcase(str(c.ruta)) == os.path.normcase(ruta)), None)
+        nombre = conocida or PureWindowsPath(ruta).name or ruta
+        return nombrada_en(nombre, "\n".join(self._turnos_usuario))
+
+    def _donde_clonar(self, destino: str) -> Path:
+        """La carpeta de destino: existe, o la creará una crear_carpeta que espera el mismo «sí»."""
+        origen = "La carpeta donde clonar"
+        try:
+            return self._carpeta_existente(destino, origen)
+        except RutaNoEncontrada:
+            ruta = politica_de_ruta(destino, self.raices(), origen)
+            for accion, args in self.puerta.en_espera():
+                if accion == "crear_carpeta":
+                    padre = self._carpeta_existente(args["ruta_padre"], "La carpeta donde crear")
+                    nueva = padre / validar_nombre(args["nombre"])
+                    if os.path.normcase(str(nueva)) == os.path.normcase(str(ruta)):
+                        return ruta
+            raise
+
+    def _carpeta_del_clon(self, carpeta: Path, nombre: str) -> Path:
+        """<destino>/<nombre del repositorio>: cumple la política y no existe o está vacía."""
+        if nombre.endswith(".") or nombre.split(".")[0].casefold() in NOMBRES_RESERVADOS:
+            raise AccionRechazada(f"«{nombre}» no puede ser el nombre de una carpeta en Windows. "
+                                  "No se clonó nada.")
+        final = politica_de_ruta(carpeta / nombre, self.raices(), "La carpeta del repositorio")
+        if os.path.lexists(final) and (es_enlace(final) or not carpeta_vacia(final)):
+            raise AccionRechazada(f'ya existe «{nombre}» en "{carpeta}" y no está vacía: VOX Desk '
+                                  "nunca sobrescribe. No se clonó nada.")
+        return final
+
+    def _ficha(self, repositorio: Repositorio) -> tuple[Ficha | None, str]:
+        """La ficha de GitHub, o None y por qué no la hay. Si GitHub dice que el repositorio no
+        existe, `AccionRechazada`."""
+        momento, ficha = self._fichas.get(repositorio, (0.0, None))
+        if ficha is not None and time.monotonic() - momento < VIGENCIA_FICHA_S:
+            return ficha, ""
+        try:
+            ficha = leer_ficha(self._github(repositorio.usuario, repositorio.nombre), repositorio)
+        except RepositorioNoExiste:
+            raise AccionRechazada(f"GitHub no encuentra {repositorio.url}: no existe o no es "
+                                  "público. No se clonó nada.") from None
+        except GitHubNoResponde as error:
+            return None, str(error)
+        self._fichas[repositorio] = (time.monotonic(), ficha)
+        return ficha, ""
+
+    @staticmethod
+    def _vista_del_clon(repositorio: Repositorio, final: Path, ficha: Ficha | None,
+                        problema: str) -> str:
+        lineas = ["Clonar un repositorio de GitHub:", f"  {repositorio.url}", f"  → {final}"]
+        atencion = ""
+        if ficha is None:
+            lineas.append(f"  Nombre: {repositorio.completo}")
+            atencion = (f"GitHub no dio los datos del repositorio ({problema}): no se conocen su "
+                        "descripción, su licencia, su tamaño ni su rama.")
+        else:
+            tamano = ("no consta" if ficha.tamano_kb is None
+                      else _tamano(max(1, ficha.tamano_kb) * 1024))
+            lineas += [f"  Nombre: {ficha.nombre}",
+                       f"  Descripción: {ficha.descripcion or '(sin descripción)'}",
+                       f"  Licencia: {ficha.licencia or 'ninguna que GitHub reconozca'}",
+                       f"  Tamaño aproximado: {tamano}",
+                       f"  Rama por defecto: {ficha.rama or 'no consta'}"]
+            if not ficha.licencia_reconocida:
+                atencion = ("su licencia no es una de las que VOX Desk reconoce "
+                            f"({', '.join(sorted(LICENCIAS))}): puede que no tengas permiso para "
+                            "usar ese código.")
+        if atencion:
+            lineas.append(f"Atención: {atencion}")
+        lineas.append("Solo se descargan sus archivos: no se ejecuta nada del repositorio.")
+        return "\n".join(lineas)
+
+    def _retirar_a_medias(self, final: Path) -> str:
+        """Lo que dejó una descarga que no terminó. git suele borrarlo; si no, a la Papelera."""
+        if not final.is_dir() or carpeta_vacia(final):
+            return "No quedó nada en la carpeta."
+        try:
+            self.papelera.enviar(final)
+        except ErrorPapelera:
+            return f'Quedó a medias en "{final}": puedes borrarla.'
+        return "Lo que había descargado se envió a la Papelera."
+
+    def _estado_del_clon(self, carpeta: Path) -> tuple[EstadoDelClon | None, str]:
+        """El commit y los cambios de un repositorio clonado, o None y por qué no se sabe."""
+        motivo = self._motivo_para_no_consultar(carpeta)
+        if motivo:
+            return None, motivo
+        salidas = []
+        for argumentos in argumentos_de_estado(carpeta):
+            try:
+                proceso = self._git(argumentos, TIEMPO_ESTADO_S)
+            except (AccionRechazada, OSError, subprocess.SubprocessError):
+                return None, "git no pudo consultarlo"
+            if proceso.returncode != 0:
+                return None, "git no pudo consultarlo"
+            salidas.append(proceso.stdout or "")
+        return leer_estado(*salidas), ""
+
+    def _inverso_clonado(self, carpeta: Path, al_clonar: EstadoDelClon | None) -> Inverso:
+        """Deshacer clonar_repositorio: la carpeta entera a la Papelera, solo si sigue tal como se
+        descargó (la excepción de `politica.motivos_de_un_clon`)."""
+        def comprobar() -> str | None:
+            if not os.path.lexists(carpeta):
+                return f'«{carpeta.name}» ya no está en "{carpeta.parent}" (se movió o se borró).'
+            entrada = self.creados.creado(carpeta)
+            if (entrada is None or entrada.get("tipo") != "repositorio" or es_enlace(carpeta)
+                    or not carpeta.is_dir()):
+                return f"«{carpeta.name}» ya no es la carpeta que clonó VOX Desk."
+            ahora, motivo = self._estado_del_clon(carpeta)
+            if al_clonar is None or ahora is None:
+                return (f"no pude comprobar si «{carpeta.name}» tiene cambios tuyos "
+                        f"({motivo or 'no consta cómo estaba al clonarlo'}).")
+            motivos = motivos_de_un_clon(replace(al_clonar, commit=entrada.get("hash", "")), ahora)
+            if motivos:
+                return (f"«{carpeta.name}» ya es un proyecto activo: {'; '.join(motivos)}. VOX "
+                        "Desk no lo envía a la Papelera; hazlo tú si ya no lo necesitas.")
+            return None
+
+        def aplicar() -> Resultado:
+            motivo = comprobar()
+            if motivo:
+                return Resultado(f"no se puede deshacer: {motivo} No se tocó nada.", True)
+            try:
+                self.papelera.enviar(carpeta)
+            except ErrorPapelera as error:
+                return Resultado(f"falló: {error}", True)
+            self.creados.anotar("papelera", carpeta, "repositorio",
+                                al_clonar.commit if al_clonar else "", "clonar_repositorio")
+            self._anotar_deshacer(f'deshacer clonar_repositorio: enviar "{carpeta}" a la Papelera')
+            return Resultado(f'hecho: enviado a la Papelera "{carpeta}", que clonó VOX Desk y '
+                             "seguía sin cambios.")
+        return Inverso(aplicar=aplicar, comprobar=comprobar,
+                       descripcion=f'enviar a la Papelera la carpeta "{carpeta}" si sigue sin '
+                                   "cambios (la clonó VOX Desk)",
+                       vista_previa="Deshacer clonar_repositorio: enviar a la Papelera la carpeta "
+                                    f"que clonó VOX Desk, si sigue sin cambios:\n  {carpeta}",
+                       objetivos=(str(carpeta), carpeta.name))
+
+    def _preparar_analizar(self, args: dict[str, str]) -> Preparada:
+        carpeta = self._carpeta_existente(args["ruta"], "La carpeta del proyecto")
+        return Preparada(ejecutar=lambda: texto_del_analisis(analizar(carpeta), self._version_de))

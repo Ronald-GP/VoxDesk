@@ -33,6 +33,7 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from typing import Any
 
 # `code` y el asistente de código suelen ser archivos .cmd: Windows los ejecuta a través de
 # cmd.exe aunque subprocess no use un shell, y cmd.exe interpreta estos caracteres. Se rechazan
@@ -498,6 +499,25 @@ def _creado_en(info: os.stat_result) -> float:
     if os.name == "nt":
         return float(info.st_ctime)
     return float(min(info.st_ctime, info.st_mtime))
+
+
+def motivos_de_un_clon(al_clonar: Any, ahora: Any) -> list[str]:
+    """La excepción a las reglas de archivo importante (fase 6): un repositorio que clonó VOX Desk,
+    sin cambios locales ni commits nuevos desde entonces, no cuenta como proyecto activo. Lo que
+    hay en la carpeta es exactamente lo que se descargó, así que ninguna regla de
+    `motivos_importante` (repositorio con commits recientes, carpeta Proyectos, tamaño...) se le
+    aplica. Compara los dos `repositorios.EstadoDelClon`; devuelve por qué ya es del usuario (vacío
+    si sigue intacto)."""
+    motivos: list[str] = []
+    nuevos = [c for c in ahora.cambios if c not in al_clonar.cambios]
+    if nuevos:
+        mas = f" y {len(nuevos) - 3} más" if len(nuevos) > 3 else ""
+        motivos.append(f"tiene cambios locales ({', '.join(nuevos[:3])}{mas})")
+    if ahora.commit != al_clonar.commit or ahora.commits_propios:
+        motivos.append("tiene commits nuevos desde que se clonó")
+    if ahora.reserva:
+        motivos.append("tiene cambios guardados con git stash")
+    return motivos
 
 
 def motivos_importante(ruta: Path, reglas: ReglasImportantes = REGLAS_BASE, *,

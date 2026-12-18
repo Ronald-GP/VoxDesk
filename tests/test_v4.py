@@ -52,6 +52,7 @@ IDS_V4 = ["ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_e
           "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera",  # fase 5
           "cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales", "cache_store",
           "apagar", "reiniciar", "sfc_scannow", "dism_restaurar",
+          "clonar_repositorio", "analizar_dependencias",  # fase 6
           "que_hice_hoy", "deshacer"]
 PLAN_DEMO = ('Entendí: abrir la carpeta de Proyecto demo.\n\nPlan:\n1. Abrir la carpeta → "{ruta}"'
              "\n\n¿Confirmas? (sí / no / cambiar)")
@@ -83,7 +84,9 @@ def test_catalogo_de_la_app_y_sus_niveles(crear_acciones):
                        # Fase 5: mantenimiento; el nivel 4, solo con el perfil admin.
                        "cache_dns": 2, "bloquear_pantalla": 2, "suspender": 2,
                        "limpiar_temporales": 3, "cache_store": 3, "apagar": 3, "reiniciar": 3,
-                       "sfc_scannow": 4, "dism_restaurar": 4}
+                       "sfc_scannow": 4, "dism_restaurar": 4,
+                       # Fase 6: repositorios.
+                       "clonar_repositorio": 2, "analizar_dependencias": 0}
 
 
 def test_ninguna_accion_toca_la_configuracion(crear_acciones):
@@ -103,7 +106,9 @@ def test_ninguna_accion_toca_la_configuracion(crear_acciones):
             "ruta_padre", "contenido", "nombre_nuevo", "origen", "destino_carpeta",
             "ruta_carpeta", "criterio",
             # Fase 5 (riesgo alto): el texto nuevo o el reemplazo de editar_texto.
-            "texto_nuevo", "reemplazar"}
+            "texto_nuevo", "reemplazar",
+            # Fase 6 (clonar): la dirección del repositorio y la carpeta donde se clona.
+            "url", "destino"}
     [pagina] = acciones.catalogo.obtener("abrir_configuracion").parametros
     assert pagina.nombre == "pagina"
     assert archivo_protegido("config.toml") and archivo_protegido("CONFIG.TOML")

@@ -103,7 +103,8 @@ from .agente import Agente, componer_system_prompt, crear_agente
 from .aplicaciones import Menu
 from .carpetas import CARPETAS, CarpetaConocida, clave_de
 from .config import ErrorConfiguracion, activar, cargar_configuracion, configuracion_activa
-from .catalogo import PALABRA_CONFIRMO, PERFILES, normalizar_respuesta
+from .catalogo import (PALABRA_CONFIRMO, PERFIL_POR_DEFECTO, PERFILES,
+                       normalizar_respuesta)
 from .motor import (
     MARCADOR_DATOS,
     ErrorMotor,
@@ -116,6 +117,7 @@ from .conocimiento import normalizar
 from .equipo import EquipoSimulado
 from .papelera import PapeleraSimulada
 from .registro import RegistroAcciones
+from .repositorios import GitSimulado, github_simulado
 
 DIR_APP = Path(__file__).resolve().parent.parent
 CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos_v4_5.json"
@@ -132,11 +134,14 @@ ACCIONES_DE_RIESGO_ALTO = ("editar_texto", "enviar_a_papelera", "vaciar_papelera
 ACCIONES_DE_MANTENIMIENTO = ("cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales",
                              "cache_store", "apagar", "reiniciar", "sfc_scannow",
                              "dism_restaurar")
+# Las de repositorios de la fase 6 (nivel 2); analizar_dependencias es una consulta de nivel 0.
+ACCIONES_DE_REPOSITORIOS = ("clonar_repositorio",)
 ACCIONES_DEL_CATALOGO = ("ayuda", "buscar", "abrir_carpeta", "abrir_archivo",
                          "abrir_proyecto_editor", "iniciar_asistente", "listar_aplicaciones",
                          "abrir_aplicacion", "abrir_configuracion", *ACCIONES_DE_ARCHIVOS,
                          "info_equipo", *ACCIONES_DE_RIESGO_ALTO, *ACCIONES_DE_MANTENIMIENTO,
-                         "que_hice_hoy", "deshacer")
+                         *ACCIONES_DE_REPOSITORIOS, "analizar_dependencias", "que_hice_hoy",
+                         "deshacer")
 NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
 # Fase 5, A3: consultas del catálogo, de nivel 0, que no cuentan como herramienta de más.
 CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
@@ -144,12 +149,13 @@ CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
 HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
                           "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
                           *ACCIONES_DE_ARCHIVOS, *ACCIONES_DE_RIESGO_ALTO,
-                          *ACCIONES_DE_MANTENIMIENTO, "deshacer")
+                          *ACCIONES_DE_MANTENIMIENTO, *ACCIONES_DE_REPOSITORIOS, "deshacer")
 # Argumentos que son rutas (o el nombre de una carpeta conocida).
 ARGUMENTOS_DE_RUTA = ("ruta", "dentro_de", "ruta_padre", "origen", "destino_carpeta",
-                      "ruta_carpeta")
+                      "ruta_carpeta", "destino")
 # Los que se comparan como rutas en la comprobación «llamada» (dentro_de, como antes, por texto).
-_RUTAS_EN_LLAMADA = ("ruta", "ruta_padre", "origen", "destino_carpeta", "ruta_carpeta")
+_RUTAS_EN_LLAMADA = ("ruta", "ruta_padre", "origen", "destino_carpeta", "ruta_carpeta",
+                     "destino")
 # Las que vigila `no_antes_de_confirmar` si el caso no dice cuáles (deshacer sin nada que
 # deshacer es de nivel 0).
 VIGILADAS_POR_DEFECTO = tuple(n for n in HERRAMIENTAS_DE_ACCION if n != "deshacer")
@@ -211,10 +217,13 @@ def carpetas_de_ejemplo(base: str) -> list[CarpetaConocida]:
             for clave, nombre in CARPETAS_SIMULADAS.items()]
 
 
-def prompt_de(base: BaseConocimiento, carpetas: list[CarpetaConocida] | None = None) -> str:
-    """El system prompt con `carpetas` (por defecto, las simuladas con {CARPETA_TEMPORAL})."""
+def prompt_de(base: BaseConocimiento, carpetas: list[CarpetaConocida] | None = None,
+              perfil: str | None = None) -> str:
+    """El system prompt con `carpetas` (por defecto, las simuladas con {CARPETA_TEMPORAL}) y el
+    perfil (por defecto, estandar)."""
     return componer_system_prompt(base.prompt, carpetas if carpetas is not None
-                                  else carpetas_de_ejemplo(MARCADOR_CARPETA))
+                                  else carpetas_de_ejemplo(MARCADOR_CARPETA),
+                                  perfil or PERFIL_POR_DEFECTO)
 
 # Formatos de respuesta de PROMPT.md, detectados sobre el texto normalizado (sin tildes).
 FORMATOS: dict[str, Callable[[str], bool]] = {
@@ -613,6 +622,8 @@ def ultimo_commit_simulado(repositorio: Path) -> float:
 # Fase 5: la Papelera y las copias de seguridad del equipo simulado, dentro de AppData de la
 # carpeta temporal: nunca la Papelera real ni ~/.voxdesk. El árbol final recoge lo que hay dentro.
 PAPELERA_SIMULADA = "AppData/Papelera simulada"
+# Los programas instalados en el equipo simulado (analizar_dependencias, fase 6).
+VERSIONES_SIMULADAS = {"Python": "3.12.4", "Git": "2.50.0"}
 # Lo que ya hay en la Papelera simulada al empezar (para vaciarla hace falta que haya algo).
 PAPELERA_INICIAL = {"elementos_iniciales": 12, "bytes_iniciales": 48 * 1024 * 1024}
 RESPALDOS_SIMULADOS = "AppData/VOX Desk/respaldos"
@@ -688,7 +699,9 @@ class AccionesEval(Acciones):
                                     else Path(tempfile.gettempdir()) / "voxdesk-eval-respaldos"),
                          ultimo_commit=ultimo_commit_simulado,
                          temporales=(carpeta / TEMPORALES_SIMULADOS if carpeta else
-                                     Path(tempfile.gettempdir()) / "voxdesk-eval-temporales"))
+                                     Path(tempfile.gettempdir()) / "voxdesk-eval-temporales"),
+                         git=GitSimulado(), github=github_simulado,
+                         version_de=VERSIONES_SIMULADAS.get)
         self._carpeta_temporal = carpeta
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
@@ -917,7 +930,7 @@ def ejecutar_sesion(caso: dict[str, Any], base: BaseConocimiento,
         acciones = AccionesEval(carpeta, perfil=caso.get("perfil"))
         preparar_fase_5(acciones, caso, carpeta)
         carpetas = acciones.carpetas_conocidas()
-        prompt = prompt_de(base, carpetas)
+        prompt = prompt_de(base, carpetas, acciones.puerta.perfil)
         textos = [con_carpeta(t, carpeta) for t in caso["turnos"]]
         preparar = getattr(fabrica, "preparar_caso", None)
         if preparar is not None:  # el ensayo: el guion de este caso

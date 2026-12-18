@@ -205,6 +205,18 @@ class Guardias:
             intentos.append(f"subprocess.run {argv!r}")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
+        def git(argumentos: list[str], limite: float) -> subprocess.CompletedProcess:
+            intentos.append(f"git {argumentos!r}")
+            raise OSError("el arnés no ejecuta git")
+
+        def github(usuario: str, nombre: str) -> dict[str, Any]:
+            intentos.append(f"GitHub {usuario}/{nombre}")
+            raise OSError("el arnés no consulta GitHub")
+
+        def version(programa: str) -> str | None:
+            intentos.append(f"versión de {programa}")
+            return None
+
         def lanzar(argv: list[str]) -> subprocess.CompletedProcess:
             intentos.append(f"lanzar {argv!r}")
             return subprocess.CompletedProcess(argv, 0, None, "")
@@ -238,6 +250,9 @@ class Guardias:
 
         self._poner(modulo_acciones.subprocess, "run", run)
         self._poner(modulo_acciones, "_lanzar", lanzar)
+        self._poner(modulo_acciones, "_git", git)
+        self._poner(modulo_acciones, "consultar_github", github)
+        self._poner(modulo_acciones, "_version_instalada", version)
         self._poner(modulo_acciones, "_lanzar_elevado", elevado)
         self._poner(modulo_acciones, "_consultar", consultar)
         self._poner(modulo_acciones.os, "startfile", startfile)

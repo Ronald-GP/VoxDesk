@@ -59,7 +59,9 @@ def test_dos_herramientas_y_el_catalogo(crear_acciones):
         "info_equipo", "editar_texto", "enviar_a_papelera", "vaciar_papelera",
         # Fase 5, bloque C: mantenimiento.
         "cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales", "cache_store",
-        "apagar", "reiniciar", "sfc_scannow", "dism_restaurar", "que_hice_hoy", "deshacer",
+        "apagar", "reiniciar", "sfc_scannow", "dism_restaurar",
+        # Fase 6: repositorios.
+        "clonar_repositorio", "analizar_dependencias", "que_hice_hoy", "deshacer",
     ]
 
 
@@ -521,19 +523,20 @@ def test_codigo_fuente_sin_shell_ni_borrado():
 
 
 def test_subprocess_solo_en_lanzar():
-    """subprocess solo en acciones.py, en dos funciones: _lanzar (las acciones) y, desde la
-    fase 3, _consultar (consultas de solo lectura con argumentos fijos)."""
+    """subprocess solo en acciones.py, en tres funciones: _lanzar (las acciones), desde la fase 3,
+    _consultar (consultas de solo lectura con argumentos fijos) y, desde la 6, _correr_git (git
+    aislado, que se termina con sus hijos si se agota el tiempo)."""
     for archivo in DIR_CODIGO.glob("*.py"):
         codigo = archivo.read_text(encoding="utf-8")
         usos = re.findall(r"subprocess\.(?:run|Popen|call|check_call|check_output)\(", codigo)
-        esperados = 2 if archivo.name == "acciones.py" else 0
+        esperados = 3 if archivo.name == "acciones.py" else 0
         assert len(usos) == esperados, f"{archivo.name}: {usos}"
     codigo = (DIR_CODIGO / "acciones.py").read_text(encoding="utf-8")
     funciones = re.findall(r"(?ms)^def (\w+)\(.*?(?=^def |^class |\Z)", codigo)
     con_subprocess = [f for f in funciones
-                      if "subprocess.run(" in re.search(rf"(?ms)^def {f}\(.*?(?=^def |^class |\Z)",
-                                                        codigo).group(0)]
-    assert con_subprocess == ["_consultar", "_lanzar"]
+                      if re.search(r"subprocess\.(?:run|Popen)\(", re.search(
+                          rf"(?ms)^def {f}\(.*?(?=^def |^class |\Z)", codigo).group(0))]
+    assert con_subprocess == ["_consultar", "_lanzar", "_correr_git"]
 
 
 def test_consultar_solo_con_comandos_fijos():
