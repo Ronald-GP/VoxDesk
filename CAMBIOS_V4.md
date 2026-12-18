@@ -1138,9 +1138,10 @@ pseudoconsola de Windows de 120×30 que contesta como una terminal con Sixel, un
 borra su hueco con espacios y codifica la imagen otra vez. En Windows, además, Textual no usa la
 salida sincronizada, así que ese borrado puede verse como parpadeo. El pintado propio escribe el
 fotograma ya codificado por el canal de salida de Textual (nunca se mezclan), envuelto en salida
-sincronizada y guardando y restaurando el cursor, y lo repite después de cada refresco de Textual.
-A cambio usa partes de Textual que no son API pública (`_driver`, `_running`, `_exit`,
-`_compositor`): por eso la dependencia se limita a `textual>=8.2,<9`.
+sincronizada y guardando y restaurando el cursor, y lo repite cuando Textual redibuja su hueco.
+A cambio usa partes de Textual que no son API pública (`_driver`, `_running`, `_exit`, `_display`,
+`_compositor` y la salida del driver, `_file`): por eso la dependencia se limita a
+`textual>=8.2,<9`.
 
 **Corregido al probar en la pseudoconsola:** si la terminal responde después de los 200 ms, Textual
 toma la respuesta por teclas y aparecía en la caja de entrada. Ahora se quita
@@ -1185,3 +1186,44 @@ los modos de la consola como estaban, la pantalla principal y el cursor visible;
 - La ventana estrecha y `--silencioso` siguen ganando a `logo = "texto"`, `"ascii"` e `"imagen"`.
 - Con `animacion = false`, F1 a F5 no cambian nada a la vista y el contador marca 0 fps.
 - Si la salida no es una terminal, la orden tarda unos 3 s: espera a que el contador tenga su media.
+
+### Consumo de procesador
+
+Los fotogramas son los mismos, píxel a píxel y a 30 por segundo; solo cambia cómo y cuándo se
+escriben. Lo asegura un candado visual (`tests/test_identidad_candado.py`): la sha256 de los 256
+fotogramas con dos tamaños de celda, generada antes de empezar.
+
+Medido en la pseudoconsola, en tramos de 11 s y dos sesiones por estado, en tanto por ciento de un
+núcleo. `time.process_time` solo avanza en pasos de 15,6 ms y con un trabajo que se repite cada
+33,3 ms da saltos de unos 3 puntos entre sesiones del mismo estado; por eso se añaden los ciclos de
+procesador del proceso, que son estables (un núcleo ocupado: 2 082 millones por segundo).
+
+| | Antes: `process_time` | Antes: ciclos | Después: `process_time` | Después: ciclos |
+| --- | --- | --- | --- | --- |
+| Reposo | 2,20 % | 3,84 % | 0,21 % | 0,98 % |
+| Esperando | 2,88 % | 4,03 % | 0,28 % | 1,25 % |
+| Pensando | 5,19 % | 3,64 % | 0,82 % | 1,59 % |
+| Ejecutando | 4,93 % | 3,63 % | 0,53 % | 1,46 % |
+| Referencia: `animacion = false` | 0,07 % | 1,38 % | 0,99 % | 0,77 % |
+| Referencia: `logo = "ninguno"` | 1,39 % | 3,19 % | 1,49 % | 0,80 % |
+| Referencia: bucle sin Textual | 0,32 % | 0,35 % | — | — |
+
+| Paso | Ciclos en «pensando» y en «reposo» |
+| --- | --- |
+| Antes | 3,64 % y 3,84 % |
+| **Fotogramas en `bytes`, una escritura** (`cuadros`, `SalidaConCuadros`) | 3,89 % y 3,59 % |
+| **No escribir un fotograma idéntico al anterior** (`InterfazPrueba._tic`, `HuecoLogo`) | 3,75 % y 3,52 % |
+| **Un hilo propio en lugar del temporizador de Textual** (`Compas`) y el contador cada 2 s | 1,69 % y 1,04 % |
+
+- **Lo caro no era pintar, sino el temporizador de Textual:** en Windows, cada tic crea y destruye
+  dos objetos del sistema y pasa por un hilo auxiliar. Con `logo = "ninguno"`, sin pintar nada,
+  costaba casi lo mismo.
+- **Vía de escritura:** `os.write`, pero desde el hilo de escritura de Textual, que recibe por la
+  misma cola el texto y los fotogramas. Escribir desde el hilo del logo ahorraría unos 0,3 puntos, y
+  un fotograma podría caer en medio de una secuencia de Textual.
+- **Fotogramas distintos** (celda de 20×10): arranque 48 de 55, reposo 2 de 72, pensando 22 de 48,
+  esperando 10 de 36 y ejecutando 32 de 45.
+- **Lo que queda del suelo:** más de la mitad es el parpadeo del cursor de la caja de entrada (dos
+  refrescos por segundo). No se toca porque se vería.
+- Las huellas dependen de cómo dibuja Pillow: si una versión nueva cambia el suavizado, el candado
+  fallará aunque el código sea el mismo.

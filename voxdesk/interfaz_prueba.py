@@ -4,9 +4,11 @@ Comprueba si Textual y Sixel sirven para la interfaz definitiva. No habla con el
 acciones: muestra la disposición y el logo animado, y mide la fluidez.
 
 Cómo se pinta la imagen: Textual no sabe de Sixel, así que la cabecera deja libre el hueco del logo
-y la aplicación escribe ahí cada fotograma, ya codificado, por el mismo canal de salida que usa
-Textual (para que no se mezclen), y otra vez después de cada refresco de Textual
-(`post_display_hook`). CAMBIOS_V4.md explica por qué no se usa el widget de textual-image.
+y la aplicación escribe ahí los fotogramas, ya preparados en `bytes`. Un hilo propio (`Compas`)
+mira 30 veces por segundo cuál toca y solo lo escribe si no es el que ya está en la pantalla; si
+Textual redibuja el hueco, se repite (`post_display_hook`). Todo sale por el hilo de escritura de
+Textual (`SalidaConCuadros`), para que no se mezclen. CAMBIOS_V4.md tiene las mediciones y explica
+por qué no se usa el widget de textual-image.
 """
 
 from __future__ import annotations
@@ -14,35 +16,42 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import threading
 import time
-from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
+from typing import TextIO
 
+from rich.console import RenderableType
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.driver import Driver
+from textual.geometry import Region
+from textual.screen import Screen
+from textual.strip import Strip
 from textual.widgets import Input, Static
 
 from . import identidad
 from .config import ConfigInterfaz
-from .identidad import CELDA, DURACION, ESTADOS, FONDO, FPS, DatosTerminal, Opciones, Respuestas
+from .identidad import (CELDA, DURACION, ESTADOS, FONDO, FPS, Celda, Color, DatosTerminal, Opciones,
+                        Respuestas)
 
 TITULO = "VOX Desk  v4"
 AVISO_PRUEBA = "Interfaz de prueba: no ejecuta órdenes"
 AYUDA = "F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · F5 arranque · Esc salir"
 AYUDA_CORTA = "F1–F5 estados · Esc salir"
 AYUDA_MINIMA = "F1–F5 · Esc"
-INTERVALO_MEDIDAS = 0.5  # segundos entre dos medidas
-VENTANA_MEDIDAS = 2.0  # el contador da la media de estos últimos segundos
+PRIMERA_MEDIDA = 0.5  # segundos que se dejan pasar antes de medir: el arranque no cuenta
+VENTANA_MEDIDAS = 2.0  # el contador cambia cada tantos segundos, con la media de ese tiempo
 # Ancho fijo, para que la ayuda no cambie de versión cuando el número gana una cifra.
 ANCHO_MEDIDAS = len("30 fps · 100,0 % CPU")
 TAMANO_CAPTURA = (100, 24)
-# Hasta que el contador tiene su media completa (la primera medida llega a los 0,5 s).
-ESPERA_CAPTURA = INTERVALO_MEDIDAS + VENTANA_MEDIDAS + 0.2
+ESPERA_CAPTURA = PRIMERA_MEDIDA + VENTANA_MEDIDAS + 0.2  # hasta la primera cifra del contador
 
 # Si la aplicación cae sin cerrarse bien: fin de la salida sincronizada, ratón, foco y pegado
 # desactivados, teclado normal, pantalla principal y cursor visible.
@@ -74,10 +83,43 @@ def con_coma(numero: float) -> str:
     return f"{numero:.1f}".replace(".", ",")
 
 
-def envolver_fotograma(sixel: str, fila: int, columna: int) -> str:
-    """El fotograma en su sitio (desde 1), en una sola actualización de la pantalla y sin mover el
-    cursor de Textual."""
-    return f"\x1b[?2026h\x1b7\x1b[{fila};{columna}H{sixel}\x1b8\x1b[?2026l"
+def ensamblar(sixel: str) -> bytes:
+    """Todo lo que se escribe para pintar un fotograma en la esquina de la cabecera: en una sola
+    actualización de la pantalla y sin mover el cursor de Textual."""
+    return f"\x1b[?2026h\x1b7\x1b[1;1H{sixel}\x1b8\x1b[?2026l".encode("ascii")
+
+
+@lru_cache(maxsize=32)
+def cuadros(estado: str, celda: Celda, tinta: Color, fondo: Color) -> tuple[bytes, ...]:
+    """Los fotogramas de un estado, listos para escribir. Los que son idénticos comparten objeto."""
+    sixeles = identidad.fotogramas(estado, celda, tinta, fondo)
+    listos = {sixel: ensamblar(sixel) for sixel in set(sixeles)}
+    return tuple(listos[sixel] for sixel in sixeles)
+
+
+class SalidaConCuadros:
+    """La salida de Textual, que además acepta fotogramas (`bytes`): los escribe de una vez en el
+    descriptor, sin codificar ni pasar por el búfer de texto.
+
+    Solo la usa el hilo de escritura de Textual, que recibe por la misma cola el texto y los
+    fotogramas: por eso un fotograma nunca cae en medio de una secuencia de Textual. Con `os.write`
+    desde otro hilo no habría ese orden."""
+
+    def __init__(self, archivo: TextIO):
+        self._archivo = archivo
+        self._descriptor = archivo.fileno()
+        self.flush = archivo.flush
+
+    def write(self, datos: str | bytes) -> None:
+        if isinstance(datos, str):
+            self._archivo.write(datos)
+            return
+        self._archivo.flush()  # primero, el texto anterior
+        while datos:  # una sola vuelta, salvo que el sistema no lo acepte entero
+            datos = datos[os.write(self._descriptor, datos):]
+
+    def __getattr__(self, nombre: str):
+        return getattr(self._archivo, nombre)
 
 
 def linea_de_estado(ancho: int, perfil: str) -> tuple[str, bool]:
@@ -136,30 +178,75 @@ class Reproductor:
         return (self.mostrados - 1) / (self._ultimo - self._origen)
 
 
+class Compas:
+    """Hilo que llama a `tic` `FPS` veces por segundo, en una rejilla fija: si un tic se alarga, los
+    siguientes no se corren.
+
+    No es un temporizador de Textual porque en Windows cada tic de esos crea y destruye dos objetos
+    del sistema y pasa por un hilo auxiliar y por el bucle de mensajes: costaba más que pintar."""
+
+    def __init__(self, tic: Callable[[], None]):
+        self.tic = tic
+        self.error: Exception | None = None  # lo que falló en el hilo; `_medir` lo vuelve a lanzar
+        self._fin = False
+        self._hilo: threading.Thread | None = None
+
+    def arrancar(self) -> None:
+        self._hilo = threading.Thread(target=self._bucle, name="logo", daemon=True)
+        self._hilo.start()
+
+    def parar(self) -> None:
+        """Al volver, el hilo ya no escribirá nada más."""
+        self._fin = True
+        if self._hilo is not None:
+            self._hilo.join()
+
+    def _bucle(self) -> None:
+        inicio = time.perf_counter()
+        try:
+            while not self._fin:
+                self.tic()
+                ahora = time.perf_counter()
+                siguiente = inicio + (int((ahora - inicio) * FPS) + 1) / FPS
+                time.sleep(max(0.0, siguiente - ahora))
+        except Exception as error:
+            self.error = error
+
+
 class Medidor:
     """Fotogramas por segundo y uso de procesador de este proceso (tanto por ciento de un núcleo):
-    la media de los últimos `VENTANA_MEDIDAS` segundos y, del procesador, la de toda la sesión."""
+    la media desde la medida anterior y, del procesador, la de toda la sesión."""
 
     def __init__(self, reloj: Callable[[], float], mostrados: Callable[[], int],
                  tiempo_de_proceso: Callable[[], float] = time.process_time):
         self.reloj, self.mostrados, self.tiempo_de_proceso = reloj, mostrados, tiempo_de_proceso
         self._inicio = (reloj(), tiempo_de_proceso())
-        self._muestras: deque[tuple[float, int, float]] = deque(
-            maxlen=round(VENTANA_MEDIDAS / INTERVALO_MEDIDAS) + 1)
+        self._anterior: tuple[float, int, float] | None = None
 
     def medir(self) -> tuple[float, float] | None:
-        """Toma una muestra y da (fotogramas por segundo, procesador). None mientras no haya
-        muestras de toda la ventana: una media más corta sería la del arranque."""
-        self._muestras.append((self.reloj(), self.mostrados(), self.tiempo_de_proceso()))
-        (t0, m0, p0), (t1, m1, p1) = self._muestras[0], self._muestras[-1]
-        if len(self._muestras) < (self._muestras.maxlen or 0) or t1 <= t0:
+        """(fotogramas por segundo, procesador) desde la medida anterior; None en la primera."""
+        ahora = (self.reloj(), self.mostrados(), self.tiempo_de_proceso())
+        antes, self._anterior = self._anterior, ahora
+        if antes is None or ahora[0] <= antes[0]:
             return None
-        return (m1 - m0) / (t1 - t0), 100 * (p1 - p0) / (t1 - t0)
+        segundos = ahora[0] - antes[0]
+        return (ahora[1] - antes[1]) / segundos, 100 * (ahora[2] - antes[2]) / segundos
 
     def procesador_medio(self) -> float:
         transcurrido = self.reloj() - self._inicio[0]
         return (100 * (self.tiempo_de_proceso() - self._inicio[1]) / transcurrido
                 if transcurrido > 0 else 0.0)
+
+
+class HuecoLogo(Static):
+    """El sitio del logo en la cabecera. Anota cuándo Textual lo dibuja: si hay una imagen encima,
+    la borra y hay que volver a pintarla."""
+
+    tapado = False
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        self.tapado = True
+        return super().render_lines(crop)
 
 
 class InterfazPrueba(App[None]):
@@ -190,7 +277,7 @@ class InterfazPrueba(App[None]):
                  variables: Mapping[str, str], interfaz: ConfigInterfaz = ConfigInterfaz(),
                  opciones: Opciones = Opciones(), respuestas: Respuestas = Respuestas(),
                  reloj: Callable[[], float] = time.perf_counter,
-                 escribir: Callable[[str], None] | None = None):
+                 escribir: Callable[[bytes], None] | None = None):
         super().__init__()
         self.theme = "ansi-dark"  # los colores y el fondo de la propia terminal
         self.datos, self.terminal, self.variables = datos, terminal, variables
@@ -203,15 +290,38 @@ class InterfazPrueba(App[None]):
         self.resumen = ""
         self._ascii = identidad.solo_ascii(terminal.codificacion, interfaz.logo)
         self._escribir = escribir
-        self._sixel = ""  # último fotograma pintado
+        # El hilo del logo y el de Textual no escriben a la vez (ver `_display`).
+        self._candado = threading.RLock()
+        self._compas = Compas(self._tic)
+        self._listos: dict[str, tuple[bytes, ...]] = {}  # los fotogramas de cada estado
+        self._cursores = {estado: tuple(identidad.opacidad_del_cursor(estado, i / FPS) > 0.5
+                                        for i in range(round(segundos * FPS) + 1))
+                          for estado, segundos in DURACION.items()}
+        self._cuadro = b""  # último fotograma pintado
+        self._hueco = HuecoLogo(id="logo", markup=False)
         self._cursor = not interfaz.animacion  # el del logo en las versiones de texto
+
+    def get_driver_class(self) -> type[Driver]:
+        """El de Textual para este sistema, con la salida que acepta fotogramas. Antes de dejar la
+        pantalla alternativa, el logo se para: nunca escribe en la pantalla principal."""
+        interfaz = self
+
+        class DriverConCuadros(super().get_driver_class()):  # type: ignore[misc]
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._file = SalidaConCuadros(self._file)
+
+            def stop_application_mode(self) -> None:
+                interfaz._compas.parar()
+                super().stop_application_mode()
+        return DriverConCuadros
 
     # ------------------------------------------------------------ disposición
 
     def compose(self) -> ComposeResult:
         datos = self.datos
         with Horizontal(id="cabecera"):
-            yield Static(id="logo", markup=False)
+            yield self._hueco
             with Vertical(id="datos"):
                 yield Static(TITULO, id="titulo", markup=False)
                 yield Static(f"{datos.modelo} · {datos.perfil} · "
@@ -233,9 +343,9 @@ class InterfazPrueba(App[None]):
         self._colocar_logo()
         # Desde aquí: sin contar la preparación.
         self.medidor = Medidor(self.reproductor.reloj, lambda: self.reproductor.mostrados)
-        if self.interfaz.animacion:
-            self.set_interval(1 / FPS, self._fotograma)
-        self.set_interval(INTERVALO_MEDIDAS, self._medir)
+        if self.interfaz.animacion and self.modo != "ninguno":
+            self._compas.arrancar()
+        self.set_timer(PRIMERA_MEDIDA, self._empezar_a_medir)
 
     def on_resize(self, event: events.Resize) -> None:
         ayuda, contador = linea_de_estado(event.size.width, self.datos.perfil)
@@ -243,17 +353,19 @@ class InterfazPrueba(App[None]):
         self.query_one("#medidas").display = contador
         modo = self._detectar(event.size.width)
         if modo != self.modo:
-            self.modo = modo
             if modo not in self.modos_usados:
                 self.modos_usados.append(modo)
-            self._colocar_logo()
+            with self._candado:
+                self.modo = modo
+                self._colocar_logo()
 
     def preparar(self) -> None:
         """Calcula los fotogramas antes de abrir, para no hacerlo durante la animación. También
         con la ventana estrecha: puede ensancharse después."""
         if self._detectar(identidad.COLUMNAS_MINIMAS) == "imagen":
             for estado in DURACION if self.interfaz.animacion else ("reposo",):
-                self._imagenes(estado)
+                self._listos[estado] = cuadros(estado, self.respuestas.celda or CELDA, self.tinta,
+                                               self.respuestas.fondo or FONDO)
 
     def _detectar(self, columnas: int) -> str:
         return identidad.detectar_modo(replace(self.terminal, columnas=columnas), self.variables,
@@ -285,22 +397,21 @@ class InterfazPrueba(App[None]):
         transcripcion.scroll_relative(y=paginas * transcripcion.size.height, animate=False)
 
     def action_estado(self, estado: str) -> None:
-        self.reproductor.cambiar(estado)
+        with self._candado:
+            self.reproductor.cambiar(estado)
 
     # ------------------------------------------------------------ logo
 
     def _colocar_logo(self) -> None:
         """Ajusta la cabecera al modo actual. El hueco del logo mide siempre lo mismo, para que el
         texto no se mueva; sin logo, desaparece."""
-        self.query_one("#logo").display = self.modo != "ninguno"
-        self._sixel = ""
-        if self.modo == "imagen" and not self.interfaz.animacion:
-            self._sixel = self._imagenes("reposo")[0]  # la imagen final
+        self._hueco.display = self.modo != "ninguno"
+        self._cuadro = b""
+        if self.modo == "imagen":
+            self.preparar()
+            if not self.interfaz.animacion:
+                self._cuadro = self._listos["reposo"][0]  # la imagen final
         self._escribir_logo()
-
-    def _imagenes(self, estado: str) -> tuple[str, ...]:
-        return identidad.fotogramas(estado, self.respuestas.celda or CELDA, self.tinta,
-                                    self.respuestas.fondo or FONDO)
 
     def _escribir_logo(self) -> None:
         """Las versiones de texto; con la imagen, el hueco vacío."""
@@ -309,46 +420,61 @@ class InterfazPrueba(App[None]):
             lineas = identidad.logo_en_texto(self._ascii, self._cursor)
         elif self.modo == "una_linea":
             lineas = (identidad.logo_en_una_linea(self._ascii, self._cursor),)
-        self.query_one("#logo", Static).update("\n".join(lineas))
+        self._hueco.update("\n".join(lineas))
 
-    def _fotograma(self) -> None:
-        if self.modo == "ninguno":
-            return
-        indice = self.reproductor.avanzar()
-        if indice is None:
-            return
-        estado = self.reproductor.estado
-        if self.modo == "imagen":
-            self._sixel = self._imagenes(estado)[indice]
-            self._pintar()
-            return
-        cursor = identidad.opacidad_del_cursor(estado, indice / FPS) > 0.5
-        if cursor != self._cursor:
-            self._cursor = cursor
-            self._escribir_logo()
+    def _tic(self) -> None:
+        """Lo que hace el hilo del logo en cada tic: qué fotograma toca y, solo si no es el que ya
+        está en la pantalla, escribirlo. En las versiones de texto, lo mismo con el cursor."""
+        with self._candado:
+            indice = self.reproductor.avanzar()
+            if indice is None:
+                return
+            estado = self.reproductor.estado
+            if self.modo == "imagen":
+                cuadro = self._listos[estado][indice]
+                if cuadro != self._cuadro:
+                    self._cuadro = cuadro
+                    self._pintar()
+                return
+            cursor = self._cursores[estado][indice]
+            if cursor != self._cursor:
+                self._cursor = cursor
+                self.call_later(self._escribir_logo)  # los widgets, solo desde el hilo de Textual
+
+    def _display(self, screen: Screen, renderable: RenderableType | None) -> None:
+        """Textual parte sus escrituras largas en trozos: mientras tanto, el logo espera."""
+        with self._candado:
+            super()._display(screen, renderable)
 
     def _pintar(self) -> None:
-        if not self._sixel or self._exit or not self._running or self._driver is None:
+        if not self._cuadro or self._exit or not self._running or self._driver is None:
             return
-        region = self.query_one("#logo", Static).region
-        if region.area:
-            escribir = self._escribir or self._driver.write
-            escribir(envolver_fotograma(self._sixel, region.y + 1, region.x + 1))
+        if self._hueco.region.area:
+            (self._escribir or self._driver.write)(self._cuadro)  # type: ignore[arg-type]
 
     def post_display_hook(self) -> None:
-        """Textual acaba de escribir en la pantalla: puede haber borrado el logo."""
-        if self.modo == "imagen":
+        """Textual acaba de escribir en la pantalla. Si ha dibujado el hueco del logo, ha borrado la
+        imagen: se repite."""
+        if self.modo == "imagen" and self._hueco.tapado:
+            self._hueco.tapado = False
             self._pintar()
 
     # ------------------------------------------------------------ medidas
 
+    def _empezar_a_medir(self) -> None:
+        self._medir()
+        self.set_interval(VENTANA_MEDIDAS, self._medir)
+
     def _medir(self) -> None:
+        if self._compas.error is not None:
+            raise self._compas.error
         medidas = self.medidor.medir()
-        if medidas is not None:
+        if medidas is not None:  # el ancho es fijo: no hace falta recolocar nada
             self.query_one("#medidas", Static).update(
-                f"{medidas[0]:.0f} fps · {con_coma(medidas[1])} % CPU")
+                f"{medidas[0]:.0f} fps · {con_coma(medidas[1])} % CPU", layout=False)
 
     def on_unmount(self) -> None:
+        self._compas.parar()
         fluidez = (f"{con_coma(self.reproductor.fps_medios())} fotogramas por segundo de media · "
                    f"{self.reproductor.perdidos} perdidos" if self.reproductor.mostrados
                    else "sin animación")

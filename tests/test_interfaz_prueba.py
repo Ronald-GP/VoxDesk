@@ -4,6 +4,7 @@ terminal, sin modelo y sin acciones."""
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -18,10 +19,13 @@ from voxdesk.interfaz_prueba import (
     AVISO_PRUEBA,
     DatosInterfaz,
     InterfazPrueba,
+    Compas,
     Medidor,
     Reproductor,
+    SalidaConCuadros,
     abreviar,
-    envolver_fotograma,
+    cuadros,
+    ensamblar,
     linea_de_estado,
 )
 
@@ -33,6 +37,13 @@ CON_SIXEL = Respuestas(da1=(62, 4), celda=(10, 20), fondo=(12, 12, 12))
 def crear(respuestas=SIN_SIXEL, columnas=100, codificacion="utf-8", **otros) -> InterfazPrueba:
     return InterfazPrueba(DATOS, DatosTerminal(True, columnas, codificacion), {},
                           respuestas=respuestas, **otros)
+
+
+class Reloj:
+    ahora = 100.0
+
+    def __call__(self) -> float:
+        return self.ahora
 
 
 def en_interfaz(app: InterfazPrueba, prueba, tamano=(100, 30)) -> None:
@@ -249,7 +260,7 @@ def test_cada_valor_de_logo_da_su_modo(logo, esperado):
 
 
 def test_sin_animacion_el_fotograma_final():
-    escrito: list[str] = []
+    escrito: list[bytes] = []
     quieta = ConfigInterfaz(animacion=False)
     app = crear(CON_SIXEL, interfaz=quieta, escribir=escrito.append)
     final = fotogramas("arranque", (10, 20))[-1]
@@ -257,7 +268,7 @@ def test_sin_animacion_el_fotograma_final():
     async def con_imagen(piloto):
         await piloto.press("f2")  # los estados no mueven nada
         await piloto.pause(0.1)
-        assert set(escrito) == {envolver_fotograma(final, 1, 1)}
+        assert set(escrito) == {ensamblar(final)}
         assert app.reproductor.mostrados == 0
     en_interfaz(app, con_imagen)
     en_texto = crear(interfaz=quieta)
@@ -274,44 +285,147 @@ def test_sin_animacion_el_fotograma_final():
     ("auto", None, (0xE6, 0xE6, 0xE6)), ("#ff8800", (255, 255, 255), (255, 136, 0)),
 ])
 def test_tinta_de_la_imagen(tinta, fondo, esperada):
-    escrito: list[str] = []
+    escrito: list[bytes] = []
     app = crear(Respuestas((4,), (10, 20), fondo), escribir=escrito.append,
                 interfaz=ConfigInterfaz(animacion=False, tinta=tinta))
 
     async def prueba(piloto):
         imagen = fotogramas("reposo", (10, 20), esperada, fondo or (12, 12, 12))[0]
-        assert escrito[-1] == envolver_fotograma(imagen, 1, 1)
+        assert escrito[-1] == ensamblar(imagen)
     en_interfaz(app, prueba)
 
 
-def test_imagen_pintada_en_la_cabecera_y_tras_cada_refresco():
-    escrito: list[str] = []
-    app = crear(CON_SIXEL, escribir=escrito.append)
+def test_fotogramas_listos_para_escribir():
+    """El Sixel de siempre, con todo lo que lo rodea, en un solo `bytes` por imagen distinta."""
+    argumentos = ("pensando", (10, 20), (0xE6, 0xE6, 0xE6), (12, 12, 12))
+    sixeles, listos = fotogramas(*argumentos), cuadros(*argumentos)
+    assert listos == tuple(b"\x1b[?2026h\x1b7\x1b[1;1H" + s.encode("ascii") + b"\x1b8\x1b[?2026l"
+                           for s in sixeles)
+    assert len({id(c) for c in listos}) == len(set(sixeles)) < len(sixeles)
+    assert cuadros(*argumentos) is listos
+
+
+def test_imagen_pintada_y_repetida_solo_si_textual_redibuja_su_hueco():
+    escrito: list[bytes] = []
+    reloj = Reloj()  # parado: el logo no cambia solo
+    app = crear(CON_SIXEL, escribir=escrito.append, reloj=reloj)
 
     async def prueba(piloto):
         await piloto.press("f1")
-        await piloto.pause(0.2)
-        reposo = fotogramas("reposo", (10, 20))[0]
-        assert escrito[-1] == envolver_fotograma(reposo, 1, 1)
-        assert escrito[-1].startswith("\x1b[?2026h\x1b7\x1b[1;1H\x1bP")
-        assert escrito[-1].endswith("\x1b\\\x1b8\x1b[?2026l")
+        reloj.ahora += 1 / 30
+        await piloto.pause(0.1)
+        assert escrito[-1] == ensamblar(fotogramas("reposo", (10, 20))[0])
         antes = len(escrito)
-        app.post_display_hook()  # Textual acaba de escribir
+        await piloto.press(*"hola")  # Textual redibuja la caja de entrada, no el logo
+        await piloto.pause(0.1)
+        assert len(escrito) == antes
+        app.query_one("#logo").refresh()
+        await piloto.pause(0.1)
         assert len(escrito) == antes + 1 and escrito[-1] == escrito[-2]
     en_interfaz(app, prueba)
     antes = len(escrito)
+    app._hueco.tapado = True
     app.post_display_hook()  # ya cerrada: no se pinta nada en la pantalla principal
     assert len(escrito) == antes
 
 
+def test_un_tic_con_el_mismo_fotograma_no_escribe_nada():
+    escrito: list[bytes] = []
+    reloj = Reloj()
+    app = crear(CON_SIXEL, escribir=escrito.append, reloj=reloj)
+    encendido, apagado = dict.fromkeys(fotogramas("reposo", (10, 20)))
+
+    async def prueba(piloto):
+        await piloto.press("f1")
+        await piloto.pause(0.1)
+        dibujos = []
+        original = app._hueco.render_lines
+        app._hueco.render_lines = lambda crop: dibujos.append(1) or original(crop)
+        escrito.clear()
+        mostrados = app.reproductor.mostrados
+        for _ in range(72):  # un ciclo entero de reposo
+            reloj.ahora += 1 / 30
+            app._tic()
+        assert app.reproductor.mostrados == mostrados + 72 and app.reproductor.perdidos == 0
+        # 72 tics: solo se escribe al encender y al apagar el cursor.
+        assert escrito[-2:] == [ensamblar(apagado), ensamblar(encendido)] or \
+            escrito[-2:] == [ensamblar(encendido), ensamblar(apagado)]
+        assert len(escrito) <= 3
+        await piloto.pause(0.1)
+        assert dibujos == []  # y Textual no redibuja la cabecera
+    en_interfaz(app, prueba)
+
+
+def test_en_cada_tic_se_ve_el_mismo_fotograma_que_sin_ahorrar_escrituras():
+    """Arranque, paso a reposo y los demás estados: lo que queda en la pantalla tras cada tic es
+    el fotograma que toca."""
+    pantalla_ = [b""]
+    reloj = Reloj()
+    app = crear(CON_SIXEL, escribir=lambda datos: pantalla_.__setitem__(0, datos), reloj=reloj)
+    plan = {70: "pensando", 130: "ejecutando", 190: "esperando", 230: "arranque"}
+
+    async def prueba(piloto):
+        app._compas.parar()  # los tics, a mano
+        app.reproductor = Reproductor(reloj)
+        testigo = Reproductor(reloj)
+        for i in range(330):
+            if i in plan:
+                app.action_estado(plan[i])
+                testigo.cambiar(plan[i])
+            app._tic()
+            indice = testigo.avanzar()
+            assert pantalla_[0] == ensamblar(fotogramas(testigo.estado, (10, 20))[indice])
+            reloj.ahora += 1 / 30
+        assert testigo.estado == "reposo"
+    en_interfaz(app, prueba)
+
+
+def test_salida_con_cuadros(monkeypatch):
+    """Texto y fotogramas en orden; cada fotograma, en una escritura al descriptor."""
+    pasos = []
+
+    class Archivo:
+        encoding = "utf-8"
+        fileno = staticmethod(lambda: 7)
+        write = staticmethod(lambda datos: pasos.append(("texto", datos)))
+        flush = staticmethod(lambda: pasos.append("volcar"))
+    maximo = [100]
+
+    def escribir(descriptor, datos):
+        pasos.append((descriptor, datos))
+        return min(len(datos), maximo[0])
+    monkeypatch.setattr(modulo_interfaz.os, "write", escribir)
+    salida = SalidaConCuadros(Archivo())
+    salida.write("hola")
+    salida.write(b"\x1bPimagen")
+    assert pasos == [("texto", "hola"), "volcar", (7, b"\x1bPimagen")]
+    assert salida.encoding == "utf-8"  # lo demás, lo de la salida de Textual
+    pasos.clear()
+    maximo[0] = 4  # el sistema no lo acepta entero
+    salida.write(b"abcdefghij")
+    assert pasos == ["volcar", (7, b"abcdefghij"), (7, b"efghij"), (7, b"ij")]
+
+
+def test_el_logo_se_para_antes_de_dejar_la_pantalla_alternativa(monkeypatch):
+    from textual.app import App
+    pasos = []
+
+    class DriverFalso:
+        def __init__(self, *args):
+            self._file = type("F", (), {"fileno": lambda s: 1, "flush": lambda s: None})()
+
+        def stop_application_mode(self):
+            pasos.append("pantalla principal")
+    monkeypatch.setattr(App, "get_driver_class", lambda self: DriverFalso)
+    app = crear()
+    monkeypatch.setattr(app._compas, "parar", lambda: pasos.append("logo parado"))
+    driver = app.driver_class()
+    assert isinstance(driver._file, SalidaConCuadros)
+    driver.stop_application_mode()
+    assert pasos == ["logo parado", "pantalla principal"]
+
+
 # ---------------------------------------------------------------- reproducción y medidas
-
-class Reloj:
-    ahora = 100.0
-
-    def __call__(self) -> float:
-        return self.ahora
-
 
 def test_reproductor_arranque_y_luego_reposo():
     reloj = Reloj()
@@ -341,19 +455,40 @@ def test_reproductor_cuenta_los_perdidos_y_no_se_retrasa():
     assert reproductor.avanzar() == 0
 
 
-def test_el_contador_da_la_media_de_los_ultimos_2_segundos():
+def test_el_contador_da_la_media_desde_la_medida_anterior():
     reloj, mostrados, proceso = Reloj(), [0], [2.0]
     medidor = Medidor(reloj, lambda: mostrados[0], lambda: proceso[0])
-    proceso[0] = 2.4  # arranque: 400 ms de procesador antes de la primera muestra
-    medidas = []
-    for i in range(1, 9):  # una muestra cada 0,5 s: 15 fotogramas y 10 ms de procesador
-        reloj.ahora, mostrados[0], proceso[0] = 100 + i / 2, 15 * i, proceso[0] + 0.01
-        medidas.append(medidor.medir())
-    assert medidas[:4] == [None] * 4  # todavía no hay 2 s
-    assert all(m == pytest.approx((30, 2)) for m in medidas[4:])  # sin el arranque
-    reloj.ahora, proceso[0] = 104.5, proceso[0] + 0.21  # un tirón cuenta solo en su ventana
+    reloj.ahora, mostrados[0], proceso[0] = 100.5, 15, 2.4  # el arranque: 400 ms de procesador
+    assert medidor.medir() is None  # la primera solo marca el principio
+    reloj.ahora, mostrados[0], proceso[0] = 102.5, 75, 2.44
+    assert medidor.medir() == pytest.approx((30, 2))
+    reloj.ahora, mostrados[0], proceso[0] = 104.5, 120, 2.68
     assert medidor.medir() == pytest.approx((22.5, 12))
-    assert medidor.procesador_medio() == pytest.approx(100 * 0.69 / 4.5)
+    assert medidor.procesador_medio() == pytest.approx(100 * 0.68 / 4.5)
+
+
+def test_compas_30_veces_por_segundo_y_para():
+    instantes = []
+    compas = Compas(lambda: instantes.append(time.perf_counter()))
+    compas.arrancar()
+    time.sleep(0.5)
+    compas.parar()
+    total = len(instantes)
+    assert 10 <= total <= 17  # 15, con margen para un equipo cargado
+    time.sleep(0.08)
+    assert len(instantes) == total and compas.error is None
+
+
+def test_un_fallo_en_el_hilo_del_logo_no_pasa_en_silencio():
+    def fallar():
+        raise ValueError("fallo de prueba")
+    app = crear()
+    app._compas = Compas(fallar)
+
+    async def prueba(piloto):
+        await piloto.pause(0.8)  # hasta la primera medida
+    with pytest.raises(ValueError, match="fallo de prueba"):
+        en_interfaz(app, prueba)
 
 
 def test_antes_de_2_segundos_el_contador_no_da_cifras():
