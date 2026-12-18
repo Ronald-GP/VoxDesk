@@ -1,0 +1,3 @@
+# Datos de las pruebas que se comparan byte a byte (las huellas del candado visual del logo): siempre
+# con final de línea LF, para que core.autocrlf no los cambie al pasar de una rama a otra.
+tests/datos/** text=auto eol=lf

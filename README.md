@@ -1020,7 +1020,7 @@ temporales, caché de la Store, apagar y reiniciar con cuenta atrás, y sfc y DI
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Hecha |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto. Antes, los dos patrones que quedan de la fase 4: acciones llamadas sin Plan previo e instrucción al asistente de código incompleta | Hecha |
 | 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | Pendiente |
-| 6b | Identidad e interfaz a pantalla completa: logo animado, transcripción, confirmaciones y cancelar con Esc; la consola de antes, con `--clasico` | Hecha; falta la revisión en terminales reales |
+| 6b | Identidad e interfaz a pantalla completa: logo animado, transcripción, confirmaciones y cancelar con Esc; la consola de antes, con `--clasico` | Hecha y revisada en terminales reales |
 | 7 | Voz: pulsar para hablar, transcripción local, respuesta hablada y saludo; las acciones de riesgo se siguen confirmando por teclado | Pendiente |
 | 8 | Medición y congelación de la V4: casos de ataque, comparación final de motores y versión congelada | Pendiente |
 
