@@ -1119,7 +1119,7 @@ el flujo de `vox` (agente, catálogo, confirmaciones y banner) no cambia.
 | Pieza | Qué hace |
 | --- | --- |
 | **Línea de tiempo** (`identidad.primitivas`) | Logo «Trazo» en un cuadro de 64×64: arranque de 1,8 s y cuatro estados en bucle (reposo, pensando, esperando, ejecutando). Función pura |
-| **Imagen** (`identidad.rasterizar`, `codificar_sixel`, `fotogramas`) | Pillow al triple de tamaño y reducción, 8 niveles entre el fondo y la tinta, codificador Sixel propio. Los 235 fotogramas se calculan antes de abrir (unos 0,2 s) y ocupan 1,5 KB cada uno como mucho |
+| **Imagen** (`identidad.rasterizar`, `codificar_sixel`, `fotogramas`) | Pillow al triple de tamaño y reducción, 8 niveles entre el fondo y la tinta, codificador Sixel propio. Los 256 fotogramas se calculan antes de abrir (unos 0,2 s) y ocupan 1,5 KB cada uno como mucho |
 | **Detección** (`identidad.detectar_modo`, `consultar`) | Tamaño de celda, color de fondo y DA1 en una sola consulta de 200 ms como máximo. Sin terminal o con `NO_COLOR` no se pregunta nada |
 | **Interfaz** (`interfaz_prueba.py`) | Cabecera, transcripción, caja de entrada y línea de estado, con los fotogramas por segundo y el uso de procesador medidos |
 
@@ -1162,8 +1162,8 @@ los modos de la consola como estaban, la pantalla principal y el cursor visible;
 
 - `--sin-logo` y `logo = "ninguno"` ganan a todo (la cabecera queda solo con el texto); después, `--silencioso` y la ventana estrecha; y
   después, sin terminal o `NO_COLOR`, que ganan a `logo = "imagen"`.
-- En las versiones de texto solo se anima el cursor: en «pensando» está apagado y en «ejecutando»,
-  encendido.
+- En las versiones de texto solo se anima el cursor: en «pensando» está apagado y en «ejecutando»
+  da un destello por ciclo.
 - El uso de procesador se mide con `time.process_time`: psutil no es una dependencia del proyecto.
 - Si la salida no es una terminal, la orden imprime la pantalla como texto y termina.
 - GitHub Actions instala las dos dependencias nuevas desde `requirements.txt`, sin cambios en el
@@ -1177,6 +1177,7 @@ los modos de la consola como estaban, la pantalla principal y el cursor visible;
 | **Línea de estado en una fila** (`interfaz_prueba.linea_de_estado`) | Tres versiones de la ayuda: se usa la más larga que cabe entera al lado del contador, que reserva un ancho fijo. La completa necesita 120 columnas con el perfil `estandar`. Por debajo de 33 no cabe ni la mínima con el contador, y el contador desaparece |
 | **Contador** (`interfaz_prueba.Medidor`) | Media de los últimos 2 s. Hasta tener 2 s de muestras pone «midiendo…», para no enseñar el pico del arranque |
 | **Sección `[interfaz]`** (`config.ConfigInterfaz`) | `logo`, `animacion` y `tinta`. Un valor que no sirve se cambia por el de por defecto, con un aviso. El primer arranque la escribe en `config.toml` |
+| **Estado «ejecutando»** (`identidad.primitivas`) | Pasa de redibujar el brazo izquierdo a un pulso que recorre los trazos, en un ciclo de 1,5 s |
 | **Tinta según el fondo** (`identidad.elegir_tinta`) | #1d1d1f si la luminancia relativa del fondo que responde la terminal es mayor que 0,5; si no, o sin respuesta, #e6e6e6. Un color `#rrggbb` la fija |
 
 - `logo = "texto"` usa los glifos aunque la codificación de la salida no los admita; con `auto`, en

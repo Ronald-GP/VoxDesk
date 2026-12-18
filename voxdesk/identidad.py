@@ -37,8 +37,12 @@ BRAZO_DERECHO: Trazo = (50, 16, 39, 36)
 CURSOR: Trazo = (44, 44, 44, 52)
 
 # Segundos de la animación de arranque y de un ciclo de cada estado en bucle.
-DURACION = {"arranque": 1.8, "reposo": 2.4, "pensando": 1.6, "esperando": 1.2, "ejecutando": 0.8}
+DURACION = {"arranque": 1.8, "reposo": 2.4, "pensando": 1.6, "esperando": 1.2, "ejecutando": 1.5}
 ESTADOS = ("reposo", "pensando", "esperando", "ejecutando")
+
+# «Ejecutando»: los trazos se atenúan y un pulso con cola los recorre, como un cometa.
+OPACIDAD_BASE = 0.38
+OPACIDADES_COLA = (1.0, 0.6, 0.3)  # de la cabeza al final
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,25 @@ def _punto_en_arco(u: float) -> Punto:
     return Punto(14 + 36 * u, 16 - 36 * u * (1 - u))
 
 
+def _pulso(trazo: Trazo, u: float, largo: float) -> list[Primitiva]:
+    """Pulso que recorre `trazo` con avance `u` (0 a 1) y una cola de `largo` unidades en tres
+    tramos seguidos, cada uno más tenue. Sale entero por el final del trazo y al acabar se iguala
+    con la base."""
+    x1, y1, x2, y2 = trazo
+    cola = largo / math.hypot(x2 - x1, y2 - y1)
+    cabeza = u * (1 + cola)
+    fuerza = 1 - _limitar((u - 0.8) / 0.2)
+    tramos: list[Primitiva] = []
+    for k, opacidad in enumerate(OPACIDADES_COLA):
+        p1 = max(0.0, cabeza - cola * (k + 1) / 3)
+        p2 = min(1.0, cabeza - cola * k / 3)
+        if p1 < p2:  # si no, el tramo no ha entrado en el trazo o ya ha salido
+            tramos.append(Segmento(
+                x1 + (x2 - x1) * p1, y1 + (y2 - y1) * p1, x1 + (x2 - x1) * p2, y1 + (y2 - y1) * p2,
+                GROSOR, OPACIDAD_BASE + (opacidad - OPACIDAD_BASE) * fuerza))
+    return tramos
+
+
 def opacidad_del_cursor(estado: str, t: float) -> float:
     """Opacidad del cursor del logo (0: apagado). También es lo único que se anima en las
     versiones de texto."""
@@ -109,7 +132,9 @@ def opacidad_del_cursor(estado: str, t: float) -> float:
         return 0.0
     if estado == "esperando":
         return 0.35 + 0.65 * (1 + math.cos(2 * math.pi * fase / DURACION["esperando"])) / 2
-    return 1.0  # ejecutando
+    if 1.05 <= fase < 1.25:  # ejecutando: se enciende cuando el pulso ha recorrido los brazos
+        return OPACIDAD_BASE + (1 - OPACIDAD_BASE) * math.sin(math.pi * (fase - 1.05) / 0.20)
+    return OPACIDAD_BASE
 
 
 def _arranque(t: float) -> list[Primitiva]:
@@ -137,8 +162,8 @@ def primitivas(estado: str, t: float) -> list[Primitiva]:
             return _arranque(t)
         return [_trazar(BRAZO_IZQUIERDO), _trazar(BRAZO_DERECHO), _trazar(CURSOR)]
     fase = t % DURACION[estado]
-    avance = salida_suave(fase / DURACION["ejecutando"]) if estado == "ejecutando" else 1.0
-    lista = [_trazar(BRAZO_IZQUIERDO, avance), _trazar(BRAZO_DERECHO)]
+    brazos = OPACIDAD_BASE if estado == "ejecutando" else 1.0
+    lista = [_trazar(BRAZO_IZQUIERDO, opacidad=brazos), _trazar(BRAZO_DERECHO, opacidad=brazos)]
     opacidad = opacidad_del_cursor(estado, t)
     if opacidad > 0:
         lista.append(_trazar(CURSOR, opacidad=opacidad))
@@ -146,6 +171,11 @@ def primitivas(estado: str, t: float) -> list[Primitiva]:
         mitad = DURACION["pensando"] / 2
         lista.append(_punto_en_arco(entrada_salida((fase if fase < mitad else 2 * mitad - fase)
                                                    / mitad)))
+    if estado == "ejecutando":  # el segundo pulso empieza antes de que acabe el primero
+        if fase < 0.62:
+            lista += _pulso(BRAZO_IZQUIERDO, entrada_salida(fase / 0.62), 12)
+        if 0.50 <= fase < 1.05:
+            lista += _pulso(BRAZO_DERECHO, entrada_salida((fase - 0.50) / 0.55), 10)
     return lista
 
 

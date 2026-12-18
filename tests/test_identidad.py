@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -94,11 +95,69 @@ def test_esperando_el_cursor_late():
     assert min(opacidades) >= 0.35 - 1e-9 and max(opacidades) <= 1 + 1e-9
 
 
-def test_ejecutando_redibuja_el_brazo_izquierdo():
-    comprobar(primitivas("ejecutando", 0), [Punto(14, 16), DERECHO, CURSOR])
-    # s(0,5) = 0,875
-    comprobar(primitivas("ejecutando", 0.4), [Segmento(14, 16, 29.75, 44), DERECHO, CURSOR])
-    comprobar(primitivas("ejecutando", 1.2), primitivas("ejecutando", 0.4))
+# «Ejecutando»: los tres trazos atenuados y un pulso con cola que los recorre.
+BASE = [replace(trazo, opacidad=0.38) for trazo in FINAL]
+
+
+def comprobar_pulso(lista, esperadas) -> None:
+    """Como `comprobar`, con la tolerancia de los valores calculados a mano."""
+    assert len(lista) == len(esperadas) and all(type(p) is Segmento for p in lista)
+    for p, e in zip(lista, esperadas):
+        assert (p.x1, p.y1, p.x2, p.y2) == pytest.approx((e.x1, e.y1, e.x2, e.y2), abs=0.01)
+        assert p.grosor == 5 and p.opacidad == pytest.approx(e.opacidad, abs=0.005)
+
+
+@pytest.mark.parametrize("f, pulso", [
+    (0.0, []),
+    (0.31, [Segmento(23.98, 33.74, 25.94, 37.23, 5, 1.0),  # u = 0,5 en el brazo izquierdo
+            Segmento(22.02, 30.26, 23.98, 33.74, 5, 0.6),
+            Segmento(20.06, 26.77, 22.02, 30.26, 5, 0.3)]),
+    (0.775, [Segmento(43.70, 27.46, 42.09, 30.38, 5, 1.0),  # u = 0,5 en el brazo derecho
+             Segmento(45.30, 24.54, 43.70, 27.46, 5, 0.6),
+             Segmento(46.91, 21.62, 45.30, 24.54, 5, 0.3)]),
+    (1.40, []),
+    (1.50, []),  # vuelve a empezar
+])
+def test_ejecutando_el_pulso_recorre_los_brazos(f, pulso):
+    comprobar_pulso(primitivas("ejecutando", f), BASE + pulso)
+
+
+def test_ejecutando_el_cursor_se_enciende():
+    comprobar_pulso(primitivas("ejecutando", 1.15), [*BASE[:2], CURSOR])
+    assert primitivas("ejecutando", 1.10)[2].opacidad == pytest.approx(
+        0.38 + 0.62 * 0.70711, abs=0.005)  # sen(π/4)
+
+
+def test_ejecutando_en_texto_es_un_destello_por_ciclo():
+    """Las versiones de texto encienden el cursor con una opacidad mayor que 0,5."""
+    encendido = [i for i in range(45)
+                 if identidad.opacidad_del_cursor("ejecutando", i / 30) > 0.5]
+    assert encendido == [32, 33, 34, 35, 36, 37]  # de 1,07 a 1,23 s
+
+
+def test_ejecutando_se_repite_cada_segundo_y_medio():
+    for f in (0.2, 0.55, 0.9, 1.2):
+        comprobar(primitivas("ejecutando", 1.5 + f), primitivas("ejecutando", f))
+
+
+def test_ejecutando_los_pulsos_se_solapan_y_se_apagan():
+    """El del brazo derecho empieza antes de que termine el del izquierdo. Cada pulso acaba con la
+    opacidad de la base, sin salirse nunca de su brazo."""
+    def en(brazo, f):
+        return [p for p in primitivas("ejecutando", f)[3:] if (p.x1 < 33) == (brazo is IZQUIERDO)]
+    assert en(IZQUIERDO, 0.56) and en(DERECHO, 0.56)
+    assert en(IZQUIERDO, 0.45) and not en(DERECHO, 0.45)
+    # u = 0,9 (f = 0,4387): head = 0,9·1,32684 = 1,19416. El primer tramo ya salió; los otros van
+    # de 0,97627 a 1 y de 0,86732 a 0,97627, a medio apagar.
+    comprobar_pulso(en(IZQUIERDO, 0.43870), [
+        Segmento(31.57, 47.24, 32, 48, 5, 0.49), Segmento(29.61, 43.75, 31.57, 47.24, 5, 0.34)])
+    for i in range(150):
+        for p in primitivas("ejecutando", i / 100)[3:]:
+            brazo = IZQUIERDO if p.x1 < 33 else DERECHO
+            for x, y in ((p.x1, p.y1), (p.x2, p.y2)):
+                avance = (y - brazo.y1) / (brazo.y2 - brazo.y1)
+                assert -1e-9 <= avance <= 1 + 1e-9
+                assert x == pytest.approx(brazo.x1 + (brazo.x2 - brazo.x1) * avance)
 
 
 def test_suavizados_limitados():

@@ -95,7 +95,7 @@ def test_el_texto_de_la_cabecera_empieza_en_la_columna_11(otros, lineas):
     app = crear(**otros)
 
     async def prueba(piloto):
-        await piloto.press("f4")  # con el cursor encendido
+        await piloto.press("f1")  # con el cursor encendido
         await piloto.pause(0.1)
         assert pantalla(app)[:3] == lineas
     en_interfaz(app, prueba)
@@ -211,7 +211,7 @@ def test_logo_en_texto_solo_anima_el_cursor():
     app = crear()
 
     async def prueba(piloto):
-        await piloto.press("f4")
+        await piloto.press("f1")
         await piloto.pause(0.1)
         assert texto(app, "logo") == "╲    ╱\n ╲  ╱\n  ╲ ▮"
         await piloto.press("f2")
@@ -337,7 +337,7 @@ def test_reproductor_cuenta_los_perdidos_y_no_se_retrasa():
     reproductor.cambiar("ejecutando")
     reloj.ahora = 100 + 6 / 30
     assert reproductor.avanzar() == 0 and reproductor.estado == "ejecutando"
-    reloj.ahora = 100 + 6 / 30 + 0.8  # un ciclo después, el mismo fotograma
+    reloj.ahora = 100 + 6 / 30 + 1.5  # un ciclo después, el mismo fotograma
     assert reproductor.avanzar() == 0
 
 
