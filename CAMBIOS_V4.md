@@ -1285,7 +1285,8 @@ pregunta al hilo de la interfaz, que la muestra tal cual y habilita la caja, y e
 espera. La línea que escribe el usuario vuelve sin cambios: quien decide si vale, y si ha caducado,
 es la puerta. Con Esc, o si la interfaz se cierra, vuelve una cadena vacía, que cancela.
 
-**Marcas de las órdenes.** La marca es la imagen del logo recortada al dibujo, un solo fotograma en
+**Marcas de las órdenes.** La marca es la imagen del logo recortada al dibujo (en el cuadro de 64×64,
+de 11 a 53 en x y de 13 a 55 en y: el pie del cursor llega a 54,5), un solo fotograma en
 caché. Textual borra las imágenes de las filas en las que escribe, así que después de cada refresco
 se miran esas filas y se vuelve a pintar la marca en las que tienen una orden. Al desplazar o cambiar
 el tamaño de la ventana escribe la transcripción entera: no queda ninguna marca en su sitio
@@ -1295,7 +1296,8 @@ anterior. Una marca que no cabe entera en la transcripción no se pinta.
 (`interfaz.Freno`): la que está en marcha termina y no empieza ninguna más, aunque el mismo «sí»
 confirmara varias. En el historial quedan la orden y una nota que dice que se canceló y lo que se
 hizo, marcada como datos. La última respuesta pasa a ser esa nota, sin Plan: un «sí» posterior no
-confirma nada. Con un Plan en pantalla y la caja vacía, Esc descarta el Plan igual.
+confirma nada. Con un Plan en pantalla y la caja vacía, Esc lo descarta («(Plan descartado.)», en
+gris), con el mismo efecto.
 
 **Comprobado en una pseudoconsola**, con un motor de guion y siguiendo qué celdas tienen una imagen:
 

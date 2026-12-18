@@ -227,9 +227,10 @@ def elegir_tinta(tinta: str, fondo: Color | None) -> Color:
     return TINTA_OSCURA if luminancia(fondo or FONDO) > 0.5 else TINTA
 
 
-# La marca de las órdenes en la transcripción: el logo final, recortado al cuadro del dibujo (de la
-# unidad 11 a la 53) para que el trazo se lea a una o dos filas de alto.
-RECORTE = (11, 42)  # origen, en x e y, y lado
+# La marca de las órdenes en la transcripción: el logo final, recortado al cuadro del dibujo para que
+# el trazo se lea a una o dos filas de alto. De 11 a 53 en x y de 13 a 55 en y: el pie del cursor
+# llega a 54,5.
+RECORTE = (11, 13, 42)  # origen en x, origen en y y lado
 
 
 def columnas_de_la_marca(filas: int) -> int:
@@ -237,16 +238,20 @@ def columnas_de_la_marca(filas: int) -> int:
     return 2 * filas + 1
 
 
-def recortar(lista: Sequence[Primitiva], recorte: tuple[float, float] = RECORTE) -> list[Primitiva]:
+def recortar(lista: Sequence[Primitiva],
+             recorte: tuple[float, float, float] = RECORTE) -> list[Primitiva]:
     """Las primitivas con ese cuadro ampliado al lienzo entero."""
-    origen, lado = recorte
+    izquierda, arriba, lado = recorte
     escala = LADO / lado
 
-    def llevar(v: float) -> float:
-        return (v - origen) * escala
-    return [Punto(llevar(p.x), llevar(p.y), p.radio * escala, p.opacidad) if isinstance(p, Punto)
-            else Segmento(llevar(p.x1), llevar(p.y1), llevar(p.x2), llevar(p.y2),
-                          p.grosor * escala, p.opacidad) for p in lista]
+    def x(v: float) -> float:
+        return (v - izquierda) * escala
+
+    def y(v: float) -> float:
+        return (v - arriba) * escala
+    return [Punto(x(p.x), y(p.y), p.radio * escala, p.opacidad) if isinstance(p, Punto)
+            else Segmento(x(p.x1), y(p.y1), x(p.x2), y(p.y2), p.grosor * escala, p.opacidad)
+            for p in lista]
 
 
 def mezclar_paleta(fondo: Color, tinta: Color, niveles: int = NIVELES) -> tuple[Color, ...]:

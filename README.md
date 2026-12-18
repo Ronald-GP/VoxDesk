@@ -613,8 +613,8 @@ respuestas. Con `marca = 2` ocupa dos filas. Donde el logo no puede ser una imag
 
 **Al cancelar una orden**, una acción que ya está en marcha termina (no se corta a medias), pero no
 empieza ninguna más ni se vuelve a llamar al modelo. La transcripción muestra «(Cancelado.)» y, si
-alguna acción llegó a ejecutarse, «Se hizo: …» con cada una. Un «sí» posterior no confirma nada de
-la orden cancelada.
+alguna acción llegó a ejecutarse, «Se hizo: …» con cada una. Si lo que descartas es un Plan que
+esperaba tu «sí», muestra «(Plan descartado.)». Un «sí» posterior no confirma nada de lo cancelado.
 
 **Copiar y desplazar.** VOX Desk no captura el ratón, así que seleccionar y copiar son los de tu
 terminal: arrastra para seleccionar y copia con Ctrl+Mayús+C, con Ctrl+C mientras haya texto

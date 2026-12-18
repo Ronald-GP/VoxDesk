@@ -21,8 +21,8 @@ from voxdesk.acciones import Acciones, Resultado
 from voxdesk.agente import SIN_PENDIENTE, Agente
 from voxdesk.config import ConfigInterfaz, Configuracion
 from voxdesk.identidad import DatosTerminal, Respuestas
-from voxdesk.interfaz import (CANCELADO, NOTA_CANCELADO, PENSANDO, RUEDA_COMO_FLECHAS, RUEDA_NORMAL,
-                              Interfaz, lo_que_se_hizo)
+from voxdesk.interfaz import (CANCELADO, NOTA_CANCELADO, PENSANDO, PLAN_DESCARTADO,
+                              RUEDA_COMO_FLECHAS, RUEDA_NORMAL, Interfaz, lo_que_se_hizo)
 from voxdesk.interfaz_base import DatosInterfaz
 from voxdesk.motor import ErrorMotor, Llamada, RespuestaMotor
 from voxdesk.registro import RegistroAcciones
@@ -285,10 +285,21 @@ def test_tamano_de_la_marca(filas, celda, lado):
 def test_el_recorte_amplia_el_dibujo():
     entero = identidad.primitivas("arranque", identidad.DURACION["arranque"])
     recortado = identidad.recortar(entero)
-    assert (recortado[0].x1, recortado[0].y1) == pytest.approx((3 * 64 / 42, 5 * 64 / 42))
+    assert (recortado[0].x1, recortado[0].y1) == pytest.approx((3 * 64 / 42, 3 * 64 / 42))
     assert recortado[0].grosor == pytest.approx(5 * 64 / 42)
     tinta = [sum(v > 0 for v in identidad.rasterizar(lista, 20)) for lista in (entero, recortado)]
     assert tinta[1] > 1.5 * tinta[0]
+
+
+def test_el_recorte_no_corta_el_dibujo():
+    """La ventana va de 11 a 53 en x y de 13 a 55 en y. El pie del cursor llega a 54,5."""
+    lado = 420  # 10 píxeles por unidad de la ventana
+    pixeles = identidad.rasterizar(
+        identidad.recortar(identidad.primitivas("arranque", identidad.DURACION["arranque"])), lado)
+    con_tinta = [n for n, v in enumerate(pixeles) if v]
+    filas, columnas = [n // lado for n in con_tinta], [n % lado for n in con_tinta]
+    assert (max(filas) + 1) / 10 + 13 == pytest.approx(54.5, abs=0.15)
+    assert 0 < min(filas) and 0 < min(columnas) and max(columnas) < lado - 1
 
 
 def test_al_desplazar_las_marcas_van_a_su_sitio_nuevo():
@@ -591,9 +602,19 @@ def test_esc_con_un_plan_pendiente_lo_descarta(tmp_path):
         app.query_one(Input).value = "sí"
         await piloto.press("escape")  # primero, lo escrito
         assert app.query_one(Input).value == "" and "esperando «sí»" in estado(app)
+        assert app.reproductor.estado == "esperando" and PLAN_DESCARTADO not in textos(app)
         await piloto.press("escape")
-        assert textos(app)[-2:] == [CANCELADO, ""] and "/exit" in estado(app)
-        assert app.reproductor.estado == "reposo"
+        await piloto.pause()
+        assert textos(app)[-2:] == [PLAN_DESCARTADO, ""] and "/exit" in estado(app)
+        assert app.reproductor.estado == "reposo" and CANCELADO not in textos(app)
+        # En gris, como los avisos del arranque y no como las respuestas.
+        lista = app.transcripcion
+        colores = {t: next(s.style.color for s in lista.render_line(n - lista.scroll_offset.y)
+                           if s.text.strip())
+                   for n, t in enumerate(textos(app)) if t in (DATOS.avisos[0], PLAN_DESCARTADO,
+                                                               "Entendí: crear «fotos».")}
+        assert colores[PLAN_DESCARTADO] == colores[DATOS.avisos[0]]
+        assert colores[PLAN_DESCARTADO] != colores["Entendí: crear «fotos»."]
         await ordenar(piloto, "sí")
         assert textos(app)[-2] == SIN_PENDIENTE and not (tmp_path / "fotos").exists()
     abrir(app, prueba)

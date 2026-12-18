@@ -49,6 +49,7 @@ ORDEN_DE_SALIR = "/exit"
 PENSANDO = "…pensando"
 CANCELANDO = "…cancelando: espero a que termine la acción en marcha"
 CANCELADO = "(Cancelado.)"
+PLAN_DESCARTADO = "(Plan descartado.)"
 NOTA_CANCELADO = "(El usuario canceló esta orden antes de que terminara.)"
 NO_EJECUTADA = "no se ejecutó: el usuario canceló la orden."
 VIGILANCIA = 2.0  # segundos entre dos comprobaciones del hilo del logo
@@ -406,7 +407,7 @@ class Interfaz(InterfazBase, Eventos):
         self.agente._ultima_respuesta = NOTA_CANCELADO
         self._plan = False
         self._poner_logo("reposo")
-        self.transcripcion.respuesta(f"{CANCELADO}\n")
+        self.transcripcion.aviso(f"{PLAN_DESCARTADO}\n")
         self.escribir_estado(self.size.width)
 
     # ------------------------------------------------------------ lo que pregunta la puerta
