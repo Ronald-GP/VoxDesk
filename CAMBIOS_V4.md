@@ -1417,3 +1417,11 @@ terminal.
   animación de arranque.
 - **`/modelo probar` no se cancela con Esc**: los comandos no pasan por el freno de las órdenes. Son
   4 comprobaciones en simulación, sin abrir nada, y el resultado se guarda solo cuando terminan.
+
+### Menú corto de /perfil
+
+`/perfil` enseña un menú de cuatro líneas en lugar de la tabla, que pasa a `/perfil detalle` sin
+cambios. La línea siguiente, si es un número del menú (con o sin «guardar»), es ese `/perfil`, con las
+mismas reglas: subir pide «confirmo», bajar no y 4 se rechaza. Cualquier otra cierra el menú y sigue su
+camino: `Comandos.comando_de` decide, en las dos interfaces, si una línea es un comando o una orden para
+el modelo. Una línea vacía no cuenta.

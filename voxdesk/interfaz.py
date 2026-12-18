@@ -41,7 +41,7 @@ from . import identidad
 from .acciones import Resultado
 from .agente import Eventos, en_hilo, espera_respuesta
 from .catalogo import PALABRA_CONFIRMO, tiene_plan
-from .comandos import Comandos, es_comando
+from .comandos import Comandos
 from .config import SALIR, ConfigInterfaz
 from .identidad import CELDA, FONDO
 from .interfaz_base import (ANCHO_MEDIDAS, DatosInterfaz, InterfazBase, conocer_terminal,
@@ -363,12 +363,13 @@ class Interfaz(InterfazBase, Eventos):
         if orden.lower() in SALIR | {ORDEN_DE_SALIR}:
             self._cerrar()
             return
-        if es_comando(orden):
+        comando = self.comandos.comando_de(orden)
+        if comando is not None:
             self._freno.soltar()
             self.transcripcion.siguiendo = True
             self.transcripcion.orden(orden)
             self._deshabilitar_caja()
-            self.run_worker(self._atender_comando(orden), name="comando")
+            self.run_worker(self._atender_comando(comando), name="comando")
             return
         self._plan = False
         self._freno.soltar()

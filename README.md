@@ -255,12 +255,13 @@ Comandos de VOX Desk (no los recibe el modelo):
 | `/logo <opciones> guardar` | Además, escribe en la sección `[interfaz]` de `config.toml` lo que cambiaste y deja el resto del archivo igual, comentarios incluidos |
 | `/modelo` | El modelo, el proveedor, si es local o remoto y el resultado guardado de la [prueba de capacidad](#cómo-elegir) |
 | `/modelo probar` | Repite la prueba de capacidad (4 comprobaciones en simulación, sin abrir nada) y enseña el resultado en la transcripción mientras avanza |
-| `/perfil` | Tu perfil y una tabla con los cuatro: sus niveles y, por nivel, qué acciones permite cada uno |
-| `/perfil lectura`, `/perfil estandar`, `/perfil completo` | Cambia de perfil hasta que cierres VOX Desk. Subir pide «confirmo» por teclado; bajar, no. Un Plan sin contestar deja de valer |
+| `/perfil` | Un menú con los cuatro perfiles y el tuyo marcado. Si lo siguiente que escribes es `1`, `2` o `3` (o `3 guardar`), cambia a ese perfil; cualquier otra cosa cierra el menú y se atiende como siempre |
+| `/perfil detalle` | Una tabla con los cuatro: sus niveles y, por nivel, qué acciones permite cada uno |
+| `/perfil lectura`, `/perfil estandar`, `/perfil completo` | Lo mismo que `/perfil 1`, `/perfil 2` y `/perfil 3`. Cambia de perfil hasta que cierres VOX Desk. Subir pide «confirmo» por teclado; bajar, no. Un Plan sin contestar deja de valer |
 | `/perfil <nombre> guardar` | Además, escribe esa línea en `config.toml` y deja el resto del archivo igual |
 | `/exit` | Cierra VOX Desk |
 
-`/perfil admin` no existe a propósito: ese perfil se activa editando `config.toml` a mano. Un valor
+`/perfil admin` (o `4` en el menú) no lo activa a propósito: ese perfil se activa editando `config.toml` a mano. Un valor
 de `/logo` que no vale («/logo filas 9») se avisa en gris y no cambia nada. En la consola clásica no
 hay cabecera: `/logo` solo enseña la configuración y, con `guardar`, la escribe. Lo que VOX Desk sabe
 hacer no es un comando: pregúntaselo («qué puedes hacer»; es la acción `ayuda`).

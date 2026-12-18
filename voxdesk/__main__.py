@@ -21,7 +21,7 @@ from . import __version__
 from .acciones import Acciones
 from .agente import Eventos, ajustes_del_motor, crear_agente, en_hilo
 from .capacidad import prueba_automatica, resultado_guardado
-from .comandos import Comandos, es_comando
+from .comandos import Comandos
 from .config import SALIR, Configuracion, ErrorConfiguracion, activar
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
@@ -114,8 +114,9 @@ async def bucle(config: Configuracion) -> None:
                 continue
             if orden.lower() in SALIR:
                 break
-            if es_comando(orden):  # no llega al modelo
-                respuesta = await en_hilo(comandos.ejecutar, orden)
+            comando = comandos.comando_de(orden)
+            if comando is not None:  # no llega al modelo
+                respuesta = await en_hilo(comandos.ejecutar, comando)
                 if respuesta.salir:
                     break
                 print(f"\n{respuesta.texto}\n")

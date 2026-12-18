@@ -24,8 +24,9 @@ from voxdesk import repositorios
 from voxdesk.acciones import Acciones, AccionRechazada, _git, _version_instalada
 from voxdesk.agente import Agente, construir_system_prompt
 from voxdesk.carpetas import nombrada_en
-from voxdesk.catalogo import Puerta, perfil_para
-from voxdesk.comandos import ADMIN_A_MANO, DESCONOCIDO, PLAN_DESCARTADO, Comandos, es_comando
+from voxdesk.catalogo import PERFILES, Puerta, perfil_para
+from voxdesk.comandos import (ADMIN_A_MANO, DESCONOCIDO, EN_POCAS_PALABRAS, PLAN_DESCARTADO,
+                              Comandos, es_comando)
 from voxdesk.config import (DIR_APP, Configuracion, ErrorConfiguracion, con_perfil,
                             guardar_perfil)
 from voxdesk.dependencias import COMANDOS_DE_VERSION, MAXIMO_BYTES, analizar
@@ -792,7 +793,7 @@ def test_comando_desconocido(tmp_path, linea):
 
 def test_la_tabla_de_perfiles_sale_del_catalogo(tmp_path):
     todo = _comandos(tmp_path)
-    texto = todo.comandos.ejecutar("/perfil").texto
+    texto = todo.comandos.ejecutar("/perfil detalle").texto
     lineas = texto.splitlines()
     assert lineas[0] == "Tu perfil: estandar (niveles 0 a 2)."
     assert lineas[2:7] == [
@@ -813,7 +814,108 @@ def test_la_tabla_de_perfiles_sale_del_catalogo(tmp_path):
     de_prueba = todo.acciones.catalogo.obtener("cache_dns")
     todo.acciones.catalogo.registrar(type(de_prueba)("accion_nueva", "x", 1, (),
                                                      de_prueba.preparar))
-    assert "accion_nueva" in todo.comandos.ejecutar("/perfil").texto
+    assert "accion_nueva" in todo.comandos.ejecutar("/perfil detalle").texto
+
+
+MENU = """Tu perfil: estandar
+  1  lectura    solo mira: buscar, información, qué hizo hoy
+  2  estandar   abre, crea, mueve y ordena con tu «sí»  ← actual
+  3  completo   además edita, Papelera, mantenimiento e instala
+  4  admin      reparación del sistema; solo editando config.toml
+Escribe el número para cambiar (subir pide «confirmo»). /perfil detalle: qué permite cada nivel."""
+
+
+def _con_menu(todo, linea):
+    """Abre el menú, escribe esa línea y, si es un comando, lo ejecuta (None: va al modelo)."""
+    todo.comandos.ejecutar(todo.comandos.comando_de("/perfil"))
+    comando = todo.comandos.comando_de(linea)
+    return None if comando is None else todo.comandos.ejecutar(comando)
+
+
+def test_menu_de_perfiles(tmp_path):
+    assert _comandos(tmp_path).comandos.ejecutar("/perfil").texto == MENU
+    assert list(EN_POCAS_PALABRAS) == list(PERFILES)
+
+
+@pytest.mark.parametrize("perfil", PERFILES)
+def test_el_menu_marca_solo_el_perfil_actual(tmp_path, perfil):
+    lineas = _comandos(tmp_path, perfil=perfil).comandos.ejecutar("/perfil").texto.splitlines()
+    assert lineas[0] == f"Tu perfil: {perfil}"
+    [marcada] = [linea for linea in lineas if linea.endswith("  ← actual")]
+    assert marcada.split()[1] == perfil
+
+
+def test_un_numero_del_menu_que_sube_pide_confirmo(tmp_path):
+    todo = _comandos(tmp_path)
+    antes = todo.archivo.read_bytes()
+    respuesta = _con_menu(todo, "3")
+    assert respuesta.perfil == "completo" and todo.acciones.puerta.nivel_maximo == 3
+    assert respuesta.texto == "Perfil completo (niveles 0 a 3) hasta que cierres VOX Desk."
+    assert len(todo.preguntas) == 1 and "Escribe «confirmo»" in todo.preguntas[0]
+    assert todo.archivo.read_bytes() == antes
+
+
+def test_un_numero_del_menu_sin_confirmo_no_sube(tmp_path):
+    todo = _comandos(tmp_path, respuesta="sí")
+    assert _con_menu(todo, "3").texto == "Cancelado: tu perfil sigue siendo estandar."
+    assert todo.acciones.puerta.perfil == "estandar"
+    assert todo.comandos.comando_de("3") is None  # el menú ya se cerró
+
+
+def test_un_numero_del_menu_que_baja_no_pregunta(tmp_path):
+    todo = _comandos(tmp_path)
+    assert _con_menu(todo, " 1 ").perfil == "lectura"
+    assert todo.preguntas == [] and todo.acciones.puerta.nivel_maximo == 0
+
+
+@pytest.mark.parametrize("linea", ["4", "4 guardar"])
+def test_el_4_del_menu_es_admin_y_se_rechaza(tmp_path, linea):
+    todo = _comandos(tmp_path)
+    antes = todo.archivo.read_bytes()
+    assert _con_menu(todo, linea).texto == ADMIN_A_MANO
+    assert todo.preguntas == [] and todo.acciones.puerta.perfil == "estandar"
+    assert todo.archivo.read_bytes() == antes
+
+
+def test_un_numero_del_menu_con_guardar(tmp_path):
+    todo = _comandos(tmp_path)
+    respuesta = _con_menu(todo, "3 guardar")
+    assert respuesta.texto.splitlines() == [
+        "Perfil completo (niveles 0 a 3) para esta sesión y las siguientes.",
+        'Guardado en config.toml: perfil = "completo".']
+    assert len(todo.preguntas) == 1
+    assert todo.archivo.read_bytes() == CONFIG.replace("'estandar'", '"completo"').encode("utf-8")
+
+
+@pytest.mark.parametrize("linea", ["abre Documentos", "5", "0", "3 ya", "3 guardar ya", "guardar",
+                                   "completo", "sí", "13"])
+def test_otra_linea_cierra_el_menu_y_va_al_modelo(tmp_path, linea):
+    todo = _comandos(tmp_path)
+    assert _con_menu(todo, linea) is None
+    assert todo.comandos.comando_de("1") is None  # ya no hay menú: es una orden
+    assert todo.preguntas == [] and todo.acciones.puerta.perfil == "estandar"
+
+
+def test_otro_comando_tambien_cierra_el_menu(tmp_path):
+    todo = _comandos(tmp_path)
+    assert "Comandos de VOX Desk" in _con_menu(todo, "/comando").texto
+    assert todo.comandos.comando_de("1") is None
+    # La tabla de /perfil detalle no abre el menú.
+    _con_menu(todo, "/perfil detalle")
+    assert todo.comandos.comando_de("1") is None
+
+
+@pytest.mark.parametrize("numero, nombre", [("1", "lectura"), ("2", "estandar"),
+                                            ("3", "completo"), ("4", "admin")])
+@pytest.mark.parametrize("final", ["", " guardar", " ya"])
+def test_perfil_con_numero_es_como_con_nombre(tmp_path, numero, nombre, final):
+    vistos = []
+    for elegido in (numero, nombre):
+        todo = _comandos(tmp_path)
+        respuesta = todo.comandos.ejecutar(f"/perfil {elegido}{final}")
+        vistos.append((respuesta, todo.preguntas, todo.acciones.puerta.perfil,
+                       todo.archivo.read_bytes()))
+    assert vistos[0] == vistos[1]
 
 
 def test_subir_pide_confirmo(tmp_path):
@@ -1019,8 +1121,8 @@ def test_el_motor_sdk_se_reabre_con_la_misma_conversacion(tmp_path, monkeypatch)
 
 def test_comandos_en_la_consola_clasica(tmp_path, monkeypatch, capsys):
     """Las líneas con «/» no llegan al agente; subir pide «confirmo» por teclado y /exit sale."""
-    lineas = iter(["/comando", "/nada", "/perfil completo", "confirmo", "hola", "/exit",
-                   "no llega"])
+    lineas = iter(["/comando", "/nada", "/perfil", "3", "confirmo", "/perfil", "hola", "2",
+                   "/exit", "no llega"])
     monkeypatch.setattr(builtins, "input", lambda mensaje="": next(lineas))
     recibido, abierto = [], []
 
@@ -1037,7 +1139,7 @@ def test_comandos_en_la_consola_clasica(tmp_path, monkeypatch, capsys):
             abierto.append("recompone")
 
         async def responder(self, system, mensajes, herramientas):
-            recibido.append([m["texto"] for m in mensajes])
+            recibido.append(mensajes[-1]["texto"])
             return RespuestaMotor(textos=["Hola."])
     creadas = []
 
@@ -1046,7 +1148,9 @@ def test_comandos_en_la_consola_clasica(tmp_path, monkeypatch, capsys):
         return Agente(Motor(), "P", acciones)
     monkeypatch.setattr(modulo_main, "crear_agente", crear_agente)
     asyncio.run(modulo_main.bucle(Configuracion()))
-    assert recibido == [["hola"]] and creadas[0].puerta.perfil == "completo"
+    # El «2» de después de «hola» ya no es del menú: es una orden.
+    assert recibido == ["hola", "2"]
+    assert creadas[0].puerta.perfil == "completo"
     assert abierto == ["abre", "recompone", "cierra", "abre", "cierra"]
     salida = capsys.readouterr().out
     assert "Comandos de VOX Desk" in salida and DESCONOCIDO in salida

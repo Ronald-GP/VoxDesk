@@ -585,6 +585,40 @@ def test_subir_de_perfil_con_confirmo_y_bajar_sin_el():
     abrir(app, prueba)
 
 
+def test_el_menu_de_perfil_con_un_numero():
+    """La línea siguiente al menú es un número: cambia de perfil, con las reglas de siempre."""
+    app = crear()
+
+    async def prueba(piloto):
+        await mandar(piloto, "/perfil")
+        assert any(t.endswith("← actual") and " estandar " in t for t in textos(app))
+        await escribir(piloto, "3")
+        await hasta(piloto, lambda: app._pregunta is not None)
+        assert textos(app).count("V▮ 3") == 1 and app.acciones.puerta.perfil == "estandar"
+        await escribir(piloto, "confirmo")
+        await hasta(piloto, lambda: app.datos.perfil == "completo")
+        await hasta(piloto, lambda: not app.query_one(Input).disabled)
+        assert cabecera(app) == "modelo-x · completo · remoto"
+        assert estado(app).startswith("perfil completo · ")
+        await mandar(piloto, "/perfil")
+        await mandar(piloto, "1")  # bajar no pregunta
+        assert cabecera(app) == "modelo-x · lectura · remoto" and "perfil lectura" in estado(app)
+        assert app.agente.motor.pedidos == [] and app.agente._mensajes == []
+    abrir(app, prueba)
+
+
+def test_otra_linea_cierra_el_menu_de_perfil_y_llega_al_agente():
+    app = crear("Hola.", "¿Dos qué?")
+
+    async def prueba(piloto):
+        await mandar(piloto, "/perfil")
+        await ordenar(piloto, "hola")
+        await ordenar(piloto, "2")
+        assert [p[-1]["texto"] for p in app.agente.motor.pedidos] == ["hola", "2"]
+        assert app.acciones.puerta.perfil == "estandar" and textos(app)[-2] == "¿Dos qué?"
+    abrir(app, prueba)
+
+
 def test_esc_no_sube_de_perfil():
     app = crear()
 

@@ -12,9 +12,12 @@ atienden igual la interfaz a pantalla completa y la consola clásica. Cada coman
   /logo solo informa y guarda.
 - /modelo: el modelo, el proveedor, si es local o remoto y la prueba de capacidad guardada.
   /modelo probar la repite (capacidad.probar_modelo) y enseña el resultado mientras avanza.
-- /perfil: el perfil actual y la tabla de los cuatro, generada del catálogo y de sus niveles.
-- /perfil <nombre>: otro perfil para esta sesión. Subir pide «confirmo» por teclado; bajar, no.
-  admin se rechaza: solo se activa editando config.toml a mano.
+- /perfil: un menú corto con los cuatro perfiles y el actual marcado. La línea siguiente, si es un
+  número del menú (con o sin «guardar»), lo elige; cualquier otra lo cierra y sigue su camino
+  (`Comandos.comando_de`).
+- /perfil detalle: la tabla de los cuatro y qué permite cada nivel, generada del catálogo.
+- /perfil <nombre o número>: otro perfil para esta sesión. Subir pide «confirmo» por teclado; bajar,
+  no. admin se rechaza: solo se activa editando config.toml a mano.
 - /perfil <nombre> guardar: además, lo escribe en config.toml (`config.guardar_perfil`, que solo
   cambia esa línea).
 - /exit: sale.
@@ -43,10 +46,20 @@ from .config import (DIR_APP, FILAS_LOGO, FILAS_MARCA, LOGOS, MODOS, NIVELES_LOG
 
 GUARDAR = "guardar"
 PROBAR = "probar"
+DETALLE = "detalle"
 DESCONOCIDO = "Comando desconocido. Escribe /comando"
 ADMIN_A_MANO = "admin se activa editando config.toml a mano."
 PLAN_DESCARTADO = "El Plan que estaba pendiente ya no vale: repite la orden."
 ANCHO = 78
+
+# El menú de /perfil: el número de cada perfil y qué permite, en pocas palabras.
+NUMEROS = {str(n): perfil for n, perfil in enumerate(PERFILES, 1)}
+EN_POCAS_PALABRAS = {
+    "lectura": "solo mira: buscar, información, qué hizo hoy",
+    "estandar": "abre, crea, mueve y ordena con tu «sí»",
+    "completo": "además edita, Papelera, mantenimiento e instala",
+    PERFIL_A_MANO: "reparación del sistema; solo editando config.toml",
+}
 
 # /logo: cada opción, su campo de [interfaz] y los valores que admite (lo que se escribe → valor).
 SI_NO = {"on": True, "off": False}
@@ -172,6 +185,17 @@ def texto_de_comandos() -> str:
                       *(f"  {c.uso.ljust(ancho)}  {c.que}" for c in REGISTRO)])
 
 
+def menu_de_perfiles(actual: str) -> str:
+    """/perfil: los cuatro perfiles, con su número, y cuál es el actual."""
+    ancho = max(map(len, PERFILES))
+    return "\n".join([
+        f"Tu perfil: {actual}",
+        *(f"  {numero}  {perfil.ljust(ancho)}   {EN_POCAS_PALABRAS[perfil]}"
+          + ("  ← actual" if perfil == actual else "") for numero, perfil in NUMEROS.items()),
+        f"Escribe el número para cambiar (subir pide «{PALABRA_CONFIRMO}»). /perfil {DETALLE}: qué "
+        "permite cada nivel."])
+
+
 def texto_de_perfiles(catalogo: Catalogo, actual: str) -> str:
     """La tabla de perfiles y, por nivel, sus acciones y si el perfil actual las permite."""
     lineas = [f"Tu perfil: {_con_niveles(actual)}.", "",
@@ -238,6 +262,19 @@ class Comandos:
         self._guardado = acciones.config.perfil  # el de config.toml
         # [interfaz] de config.toml y, en la consola clásica, la de la sesión.
         self._interfaz_guardada = self._interfaz = acciones.config.interfaz
+        self._menu = False  # lo último que vio el usuario es el menú de /perfil
+
+    def comando_de(self, linea: str) -> str | None:
+        """El comando que pide una línea del usuario, o None si es una orden para el modelo. Se llama
+        una vez por línea: con el menú de /perfil abierto, «3» es /perfil 3 y «3 guardar», /perfil 3
+        guardar; cualquier otra línea lo cierra."""
+        menu, self._menu = self._menu, False
+        if es_comando(linea):
+            return linea
+        numero, *resto = _palabra(linea).split() or [""]
+        if menu and numero in NUMEROS and resto in ([], [GUARDAR]):
+            return " ".join(["/perfil", numero, *resto])
+        return None
 
     def ejecutar(self, linea: str) -> Respuesta:
         nombre, *argumentos = _palabra(linea).split()
@@ -259,8 +296,12 @@ class Comandos:
     def _perfil(self, argumentos: list[str]) -> Respuesta:
         puerta = self._acciones.puerta
         if not argumentos:
-            return Respuesta(texto_de_perfiles(self._acciones.catalogo, puerta.perfil))
+            self._menu = True
+            return Respuesta(menu_de_perfiles(puerta.perfil))
         nuevo, *resto = argumentos
+        if nuevo == DETALLE:
+            return Respuesta(texto_de_perfiles(self._acciones.catalogo, puerta.perfil))
+        nuevo = NUMEROS.get(nuevo, nuevo)
         if nuevo == PERFIL_A_MANO:
             return Respuesta(ADMIN_A_MANO)
         if nuevo not in PERFILES:
