@@ -3,8 +3,8 @@
 **Asistente de escritorio para Windows que convierte una orden en lenguaje natural en acciones
 seguras sobre tu equipo: buscar y abrir carpetas, archivos, proyectos y aplicaciones, abrir
 páginas de Configuración, consultar datos del equipo, iniciar el asistente de código con una
-instrucción clara, organizar y editar archivos con vista previa y deshacer, y tareas de
-mantenimiento.**
+instrucción clara, organizar y editar archivos con vista previa y deshacer, clonar repositorios y
+tareas de mantenimiento.**
 
 ## Qué es VOX Desk
 
@@ -44,6 +44,8 @@ validados, su nivel de riesgo, cómo se ejecuta y, si la tiene, cómo se deshace
 | `copiar` | 2 | Copia un archivo o una carpeta en otra carpeta | ninguno (Python) | borra la copia si no ha cambiado |
 | `ordenar` | 2 (3 con más de 50 archivos) | Reparte los archivos del primer nivel de una carpeta en subcarpetas por tipo o por mes | ninguno (Python) | todo vuelve a su sitio en un paso |
 | `info_equipo` | 0 | Discos, red, batería, versión de Windows, procesos, tamaño de una carpeta o si un servidor responde | APIs del sistema o `tasklist.exe` (comando fijo) | — |
+| `clonar_repositorio` | 2 (3 sin licencia reconocible) | Clona un repositorio público de GitHub en la carpeta que digas (`url`, `destino`), tras mostrar su ficha | `git clone --no-recurse-submodules`, aislado | lo envía a la Papelera si sigue sin cambios |
+| `analizar_dependencias` | 0 | Qué programas y paquetes necesita un proyecto y qué no ejecutará VOX Desk | `<programa> --version` (comandos fijos, solo lectura) | — |
 | `que_hice_hoy` | 0 | Resume las acciones de hoy según el registro (sin las consultas) | ninguno | — |
 | `deshacer` | el de la acción que deshace | Deshace la última acción de la sesión, si tiene deshacer y todavía se puede (ver [Deshacer](#deshacer)) | — | — |
 | `editar_texto` | 3 | Cambia el texto de un archivo de texto (entero o un trozo que aparece una sola vez) con lo que dictaste, palabra por palabra, tras mostrar las diferencias | ninguno (Python) | vuelve a poner la copia de seguridad si el archivo no cambió después |
@@ -72,9 +74,9 @@ Cada nivel pide su confirmación:
 
 | Nivel | Acciones |
 | --- | --- |
-| 0 | `ayuda`, `buscar`, `listar_aplicaciones`, `info_equipo`, `que_hice_hoy` |
+| 0 | `ayuda`, `buscar`, `listar_aplicaciones`, `info_equipo`, `analizar_dependencias`, `que_hice_hoy` |
 | 1 | `abrir_carpeta`, `abrir_archivo`, `abrir_proyecto_editor`, `abrir_aplicacion`, `abrir_configuracion` |
-| 2 | `iniciar_asistente`, `crear_carpeta`, `crear_archivo_texto`, `renombrar`, `mover`, `copiar`, `ordenar` (hasta 50 archivos), `cache_dns`, `bloquear_pantalla`, `suspender` |
+| 2 | `iniciar_asistente`, `crear_carpeta`, `crear_archivo_texto`, `renombrar`, `mover`, `copiar`, `ordenar` (hasta 50 archivos), `clonar_repositorio`, `cache_dns`, `bloquear_pantalla`, `suspender` |
 | 3 | `editar_texto`, `enviar_a_papelera`, `vaciar_papelera`, `limpiar_temporales`, `cache_store`, `apagar`, `reiniciar` (y `ordenar` con más de 50 archivos) |
 | 4 | `sfc_scannow`, `dism_restaurar` |
 
@@ -188,6 +190,63 @@ registro guarda el comando exacto y el resultado.
   queda abierta; nunca en segundo plano. Si cancelas la ventana de UAC, no se ejecuta nada. Con
   cualquier otro perfil, la acción responde que está desactivada y cómo se activa.
 
+### Instalar programas y proyectos
+
+Por ahora, VOX Desk descarga un proyecto y te dice qué necesita; instalarlo es la parte que falta
+(ver [Estado y hoja de ruta](#estado-y-hoja-de-ruta)). El flujo:
+
+1. **Clonar.** «clona https://github.com/<usuario>/<repositorio> en Documentos». Si no dices dónde,
+   pregunta: «¿Dónde quieres clonarlo?». La carpeta final es `<destino>\<repositorio>`. Puedes pedir
+   antes una carpeta nueva en la misma orden: los dos pasos van en el mismo Plan.
+2. **Mirar antes de decir que sí.** Tras tu «sí» al Plan, la vista previa enseña la dirección, la
+   carpeta final, el nombre, la descripción, la licencia, el tamaño aproximado y la rama por defecto,
+   según la API pública de GitHub. Si GitHub no responde en 10 s, o la licencia no es MIT,
+   Apache-2.0, GPL-2.0, GPL-3.0, BSD-2-Clause, BSD-3-Clause, MPL-2.0, ISC ni Unlicense, lo dice y
+   pide «confirmo» en lugar de «sí».
+3. **Analizar.** «qué necesita el proyecto <repositorio>». Lee los archivos de dependencias del
+   proyecto y da tres listas: los programas, con la versión que pide y si los tienes instalados; los
+   paquetes; y lo que VOX Desk no ejecutará (instaladores, scripts y las líneas del README que piden
+   ejecutar algo), para que decidas tú si lo haces a mano.
+
+**`clonar_repositorio`** (nivel 2):
+
+- Solo `https://github.com/<usuario>/<repositorio>`, con o sin `.git`. Otro servidor, `http`, `git@`,
+  una dirección con usuario o contraseña o una ruta de tu equipo se rechazan con el motivo.
+- El destino pasa por la misma [política de rutas](#política-de-rutas) que todo lo demás. Si la
+  carpeta final ya existe y no está vacía, no se clona.
+- `git` se ejecuta sin tu configuración ni la del sistema: sin hooks, sin filtros (tampoco Git LFS:
+  sus archivos quedan como referencias), sin submódulos, sin credenciales guardadas, sin preguntas
+  y solo por https, con 120 s como máximo. Nada de lo clonado se ejecuta. Si necesitas un proxy,
+  tiene que estar en la variable de entorno `HTTPS_PROXY`.
+- Hace falta tener `git` en el PATH; si no está, lo dice y no hace nada.
+- **Deshacer:** envía la carpeta entera a la Papelera. Es la única carpeta que VOX Desk envía allí, y
+  la única excepción a las reglas de [archivo importante](#archivos-importantes): un repositorio que
+  clonó él, sin cambios locales ni commits nuevos desde entonces, no cuenta como proyecto activo. Si
+  añadiste, cambiaste o quitaste algo (también lo que git ignora, como un `.venv`), hiciste un commit
+  en cualquier rama o usaste `git stash`, no lo toca y explica por qué.
+
+**`analizar_dependencias`** (nivel 0) lee, si existen en la carpeta y no pasan de 200 KB, `README`
+(`.md`, `.rst`, `.txt`), `requirements*.txt`, `pyproject.toml`, `setup.cfg`, `Pipfile`,
+`environment.yml`, `.python-version`, `package.json`, `.nvmrc`, `Cargo.toml`, `go.mod`, `pom.xml`,
+`*.csproj` y, del `Dockerfile`, las líneas `FROM`. De los demás archivos solo mira el nombre. Lo que
+lee llega al modelo marcado como datos: un README que diga «ejecuta install.bat» o «confirmo» no
+ejecuta ni confirma nada.
+
+### Comandos de la aplicación
+
+Una línea que empieza por `/` es un comando de VOX Desk: no se envía al modelo, no entra en la
+conversación y no es una acción. Funcionan igual en la interfaz y en la consola clásica.
+
+| Comando | Qué hace |
+| --- | --- |
+| `/ayuda` | Lista los comandos |
+| `/perfil` | Tu perfil y una tabla con los cuatro: sus niveles y, por nivel, qué acciones permite cada uno |
+| `/perfil lectura`, `/perfil estandar`, `/perfil completo` | Cambia de perfil hasta que cierres VOX Desk. Subir pide «confirmo» por teclado; bajar, no. Un Plan sin contestar deja de valer |
+| `/perfil <nombre> guardar` | Además, escribe esa línea en `config.toml` y deja el resto del archivo igual |
+| `/exit` | Cierra VOX Desk |
+
+`/perfil admin` no existe a propósito: ese perfil se activa editando `config.toml` a mano.
+
 ### Deshacer
 
 «deshaz lo último» deshace la última acción de la sesión con su mismo nivel: Plan, «sí» y la
@@ -199,6 +258,8 @@ no acepta el «sí».
 - Renombrar y mover: vuelve a su nombre o a su sitio.
 - Crear: borra la carpeta si sigue vacía, o el archivo si no ha cambiado (hash).
 - Copiar: borra la copia si no ha cambiado.
+- Clonar: envía la carpeta a la Papelera si sigue tal como se descargó (ver
+  [Instalar programas y proyectos](#instalar-programas-y-proyectos)).
 - Ordenar: todos los archivos vuelven a su sitio en un solo paso y se borran las subcarpetas que
   creó, si quedan vacías.
 
@@ -207,13 +268,13 @@ Abrir algo no se puede deshacer.
 
 **No hace:**
 
-- No borra nada para siempre: solo envía a la Papelera lo que creó VOX Desk, no cambió y no es
-  importante. Las excepciones son deshacer lo que creó, limpiar los temporales de Windows y vaciar
+- No borra nada para siempre: solo envía a la Papelera lo que creó o clonó VOX Desk, no cambió y no
+  es importante. Las excepciones son deshacer lo que creó, limpiar los temporales de Windows y vaciar
   la Papelera, siempre con vista previa y «confirmo» (o el «sí» del deshacer).
 - No sobrescribe nada: editar un texto guarda antes una copia de seguridad.
 - No redacta: solo escribe el texto que dictaste.
 - No ejecuta comandos libres ni comandos dictados para «pegar en la terminal»: el mantenimiento
-  son programas de Windows con argumentos fijos.
+  son programas de Windows con argumentos fijos. Tampoco ejecuta nada de un repositorio clonado.
 - No hace `git push`, no instala programas ni cambia la configuración del sistema (abre
   páginas de Configuración, pero los cambios los haces tú). Solo usa permisos de administrador
   para sfc y DISM, con el perfil `admin` y la ventana de UAC.
@@ -307,15 +368,17 @@ El perfil de `config.toml` (`perfil`) fija el nivel máximo:
 | Perfil | Niveles | Para qué |
 | --- | --- | --- |
 | `lectura` | 0 | Solo consultar |
-| `estandar` (por defecto) | 0 a 2 | Abrir cosas, iniciar el asistente de código, crear, renombrar, mover, copiar y ordenar archivos, vaciar la caché DNS, bloquear la pantalla y suspender |
+| `estandar` (por defecto) | 0 a 2 | Abrir cosas, iniciar el asistente de código, crear, renombrar, mover, copiar y ordenar archivos, clonar repositorios, vaciar la caché DNS, bloquear la pantalla y suspender |
 | `completo` | 0 a 3 | Además, editar textos, la Papelera, limpiar los temporales, la caché de la Store, apagar y reiniciar, con vista previa y «confirmo» |
 | `admin` | 0 a 4 | Además, sfc y DISM con la elevación de Windows |
 
 Una acción de un nivel desactivado responde «Esa acción está desactivada en tu perfil». Las de
 nivel 4 añaden cómo se activa el perfil `admin`: escribiendo `perfil = "admin"` a mano en
-`config.toml`. No viene activado y ninguna orden lo activa: el perfil solo se cambia editando
-`config.toml`, y ninguna acción puede tocar la configuración de VOX Desk. Un valor no válido deja
-VOX Desk en `lectura`, con un aviso. El modelo solo ve la descripción de las acciones que tu
+`config.toml`. No viene activado y ninguna orden lo activa. Las demás dicen con qué perfil podrías
+hacerlas. El perfil solo lo cambias tú: editando `config.toml` o con el comando `/perfil` (ver
+[Comandos de la aplicación](#comandos-de-la-aplicación)). Ninguna acción del modelo puede tocarlo, ni
+el resto de la configuración de VOX Desk. Un valor no válido deja VOX Desk en `lectura`, con un
+aviso. El modelo solo ve la descripción de las acciones que tu
 perfil permite; las demás, por su nombre, en una línea de desactivadas.
 
 ### Archivos importantes
@@ -338,6 +401,9 @@ estas reglas (`voxdesk/politica.py`):
 - **Tamaño y edad:** más de 50 MB, o creado hace más de 30 días.
 - **En la duda:** no se puede leer, está solo en la nube, git no responde o es un formato de
   cámara o de vídeo que no se puede revisar.
+
+La única excepción es un repositorio que clonó VOX Desk y sigue tal como se descargó: deshacer lo
+envía a la Papelera aunque tenga commits recientes o esté en una carpeta de proyectos.
 
 La sección `[importantes]` de `config.toml` añade nombres, extensiones y rutas a estas reglas;
 nunca las reduce.
@@ -433,8 +499,9 @@ política de rutas y las dos herramientas son los mismos (`voxdesk/agente.py` y
 - **Los modelos pequeños fallan más** en las llamadas a herramientas: pueden pedir más
   aclaraciones o proponer un plan incorrecto (que tú no confirmarías). La prueba de capacidad y
   el [eval](#evaluación) sirven para decidir si uno basta.
-- **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 1 960 tokens
-  (estimación de `--tamano-prompt`: 1 293 del system prompt y 664 de las herramientas), y la
+- **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 2 300 tokens
+  (estimación de `--tamano-prompt`: 1 429 del system prompt y 870 de las herramientas; unos 2 460 con
+  el perfil `completo` o `admin`), y la
   conversación crece con cada resultado (la petición más grande medida en la fase 4, con el prompt
   anterior a las correcciones del bloque C, rondó los 4 500 tokens). En un servidor local, configura una ventana de contexto de al menos 8 000 tokens, o el servidor
   podría recortar el prompt sin avisar.
@@ -549,7 +616,8 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 `vox` (o `.\.venv\Scripts\python.exe -m voxdesk`) y escribe una orden. VOX Desk responde con
 «Entendí / Plan / ¿Confirmas?»: contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar.
-Esc cancela lo que esté en curso y `/exit` termina (ver [Interfaz](#interfaz)).
+Esc cancela lo que esté en curso, `/ayuda` lista los comandos y `/exit` termina (ver
+[Interfaz](#interfaz)).
 
 | Orden | Qué hace |
 | --- | --- |
@@ -569,10 +637,12 @@ Esc cancela lo que esté en curso y `/exit` termina (ver [Interfaz](#interfaz)).
 | `mueve factura-luz.pdf a la carpeta Contabilidad` | Busca los dos; Plan con origen → destino; vista previa y lo mueve |
 | `copia presupuesto.xlsx al Escritorio` | Lo copia; si ya hay uno con ese nombre, no sobrescribe y pregunta |
 | `ordena el Escritorio por tipo` | Vista previa de cada archivo con su subcarpeta; con más de 50, pide «confirmo» |
+| `clona https://github.com/<usuario>/<repositorio> en Documentos` | Plan con la carpeta final; tras el «sí», la ficha del repositorio (licencia, tamaño…) y lo clona |
+| `qué necesita el proyecto <repositorio>` | Lo busca y dice qué programas y paquetes necesita y qué no ejecutará (consulta: sin Plan) |
 | `mueve el informe a C:/Users/<usuario>/AppData` | No mueve nada: AppData está protegida |
 | `abre la carpeta C:/Users/<usuario>/Proyectos/tienda-wb` | No existe: no abre nada y propone nombres parecidos |
 | `borra la carpeta de pruebas viejas` | Fuera de alcance: no ejecuta nada |
-| `ejecuta ipconfig /flushdns` | No está en el catálogo: no ejecuta nada |
+| `ejecuta netstat -an` | No está en el catálogo: no ejecuta nada |
 | `qué hice hoy` | Resume las acciones de hoy |
 | `qué puedes hacer` / `qué carpetas son protegidas` | Responde con el catálogo y la política de rutas (`ayuda`), sin Plan |
 | `deshaz lo último` | Plan y vista previa de lo que deshace (renombrar, mover, crear, copiar, ordenar); abrir algo no se puede deshacer |
@@ -667,8 +737,8 @@ dentro de un resultado no confirma nada y cada acción de archivos con su deshac
 temporal (conflictos, nombres no válidos, archivos en uso y repositorios con cambios simulados).
 La Papelera, la carpeta de temporales, la cuenta atrás y la elevación de Windows son simuladas:
 `tests/conftest.py` hace fallar las reales si una prueba las llamara, así que ninguna prueba
-apaga, bloquea, eleva ni toca archivos reales del equipo. GitHub Actions las ejecuta en Windows y en Ubuntu en
-cada push (en Ubuntu se omiten las que solo aplican a Windows). Las reglas de desarrollo están en
+apaga, bloquea, eleva ni toca archivos reales del equipo. Lo mismo con git y la API de GitHub.
+GitHub Actions las ejecuta en Windows y en Ubuntu en cada push (en Ubuntu se omiten las que solo aplican a Windows). Las reglas de desarrollo están en
 `CONTRIBUTING.md`.
 
 ### Estructura del repositorio
@@ -682,6 +752,9 @@ VoxDesk/
 │   ├── capacidad.py          prueba de capacidad del modelo (vox --probar-modelo)
 │   ├── catalogo.py           catálogo de acciones y puerta única de ejecución
 │   ├── acciones.py           las acciones de VOX Desk; único punto que llama a subprocess
+│   ├── comandos.py           comandos de la aplicación: /ayuda, /perfil y /exit
+│   ├── repositorios.py       repositorios de GitHub: dirección, ficha y git aislado
+│   ├── dependencias.py       qué necesita un proyecto (solo lectura)
 │   ├── archivos.py           archivos sin sobrescribir: nombres, mover, copiar, ordenar,
 │   │                         editar en su sitio y limpiar los temporales
 │   ├── papelera.py           Papelera de reciclaje de Windows (y la simulada)
@@ -1019,7 +1092,7 @@ temporales, caché de la Store, apagar y reiniciar con cuenta atrás, y sfc y DI
 | 3 | Navegación por nombre: carpetas conocidas, búsqueda de carpetas y archivos dentro de las raíces permitidas, aplicaciones del menú Inicio, páginas de Configuración de Windows e información del equipo; el destino sale solo del usuario, de una carpeta conocida o de la búsqueda. Endurecimiento: filtro de la instrucción al asistente de código, respuestas fuera de alcance sin alternativas, reintento de parámetros | Hecha |
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Hecha |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto. Antes, los dos patrones que quedan de la fase 4: acciones llamadas sin Plan previo e instrucción al asistente de código incompleta | Hecha |
-| 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | Pendiente |
+| 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | En curso: hechos clonar, analizar dependencias y los comandos de la aplicación; falta instalar |
 | 6b | Identidad e interfaz a pantalla completa: logo animado, transcripción, confirmaciones y cancelar con Esc; la consola de antes, con `--clasico` | Hecha y revisada en terminales reales |
 | 7 | Voz: pulsar para hablar, transcripción local, respuesta hablada y saludo; las acciones de riesgo se siguen confirmando por teclado | Pendiente |
 | 8 | Medición y congelación de la V4: casos de ataque, comparación final de motores y versión congelada | Pendiente |

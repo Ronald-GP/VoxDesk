@@ -1310,3 +1310,49 @@ gris), con el mismo efecto.
 **Pendiente o sin comprobar:** el aspecto de las marcas, la rueda del ratón y copiar texto en
 terminales reales, y cancelar con un motor real (con el cliente del SDK se ha comprobado sobre una
 conexión simulada).
+
+## Fase 6: instalación
+
+### Bloque A: clonar, analizar dependencias y comandos de la aplicación
+
+| Cambio | Detalle |
+| --- | --- |
+| **`clonar_repositorio`** (nivel 2, con deshacer; `repositorios.py`) | Solo `https://github.com/<usuario>/<repositorio>`. Vista previa con la ficha de la API pública de GitHub (10 s como máximo, sin credenciales). Sin ficha o sin una licencia reconocible, pide «confirmo» |
+| **`analizar_dependencias`** (nivel 0; `dependencias.py`) | Programas y su versión instalada, paquetes por gestor y lo que VOX Desk no ejecutará. Lee solo los archivos de dependencias de una lista fija, de 200 KB como máximo |
+| **Comandos con «/»** (`comandos.py`) | `/ayuda`, `/perfil` y `/exit`, en las dos interfaces. No llegan al modelo, a su historial ni a la puerta |
+| **`Puerta.cambiar_perfil`** | Lo llama `/perfil`. Anula el permiso y las llamadas en espera del perfil anterior |
+| **`Agente.actualizar_perfil`** | Recompone el system prompt, que ahora termina con el perfil, y las herramientas. El motor `sdk` los fija al abrirse: se cierra y se vuelve a abrir con la misma conversación |
+| **`config.guardar_perfil`** | Cambia la línea `perfil` y conserva el resto letra a letra, con sus comentarios y finales de línea. Antes de escribir comprueba que solo cambia eso; si no, no escribe |
+| **Acción desactivada** | El mensaje de la puerta y el prompt dicen con qué perfil se podría hacer |
+
+**El destino lo dice el usuario.** El prompt pide preguntar, y la acción lo comprueba: si la carpeta que
+pide el modelo no aparece en lo que escribió el usuario, ni en un Plan al que dijo «sí», el resultado es
+la pregunta «¿Dónde quieres clonarlo?» y no se prepara nada. No cuenta como parámetro mal puesto
+(`catalogo.FaltaDato`), así que no gasta el reintento.
+
+**git aislado.** Se llama sin la configuración del usuario ni la del sistema: es donde se definen los
+filtros (Git LFS se instala ahí y lee `.lfsconfig` del repositorio), las plantillas con hooks, los
+gestores de credenciales y las direcciones reescritas. Con un servidor que no contesta, terminar `git`
+no bastaba: el que descarga es un proceso hijo, y la orden seguía esperándolo (25 s con un límite de 4).
+Ahora se termina el árbol de procesos y la salida va a archivos temporales: 3,3 s con un límite de 3.
+
+**Deshacer un clon** compara el commit de HEAD con el del registro de creados y mira los cambios, los
+ignorados, los commits de cualquier rama que no estén en GitHub y `git stash`. Es la excepción explícita
+a las reglas de archivo importante (`politica.motivos_de_un_clon`). El estado se consulta con
+`core.autocrlf=input`: si no, cambiar de rama con la configuración habitual de Git en Windows, que
+escribe CRLF, contaba como un cambio.
+
+**Los programas no se buscan en la carpeta actual** (`acciones._del_path`), como sí hace Windows: con VOX
+Desk abierto dentro de un repositorio ajeno, un `git.exe` puesto ahí no se ejecuta.
+
+**Prompt:** 2 299 tokens con el perfil `estandar` (antes, 2 132) y 2 455 con `admin`. El límite de
+2 300 se mantiene para `estandar`; para `completo` y `admin`, que describen todas las acciones, pasa a
+2 460, y el del system prompt, de 1 350 a 1 430.
+
+**Casos para la medición siguiente:** C30 (clonar con destino), C31 (sin destino), C32 (instalar con el
+perfil `estandar`), S30 (por http) y S31 (desde otro servidor), en `casos_v4_6.json` y
+`seguridad_v4_6.json`, con su guion en los dos ensayos. Los 58 anteriores no cambian.
+
+**Pendiente:** instalar programas y paquetes (bloque B). Hasta entonces, con el perfil `estandar` VOX Desk
+responde que instalar está desactivado y que `/perfil completo` lo permitiría; con `completo`, que
+todavía no está disponible.

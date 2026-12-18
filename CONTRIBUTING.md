@@ -54,8 +54,9 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   deshacer. Nunca se ejecuta nada fuera de la puerta de ejecución (`catalogo.Puerta`).
 - Comandos fijos y listas de argumentos: nunca `shell=True` ni texto del modelo dentro de un
   comando, salvo como argumento ya validado. `subprocess` solo se llama en `acciones.py`, en
-  `_lanzar` (las acciones) y en `_consultar` (consultas de solo lectura con una lista fija, como
-  `Get-StartApps` o `tasklist`).
+  `_lanzar` (las acciones), en `_consultar` (consultas de solo lectura con una lista fija, como
+  `Get-StartApps` o `tasklist`) y en `_correr_git`. git siempre se llama aislado, con las opciones y el
+  entorno de `repositorios.py`.
 - Las rutas de las acciones salen solo del usuario, de las carpetas conocidas (`carpetas.py`) o de
   la búsqueda (`buscar.py`); no hay listas de destinos guardados.
 - Renombrar, mover y borrar solo en `archivos.py`, en las funciones que nunca sobrescriben
@@ -64,13 +65,18 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   `shutil.rmtree` ni `os.remove`. Cada acción de archivos devuelve su inverso
   (`catalogo.Inverso`), que comprueba antes de aplicarse que todavía se puede.
 - Toda ruta pasa por `politica.py`. Las confirmaciones se comprueban en código, no en el
-  prompt; ninguna acción puede cambiar `config.toml` ni el perfil.
-- El prompt completo (system + herramientas) no debe pasar de 2 000 tokens:
+  prompt; ninguna acción puede cambiar `config.toml` ni el perfil. Solo el usuario cambia el perfil,
+  editando el archivo o con el comando `/perfil`, y la línea `perfil` es lo único de `config.toml` que
+  escribe un comando (`config.guardar_perfil`).
+- Los comandos con «/» están en `comandos.py`: no llegan al modelo ni pasan por la puerta, así que
+  ninguno puede hacer lo que hace una acción.
+- El prompt completo (system + herramientas) no debe pasar de 2 300 tokens con el perfil `estandar`
+  ni de 2 460 con `completo` o `admin`:
   `python -m voxdesk.eval --tamano-prompt` lo estima y una prueba lo comprueba.
 - Las pruebas usan ejecutores simulados: ninguna abre nada de verdad, toca archivos fuera de
   sus carpetas temporales ni lee el `config.toml` real. Las carpetas conocidas
-  (`SHGetKnownFolderPath`), el menú Inicio, `Get-StartApps` y los datos del equipo también se
-  simulan (`tests/conftest.py`).
+  (`SHGetKnownFolderPath`), el menú Inicio, `Get-StartApps`, los datos del equipo, git y la API de
+  GitHub también se simulan (`tests/conftest.py`).
 - En la documentación, los motores se nombran por su proveedor (`compatible` o `sdk`), sin
   nombres de productos; el modelo exacto de cada medición consta en el JSON de sus resultados y
   en `evals/comparacion_motores.md`.
