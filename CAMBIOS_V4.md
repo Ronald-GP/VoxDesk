@@ -1157,11 +1157,10 @@ los modos de la consola como estaban, la pantalla principal y el cursor visible;
 - La consulta a la terminal en Linux y macOS no se ha ejecutado en una terminal de verdad.
 - Si cambia el tamaño de la letra con la interfaz abierta, el logo conserva el tamaño con que se
   abrió.
-- La tinta es siempre #e6e6e6: sobre un fondo claro el logo casi no se ve.
 
 **Decisiones:**
 
-- `--sin-logo` y `logo = "ninguno"` ganan a todo; después, `--silencioso` y la ventana estrecha; y
+- `--sin-logo` y `logo = "ninguno"` ganan a todo (la cabecera queda solo con el texto); después, `--silencioso` y la ventana estrecha; y
   después, sin terminal o `NO_COLOR`, que ganan a `logo = "imagen"`.
 - En las versiones de texto solo se anima el cursor: en «pensando» está apagado y en «ejecutando»,
   encendido.
@@ -1169,3 +1168,19 @@ los modos de la consola como estaban, la pantalla principal y el cursor visible;
 - Si la salida no es una terminal, la orden imprime la pantalla como texto y termina.
 - GitHub Actions instala las dos dependencias nuevas desde `requirements.txt`, sin cambios en el
   flujo de trabajo.
+
+### Ajustes del bloque A′
+
+| Ajuste | Detalle |
+| --- | --- |
+| **Cabecera alineada** | El hueco del logo mide siempre 10 columnas y el texto empieza en la 11, con la imagen, con el logo en tres líneas y con el de una; así no se mueve al redimensionar. Sin logo empieza en la 1. Con celdas muy estrechas la imagen se reduce para no tapar el texto (`identidad.lado_del_logo`) |
+| **Línea de estado en una fila** (`interfaz_prueba.linea_de_estado`) | Tres versiones de la ayuda: se usa la más larga que cabe entera al lado del contador, que reserva un ancho fijo. La completa necesita 120 columnas con el perfil `estandar`. Por debajo de 33 no cabe ni la mínima con el contador, y el contador desaparece |
+| **Contador** (`interfaz_prueba.Medidor`) | Media de los últimos 2 s. Hasta tener 2 s de muestras pone «midiendo…», para no enseñar el pico del arranque |
+| **Sección `[interfaz]`** (`config.ConfigInterfaz`) | `logo`, `animacion` y `tinta`. Un valor que no sirve se cambia por el de por defecto, con un aviso. El primer arranque la escribe en `config.toml` |
+| **Tinta según el fondo** (`identidad.elegir_tinta`) | #1d1d1f si la luminancia relativa del fondo que responde la terminal es mayor que 0,5; si no, o sin respuesta, #e6e6e6. Un color `#rrggbb` la fija |
+
+- `logo = "texto"` usa los glifos aunque la codificación de la salida no los admita; con `auto`, en
+  ese caso se pasa a ASCII.
+- La ventana estrecha y `--silencioso` siguen ganando a `logo = "texto"`, `"ascii"` e `"imagen"`.
+- Con `animacion = false`, F1 a F5 no cambian nada a la vista y el contador marca 0 fps.
+- Si la salida no es una terminal, la orden tarda unos 3 s: espera a que el contador tenga su media.

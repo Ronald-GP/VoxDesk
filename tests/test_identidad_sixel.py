@@ -164,8 +164,11 @@ def test_fotogramas_precalculados_una_sola_vez(monkeypatch):
     hechas = len(llamadas)
     assert hechas > 0 and identidad.fotogramas("esperando", (8, 8)) is primero
     assert len(llamadas) == hechas
-    identidad.fotogramas("esperando", (8, 8), fondo=(0, 0, 80))  # otro color: se calcula aparte
-    assert len(llamadas) > hechas
+    # Otro fondo u otra tinta: se calculan aparte.
+    identidad.fotogramas("esperando", (8, 8), fondo=(0, 0, 80))
+    assert len(llamadas) == 2 * hechas
+    oscuro = identidad.fotogramas("esperando", (8, 8), tinta=identidad.TINTA_OSCURA)
+    assert len(llamadas) == 3 * hechas and oscuro != primero
     identidad.fotogramas.cache_clear()
 
 
@@ -173,5 +176,6 @@ def test_tamano_del_lienzo():
     """Cuadrado de 4 filas de alto: 80×80 px con la celda de 20×10 por defecto."""
     ancho, alto, _, _ = decodificar(identidad.fotogramas("reposo", (10, 20))[0])
     assert (ancho, alto) == (80, 80)
-    assert identidad.columnas_del_logo((10, 20)) == 8
-    assert identidad.columnas_del_logo((9, 19)) == 9  # 76 px no caben en 8 columnas de 9
+    assert identidad.lado_del_logo((9, 19)) == 76
+    # Nunca pasa de la columna 9: el texto de la cabecera empieza en la 11.
+    assert identidad.lado_del_logo((7, 17)) == 63

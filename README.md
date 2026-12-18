@@ -590,10 +590,22 @@ que escribes aparece en la transcripción con una respuesta fija.
 | Re Pág, Av Pág | Desplazan la transcripción |
 | Esc o Ctrl+C | Salir; al salir imprime un resumen de la fluidez |
 
-Abajo a la derecha, los fotogramas por segundo del logo y el uso de procesador de VOX Desk (de un
-núcleo; no incluye el de la terminal). El logo es una imagen si la terminal dice que admite Sixel
-y, si no, texto. Se cambia con `logo` en `config.toml` (`auto`, `imagen`, `texto`, `ascii` o
-`ninguno`), con `--silencioso` (una línea) o con `--sin-logo`. En la terminal de VS Code hay que
+Abajo a la derecha, la media de los últimos 2 s de los fotogramas por segundo del logo y del uso de
+procesador de VOX Desk (de un núcleo; no incluye el de la terminal). La línea de estado ocupa
+siempre una fila: si la ventana no da para el texto completo (120 columnas con el perfil
+`estandar`), usa una versión más corta.
+
+El logo es una imagen si la terminal dice que admite Sixel y, si no, texto. Se cambia en la sección
+`[interfaz]` de `config.toml`:
+
+```toml
+[interfaz]
+logo = "auto"     # auto | imagen | texto | ascii | ninguno
+animacion = true  # false: fotograma final sin animación
+tinta = "auto"    # auto (según el fondo de la terminal) | un color "#rrggbb"
+```
+
+`--silencioso` deja el logo en una línea y `--sin-logo` lo quita. En la terminal de VS Code hay que
 activar `terminal.integrated.enableImages`. Si la salida no es una terminal, la orden imprime la
 pantalla como texto y termina.
 

@@ -4,11 +4,13 @@ que admite la terminal. Sin terminal: las consultas usan una consola y un reloj 
 from __future__ import annotations
 
 import sys
+import tomllib
+from pathlib import Path
 
 import pytest
 
 from voxdesk import identidad
-from voxdesk.config import desde_datos
+from voxdesk.config import ConfigInterfaz, desde_datos, texto_toml
 from voxdesk.identidad import (
     CONSULTA,
     DatosTerminal,
@@ -108,9 +110,9 @@ def test_suavizados_limitados():
 # ---------------------------------------------------------------- versiones de texto
 
 def test_logo_en_texto():
-    assert identidad.logo_en_texto() == ("╲   ╱", " ╲ ╱ ", "  ╲ ▮")
+    assert identidad.logo_en_texto() == ("╲    ╱", " ╲  ╱", "  ╲ ▮")
     assert identidad.logo_en_texto(cursor=False)[2] == "  ╲  "
-    assert identidad.logo_en_texto(ascii_=True) == ("\\   /", " \\ / ", "  \\ _")
+    assert identidad.logo_en_texto(ascii_=True) == ("\\    /", " \\  /", "  \\ _")
     assert identidad.logo_en_una_linea() == "╲╱▮"
     assert identidad.logo_en_una_linea(ascii_=True, cursor=False) == "\\/ "
 
@@ -136,6 +138,9 @@ def modo(terminal=TERMINAL, variables=None, logo="auto", opciones=Opciones(), re
     ({"logo": "imagen", "variables": {"NO_COLOR": "1"}}, "texto"),
     ({"logo": "texto"}, "texto"),
     ({"logo": "ascii"}, "ascii"),
+    # "texto" y "ascii" no dependen de la terminal ni de su codificación.
+    ({"logo": "texto", "terminal": DatosTerminal(True, 120, "cp1252")}, "texto"),
+    ({"logo": "ascii", "respuestas": Respuestas()}, "ascii"),
     ({"logo": "ninguno"}, "ninguno"),
     ({"variables": {"NO_COLOR": "1"}}, "texto"),
     ({"variables": {"NO_COLOR": ""}}, "imagen"),  # vacía no cuenta (no-color.org)
@@ -187,6 +192,33 @@ def test_interpretar_respuestas():
 def test_fondo_de_uno_a_cuatro_digitos(color, esperado):
     for fin in ("\x1b\\", "\x07"):
         assert interpretar(f"\x1b]11;rgb:{color}{fin}").fondo == esperado
+
+
+# ---------------------------------------------------------------- tinta
+
+CLARA, OSCURA = (0xE6, 0xE6, 0xE6), (0x1D, 0x1D, 0x1F)
+
+
+@pytest.mark.parametrize("tinta, fondo, esperada", [
+    ("auto", (255, 255, 255), OSCURA),
+    ("auto", (253, 246, 227), OSCURA),
+    ("auto", (12, 12, 12), CLARA),
+    ("auto", (0, 0, 255), CLARA),  # un azul puro es oscuro: luminancia 0,07
+    ("auto", (187, 187, 187), CLARA),  # 0,497: no pasa de 0,5
+    ("auto", (188, 188, 188), OSCURA),  # 0,503
+    ("auto", None, CLARA),  # la terminal no respondió: fondo #0c0c0c
+    ("#ff8800", (255, 255, 255), (255, 136, 0)),
+    ("#FF8800", (12, 12, 12), (255, 136, 0)),
+    ("#1d1d1f", None, OSCURA),
+])
+def test_elegir_tinta(tinta, fondo, esperada):
+    assert identidad.elegir_tinta(tinta, fondo) == esperada
+
+
+def test_luminancia():
+    assert identidad.luminancia((0, 0, 0)) == 0
+    assert identidad.luminancia((255, 255, 255)) == pytest.approx(1)
+    assert identidad.luminancia((0, 255, 0)) == pytest.approx(0.7152)
 
 
 # ---------------------------------------------------------------- consulta
@@ -295,10 +327,37 @@ def test_sin_aviso_de_vscode(variables, logo, respuestas, tmp_path):
 
 # ---------------------------------------------------------------- config.toml
 
-def test_campo_logo_de_la_configuracion():
-    assert desde_datos({}).logo == "auto"
-    for valor in ("auto", "imagen", "texto", "ascii", "ninguno"):
-        config = desde_datos({"logo": valor})
-        assert config.logo == valor and not config.avisos
-    config = desde_datos({"logo": "gigante"})
-    assert config.logo == "auto" and "logo 'gigante' no es válido" in config.avisos[0]
+def test_interfaz_por_defecto():
+    assert desde_datos({}).interfaz == ConfigInterfaz("auto", True, "auto")
+    # Lo que escribe el primer arranque y lo que trae el ejemplo: los mismos valores, sin avisos.
+    ejemplo = (Path(__file__).resolve().parent.parent / "config.ejemplo.toml").read_text("utf-8")
+    nuevo = texto_toml("Ana", ["~"], "code", "asistente")
+    for texto in (ejemplo, nuevo):
+        seccion = tomllib.loads(texto)["interfaz"]
+        assert seccion == {"logo": "auto", "animacion": True, "tinta": "auto"}
+        config = desde_datos({"interfaz": seccion})
+        assert config.interfaz == ConfigInterfaz() and not config.avisos
+
+
+def test_interfaz_valores_validos():
+    for logo in ("auto", "imagen", "texto", "ascii", "ninguno"):
+        config = desde_datos({"interfaz": {"logo": logo, "animacion": False, "tinta": "#A0b1C2"}})
+        assert config.interfaz == ConfigInterfaz(logo, False, "#A0b1C2") and not config.avisos
+
+
+@pytest.mark.parametrize("seccion, aviso", [
+    ({"logo": "gigante"}, "logo 'gigante' no es válido"),
+    ({"logo": ["imagen"]}, "logo ['imagen'] no es válido"),
+    ({"animacion": "no"}, "animacion debe ser true o false"),
+    ({"animacion": 0}, "animacion debe ser true o false"),
+    ({"tinta": "rojo"}, "tinta 'rojo' no es válida"),
+    ({"tinta": "#fff"}, "tinta '#fff' no es válida"),
+    ({"tinta": "#ff88001"}, "tinta '#ff88001' no es válida"),
+    ({"tinta": 7}, "tinta 7 no es válida"),
+    ({"brillo": 3}, 'campo desconocido "brillo" en [interfaz]'),
+    ("auto", "[interfaz] debe ser una sección"),
+])
+def test_interfaz_valores_no_validos(seccion, aviso):
+    config = desde_datos({"interfaz": seccion})
+    assert config.interfaz == ConfigInterfaz()
+    assert len(config.avisos) == 1 and aviso in config.avisos[0]

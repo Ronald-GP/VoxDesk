@@ -147,7 +147,7 @@ def probar_interfaz(config: Configuracion, silencioso: bool, sin_logo: bool) -> 
     avisos += [linea for linea in banner if linea.startswith("Aviso")]
     datos = DatosInterfaz(ajustes.modelo, config.perfil, ajustes.local,
                           abreviar(Path.cwd(), Path.home()), tuple(avisos))
-    return ejecutar(datos, config.logo, Opciones(silencioso, sin_logo), es_interactivo(),
+    return ejecutar(datos, config.interfaz, Opciones(silencioso, sin_logo), es_interactivo(),
                     carpeta_de_datos())
 
 

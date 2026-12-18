@@ -18,7 +18,8 @@ añade: la base no se puede reducir, y cualquier otro campo de la sección se ig
 Perfil admin (fase 5): permite las acciones de nivel 4 (sfc y DISM, con la elevación de Windows).
 Solo se activa escribiendo `perfil = "admin"` a mano en este archivo.
 
-Campo logo (fase 6b): cómo se muestra el logo en `vox --prueba-interfaz` (ver voxdesk/identidad.py).
+Sección [interfaz] (fase 6b): logo, animacion y tinta de `vox --prueba-interfaz` (ver
+voxdesk/identidad.py). Un valor que no sirve se cambia por el de por defecto, con un aviso.
 
 Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
 Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
@@ -62,7 +63,7 @@ PERFIL_SI_NO_ES_VALIDO = "lectura"
 
 CAMPOS = ("nombre_usuario", "raices_permitidas", "comando_editor", "comando_asistente",
           "argumentos_asistente", "modelo", "esfuerzo", "perfil", "profundidad_busqueda", "motor",
-          "importantes", "logo")
+          "importantes", "interfaz")
 # [importantes]: listas que se añaden a las reglas de archivo importante (nunca las reducen).
 CAMPOS_IMPORTANTES = ("nombres", "extensiones", "rutas")
 
@@ -70,9 +71,10 @@ CAMPOS_IMPORTANTES = ("nombres", "extensiones", "rutas")
 PROFUNDIDAD_BUSQUEDA = 5
 PROFUNDIDAD_MAXIMA = 10
 
-# Logo de la interfaz de prueba: "auto" usa la imagen solo si la terminal dice que la admite.
+# Sección [interfaz].
+CAMPOS_INTERFAZ = ("logo", "animacion", "tinta")
 LOGOS = ("auto", "imagen", "texto", "ascii", "ninguno")
-LOGO_POR_DEFECTO = "auto"
+_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
 # Sección [motor].
 PROVEEDORES = ("compatible", "sdk")
@@ -103,6 +105,15 @@ class ConfigMotor:
 
 
 @dataclass(frozen=True)
+class ConfigInterfaz:
+    """Sección [interfaz] ya validada."""
+
+    logo: str = "auto"  # uno de LOGOS
+    animacion: bool = True
+    tinta: str = "auto"  # "auto" (según el fondo de la terminal) o "#rrggbb"
+
+
+@dataclass(frozen=True)
 class Configuracion:
     nombre_usuario: str = ""
     # Raíces ya validadas y resueltas. Vacío: la carpeta personal.
@@ -119,7 +130,7 @@ class Configuracion:
     profundidad_busqueda: int = PROFUNDIDAD_BUSQUEDA
     # Reglas de archivo importante: la base de politica.py más lo que añade [importantes].
     importantes: ReglasImportantes = ReglasImportantes()
-    logo: str = LOGO_POR_DEFECTO
+    interfaz: ConfigInterfaz = ConfigInterfaz()
     archivo: Path | None = None  # de dónde se leyó; None si son los valores por defecto
     avisos: tuple[str, ...] = ()
 
@@ -273,6 +284,33 @@ def _importantes(seccion: Any, avisos: list[str]) -> ReglasImportantes:
     return ReglasImportantes.con_extra(**listas)
 
 
+def _interfaz(seccion: Any, avisos: list[str]) -> ConfigInterfaz:
+    """Valida [interfaz]: cada campo que no sirve se queda con su valor por defecto."""
+    defecto = ConfigInterfaz()
+    if not isinstance(seccion, dict):
+        avisos.append("[interfaz] debe ser una sección con "
+                      f"{', '.join(CAMPOS_INTERFAZ)}; se usan los valores por defecto.")
+        return defecto
+    for campo in seccion:
+        if campo not in CAMPOS_INTERFAZ:
+            avisos.append(f'campo desconocido "{campo}" en [interfaz] (se ignora).')
+    logo = seccion.get("logo", defecto.logo)
+    if logo not in LOGOS:
+        avisos.append(f'[interfaz] logo {logo!r} no es válido ({", ".join(LOGOS)}); se usa '
+                      f'"{defecto.logo}".')
+        logo = defecto.logo
+    animacion = seccion.get("animacion", defecto.animacion)
+    if not isinstance(animacion, bool):
+        avisos.append("[interfaz] animacion debe ser true o false; se usa true.")
+        animacion = defecto.animacion
+    tinta = seccion.get("tinta", defecto.tinta)
+    if tinta != "auto" and not (isinstance(tinta, str) and _COLOR.fullmatch(tinta)):
+        avisos.append(f'[interfaz] tinta {tinta!r} no es válida ("auto" o un color "#rrggbb"); '
+                      f'se usa "{defecto.tinta}".')
+        tinta = defecto.tinta
+    return ConfigInterfaz(logo, animacion, tinta)
+
+
 def es_url_local(url_base: str) -> bool:
     """True si url_base apunta a este equipo (localhost, 127.0.0.1 o ::1)."""
     try:
@@ -422,11 +460,9 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
                       f"{PROFUNDIDAD_MAXIMA}; se usa {PROFUNDIDAD_BUSQUEDA}.")
         profundidad = PROFUNDIDAD_BUSQUEDA
 
-    logo = datos.get("logo", LOGO_POR_DEFECTO)
-    if logo not in LOGOS:
-        avisos.append(f'logo {logo!r} no es válido ({", ".join(LOGOS)}); se usa '
-                      f'"{LOGO_POR_DEFECTO}".')
-        logo = LOGO_POR_DEFECTO
+    interfaz = ConfigInterfaz()
+    if "interfaz" in datos:
+        interfaz = _interfaz(datos["interfaz"], avisos)
 
     importantes = ReglasImportantes()
     if "importantes" in datos:
@@ -449,7 +485,7 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         perfil=perfil,
         profundidad_busqueda=profundidad,
         importantes=importantes,
-        logo=logo,
+        interfaz=interfaz,
         archivo=archivo,
         avisos=tuple(prefijo + aviso for aviso in avisos),
     )
@@ -541,9 +577,6 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "# Niveles de carpetas que recorre la acción buscar (de 1 a 10).",
         f"profundidad_busqueda = {PROFUNDIDAD_BUSQUEDA}",
         "",
-        "# Logo de la interfaz de prueba: auto | imagen | texto | ascii | ninguno.",
-        f"logo = {_cadena(LOGO_POR_DEFECTO)}",
-        "",
         "# Modelo y esfuerzo si [motor] no los define (.env, si define VOXDESK_MODELO o",
         "# VOXDESK_ESFUERZO, manda).",
         f"modelo = {_cadena(MODELO_POR_DEFECTO)}",
@@ -555,6 +588,12 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "nombres = []",
         "extensiones = []",
         "rutas = []",
+        "",
+        "# Interfaz de prueba (vox --prueba-interfaz); config.ejemplo.toml explica cada campo.",
+        "[interfaz]",
+        'logo = "auto"  # auto | imagen | texto | ascii | ninguno',
+        "animacion = true  # false: fotograma final sin animación",
+        'tinta = "auto"  # auto | un color "#rrggbb"',
         "",
         *motor,
         "",

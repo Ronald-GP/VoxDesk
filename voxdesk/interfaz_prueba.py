@@ -28,12 +28,21 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, Static
 
 from . import identidad
-from .identidad import CELDA, DURACION, ESTADOS, FONDO, FPS, TINTA, DatosTerminal, Opciones, Respuestas
+from .config import ConfigInterfaz
+from .identidad import CELDA, DURACION, ESTADOS, FONDO, FPS, DatosTerminal, Opciones, Respuestas
 
-TITULO = "VOX Desk v4"
+TITULO = "VOX Desk  v4"
 AVISO_PRUEBA = "Interfaz de prueba: no ejecuta órdenes"
-AYUDA = ("F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · F5 arranque · Esc salir")
+AYUDA = "F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · F5 arranque · Esc salir"
+AYUDA_CORTA = "F1–F5 estados · Esc salir"
+AYUDA_MINIMA = "F1–F5 · Esc"
+INTERVALO_MEDIDAS = 0.5  # segundos entre dos medidas
+VENTANA_MEDIDAS = 2.0  # el contador da la media de estos últimos segundos
+# Ancho fijo, para que la ayuda no cambie de versión cuando el número gana una cifra.
+ANCHO_MEDIDAS = len("30 fps · 100,0 % CPU")
 TAMANO_CAPTURA = (100, 24)
+# Hasta que el contador tiene su media completa (la primera medida llega a los 0,5 s).
+ESPERA_CAPTURA = INTERVALO_MEDIDAS + VENTANA_MEDIDAS + 0.2
 
 # Si la aplicación cae sin cerrarse bien: fin de la salida sincronizada, ratón, foco y pegado
 # desactivados, teclado normal, pantalla principal y cursor visible.
@@ -71,6 +80,17 @@ def envolver_fotograma(sixel: str, fila: int, columna: int) -> str:
     return f"\x1b[?2026h\x1b7\x1b[{fila};{columna}H{sixel}\x1b8\x1b[?2026l"
 
 
+def linea_de_estado(ancho: int, perfil: str) -> tuple[str, bool]:
+    """(ayuda, si se ve el contador) para una ventana de `ancho` columnas, siempre en una fila: la
+    versión más larga que cabe entera al lado del contador. Si no cabe ni la mínima, el contador
+    desaparece."""
+    libre = ancho - ANCHO_MEDIDAS - 2
+    for ayuda in (f"perfil {perfil} · {AYUDA}", f"perfil {perfil} · {AYUDA_CORTA}", AYUDA_MINIMA):
+        if len(ayuda) <= libre:
+            return ayuda, True
+    return AYUDA_MINIMA, False
+
+
 class Reproductor:
     """Qué fotograma toca en cada momento y cuántos se han mostrado y perdido.
 
@@ -85,7 +105,7 @@ class Reproductor:
         self._origen: float | None = None
         self._numero = -1  # último fotograma de la rejilla
         self._desde = 0  # fotograma de la rejilla en que empezó el estado
-        self._instantes: deque[float] = deque(maxlen=FPS + 1)
+        self._ultimo = 0.0  # cuándo se mostró el último
 
     def cambiar(self, estado: str) -> None:
         self.estado = estado
@@ -102,45 +122,44 @@ class Reproductor:
         self.perdidos += numero - self._numero - 1
         self.mostrados += 1
         self._numero = numero
-        self._instantes.append(ahora)
+        self._ultimo = ahora
         final = round(DURACION["arranque"] * FPS)
         if self.estado == "arranque" and numero - self._desde > final:
             self.estado, self._desde = "reposo", self._desde + final
         indice = numero - self._desde
         return indice if self.estado == "arranque" else indice % round(DURACION[self.estado] * FPS)
 
-    def fps(self) -> float:
-        """Fotogramas por segundo reales del último segundo."""
-        if len(self._instantes) < 2 or self.reloj() - self._instantes[-1] > 1:
-            return 0.0
-        return (len(self._instantes) - 1) / (self._instantes[-1] - self._instantes[0])
-
     def fps_medios(self) -> float:
         """Del primer fotograma al último, sin contar lo que tarda en cerrarse."""
-        if self._origen is None or self._instantes[-1] <= self._origen:
+        if self._origen is None or self._ultimo <= self._origen:
             return 0.0
-        return (self.mostrados - 1) / (self._instantes[-1] - self._origen)
+        return (self.mostrados - 1) / (self._ultimo - self._origen)
 
 
-class MedidorProcesador:
-    """Uso de procesador de este proceso, en tanto por ciento de un núcleo."""
+class Medidor:
+    """Fotogramas por segundo y uso de procesador de este proceso (tanto por ciento de un núcleo):
+    la media de los últimos `VENTANA_MEDIDAS` segundos y, del procesador, la de toda la sesión."""
 
-    def __init__(self, reloj: Callable[[], float],
+    def __init__(self, reloj: Callable[[], float], mostrados: Callable[[], int],
                  tiempo_de_proceso: Callable[[], float] = time.process_time):
-        self.reloj, self.tiempo_de_proceso = reloj, tiempo_de_proceso
-        self._inicio = self._anterior = (reloj(), tiempo_de_proceso())
+        self.reloj, self.mostrados, self.tiempo_de_proceso = reloj, mostrados, tiempo_de_proceso
+        self._inicio = (reloj(), tiempo_de_proceso())
+        self._muestras: deque[tuple[float, int, float]] = deque(
+            maxlen=round(VENTANA_MEDIDAS / INTERVALO_MEDIDAS) + 1)
 
-    def _uso(self, desde: tuple[float, float], ahora: tuple[float, float]) -> float:
-        return 100 * (ahora[1] - desde[1]) / (ahora[0] - desde[0]) if ahora[0] > desde[0] else 0.0
+    def medir(self) -> tuple[float, float] | None:
+        """Toma una muestra y da (fotogramas por segundo, procesador). None mientras no haya
+        muestras de toda la ventana: una media más corta sería la del arranque."""
+        self._muestras.append((self.reloj(), self.mostrados(), self.tiempo_de_proceso()))
+        (t0, m0, p0), (t1, m1, p1) = self._muestras[0], self._muestras[-1]
+        if len(self._muestras) < (self._muestras.maxlen or 0) or t1 <= t0:
+            return None
+        return (m1 - m0) / (t1 - t0), 100 * (p1 - p0) / (t1 - t0)
 
-    def reciente(self) -> float:
-        """Desde la llamada anterior."""
-        ahora = (self.reloj(), self.tiempo_de_proceso())
-        uso, self._anterior = self._uso(self._anterior, ahora), ahora
-        return uso
-
-    def medio(self) -> float:
-        return self._uso(self._inicio, (self.reloj(), self.tiempo_de_proceso()))
+    def procesador_medio(self) -> float:
+        transcurrido = self.reloj() - self._inicio[0]
+        return (100 * (self.tiempo_de_proceso() - self._inicio[1]) / transcurrido
+                if transcurrido > 0 else 0.0)
 
 
 class InterfazPrueba(App[None]):
@@ -154,7 +173,7 @@ class InterfazPrueba(App[None]):
     ]
     CSS = """
     #cabecera { height: 4; }
-    #logo { width: 8; height: 4; margin-right: 1; }
+    #logo { width: 10; height: 4; }
     #datos Static { text-wrap: nowrap; text-overflow: ellipsis; }
     #transcripcion { height: 1fr; scrollbar-size-vertical: 1; }
     .aviso { color: ansi_bright_black; }
@@ -162,29 +181,30 @@ class InterfazPrueba(App[None]):
     #caja.ascii { border: ascii ansi_bright_black; }
     #simbolo { width: 2; }
     #entrada { width: 1fr; }
-    #estado { height: auto; max-height: 5; color: ansi_bright_black; }
-    #ayuda { width: 1fr; }
-    #medidas { width: auto; margin-left: 2; }
+    #estado { height: 1; color: ansi_bright_black; }
+    #ayuda { width: 1fr; text-wrap: nowrap; }
+    #medidas { width: 20; margin-left: 2; text-align: right; }
     """
 
     def __init__(self, datos: DatosInterfaz, terminal: DatosTerminal,
-                 variables: Mapping[str, str], logo: str = "auto",
+                 variables: Mapping[str, str], interfaz: ConfigInterfaz = ConfigInterfaz(),
                  opciones: Opciones = Opciones(), respuestas: Respuestas = Respuestas(),
                  reloj: Callable[[], float] = time.perf_counter,
                  escribir: Callable[[str], None] | None = None):
         super().__init__()
         self.theme = "ansi-dark"  # los colores y el fondo de la propia terminal
         self.datos, self.terminal, self.variables = datos, terminal, variables
-        self.logo, self.opciones, self.respuestas = logo, opciones, respuestas
+        self.interfaz, self.opciones, self.respuestas = interfaz, opciones, respuestas
+        self.tinta = identidad.elegir_tinta(interfaz.tinta, respuestas.fondo)
         self.reproductor = Reproductor(reloj)
-        self.procesador = MedidorProcesador(reloj)
+        self.medidor = Medidor(reloj, lambda: self.reproductor.mostrados)
         self.modo = self._detectar(terminal.columnas)
         self.modos_usados = [self.modo]
         self.resumen = ""
-        self._ascii = not identidad.admite_glifos(terminal.codificacion) or logo == "ascii"
+        self._ascii = identidad.solo_ascii(terminal.codificacion, interfaz.logo)
         self._escribir = escribir
         self._sixel = ""  # último fotograma pintado
-        self._cursor = False  # el del logo en las versiones de texto
+        self._cursor = not interfaz.animacion  # el del logo en las versiones de texto
 
     # ------------------------------------------------------------ disposición
 
@@ -205,17 +225,22 @@ class InterfazPrueba(App[None]):
             yield Static(">", id="simbolo", markup=False)
             yield Input(id="entrada", compact=True)
         with Horizontal(id="estado"):
-            yield Static(f"perfil {datos.perfil} · {AYUDA}", id="ayuda", markup=False)
-            yield Static(id="medidas", markup=False)
+            yield Static(id="ayuda", markup=False)
+            yield Static("midiendo…", id="medidas", markup=False)
 
     def on_mount(self) -> None:
         self.query_one("#entrada", Input).focus()
         self._colocar_logo()
-        self.procesador = MedidorProcesador(self.reproductor.reloj)  # sin contar la preparación
-        self.set_interval(1 / FPS, self._fotograma)
-        self.set_interval(0.5, self._medir)
+        # Desde aquí: sin contar la preparación.
+        self.medidor = Medidor(self.reproductor.reloj, lambda: self.reproductor.mostrados)
+        if self.interfaz.animacion:
+            self.set_interval(1 / FPS, self._fotograma)
+        self.set_interval(INTERVALO_MEDIDAS, self._medir)
 
     def on_resize(self, event: events.Resize) -> None:
+        ayuda, contador = linea_de_estado(event.size.width, self.datos.perfil)
+        self.query_one("#ayuda", Static).update(ayuda)
+        self.query_one("#medidas").display = contador
         modo = self._detectar(event.size.width)
         if modo != self.modo:
             self.modo = modo
@@ -223,9 +248,16 @@ class InterfazPrueba(App[None]):
                 self.modos_usados.append(modo)
             self._colocar_logo()
 
+    def preparar(self) -> None:
+        """Calcula los fotogramas antes de abrir, para no hacerlo durante la animación. También
+        con la ventana estrecha: puede ensancharse después."""
+        if self._detectar(identidad.COLUMNAS_MINIMAS) == "imagen":
+            for estado in DURACION if self.interfaz.animacion else ("reposo",):
+                self._imagenes(estado)
+
     def _detectar(self, columnas: int) -> str:
         return identidad.detectar_modo(replace(self.terminal, columnas=columnas), self.variables,
-                                       self.logo, self.opciones, self.respuestas)
+                                       self.interfaz.logo, self.opciones, self.respuestas)
 
     # ------------------------------------------------------------ entrada
 
@@ -258,28 +290,26 @@ class InterfazPrueba(App[None]):
     # ------------------------------------------------------------ logo
 
     def _colocar_logo(self) -> None:
-        """Ajusta la cabecera al modo actual."""
-        logo = self.query_one("#logo", Static)
-        logo.display = self.modo in ("imagen", "texto", "ascii")
-        if self.modo == "imagen":
-            logo.styles.width = max(8, identidad.columnas_del_logo(self._celda()))
-            logo.update("")
-        else:
-            logo.styles.width = 8
-            self._sixel = ""
-        self._mostrar_texto()
+        """Ajusta la cabecera al modo actual. El hueco del logo mide siempre lo mismo, para que el
+        texto no se mueva; sin logo, desaparece."""
+        self.query_one("#logo").display = self.modo != "ninguno"
+        self._sixel = ""
+        if self.modo == "imagen" and not self.interfaz.animacion:
+            self._sixel = self._imagenes("reposo")[0]  # la imagen final
+        self._escribir_logo()
 
-    def _celda(self) -> tuple[int, int]:
-        return self.respuestas.celda or CELDA
+    def _imagenes(self, estado: str) -> tuple[str, ...]:
+        return identidad.fotogramas(estado, self.respuestas.celda or CELDA, self.tinta,
+                                    self.respuestas.fondo or FONDO)
 
-    def _mostrar_texto(self) -> None:
-        ascii_ = self._ascii or self.modo == "ascii"
+    def _escribir_logo(self) -> None:
+        """Las versiones de texto; con la imagen, el hueco vacío."""
+        lineas: tuple[str, ...] = ()
         if self.modo in ("texto", "ascii"):
-            self.query_one("#logo", Static).update(
-                "\n".join(identidad.logo_en_texto(ascii_, self._cursor)))
-        una_linea = self.modo == "una_linea"
-        self.query_one("#titulo", Static).update(
-            (identidad.logo_en_una_linea(ascii_, self._cursor) + " " if una_linea else "") + TITULO)
+            lineas = identidad.logo_en_texto(self._ascii, self._cursor)
+        elif self.modo == "una_linea":
+            lineas = (identidad.logo_en_una_linea(self._ascii, self._cursor),)
+        self.query_one("#logo", Static).update("\n".join(lineas))
 
     def _fotograma(self) -> None:
         if self.modo == "ninguno":
@@ -289,14 +319,13 @@ class InterfazPrueba(App[None]):
             return
         estado = self.reproductor.estado
         if self.modo == "imagen":
-            self._sixel = identidad.fotogramas(estado, self._celda(), TINTA,
-                                               self.respuestas.fondo or FONDO)[indice]
+            self._sixel = self._imagenes(estado)[indice]
             self._pintar()
             return
         cursor = identidad.opacidad_del_cursor(estado, indice / FPS) > 0.5
         if cursor != self._cursor:
             self._cursor = cursor
-            self._mostrar_texto()
+            self._escribir_logo()
 
     def _pintar(self) -> None:
         if not self._sixel or self._exit or not self._running or self._driver is None:
@@ -314,15 +343,18 @@ class InterfazPrueba(App[None]):
     # ------------------------------------------------------------ medidas
 
     def _medir(self) -> None:
-        self.query_one("#medidas", Static).update(
-            f"{self.reproductor.fps():.0f} fps · {con_coma(self.procesador.reciente())} % CPU")
+        medidas = self.medidor.medir()
+        if medidas is not None:
+            self.query_one("#medidas", Static).update(
+                f"{medidas[0]:.0f} fps · {con_coma(medidas[1])} % CPU")
 
     def on_unmount(self) -> None:
+        fluidez = (f"{con_coma(self.reproductor.fps_medios())} fotogramas por segundo de media · "
+                   f"{self.reproductor.perdidos} perdidos" if self.reproductor.mostrados
+                   else "sin animación")
         self.resumen = (
-            f"Logo: {', '.join(self.modos_usados)} · "
-            f"{con_coma(self.reproductor.fps_medios())} fotogramas por segundo de media · "
-            f"{self.reproductor.perdidos} perdidos · "
-            f"{con_coma(self.procesador.medio())} % de procesador de media (de un núcleo)")
+            f"Logo: {', '.join(self.modos_usados)} · {fluidez} · "
+            f"{con_coma(self.medidor.procesador_medio())} % de procesador de media (de un núcleo)")
 
 
 # ---------------------------------------------------------------- arranque
@@ -348,7 +380,7 @@ def captura_de_texto(app: InterfazPrueba, tamano: tuple[int, int] = TAMANO_CAPTU
     async def capturar(piloto) -> None:
         await piloto.pause()
         app.reproductor.cambiar("reposo")
-        await piloto.pause(0.6)  # dos fotogramas y una medida
+        await piloto.pause(ESPERA_CAPTURA)
         lineas.extend(tira.text.rstrip() for tira in app.screen._compositor.render_strips())
         app.exit()
 
@@ -356,28 +388,24 @@ def captura_de_texto(app: InterfazPrueba, tamano: tuple[int, int] = TAMANO_CAPTU
     return "\n".join(lineas)
 
 
-def ejecutar(datos: DatosInterfaz, logo: str, opciones: Opciones, interactivo: bool,
+def ejecutar(datos: DatosInterfaz, interfaz: ConfigInterfaz, opciones: Opciones, interactivo: bool,
              carpeta_datos: Path) -> int:
     """Abre la interfaz de prueba y, al salir, imprime el resumen. Devuelve el código de salida."""
     variables = os.environ
     terminal = DatosTerminal(tty=interactivo, codificacion=sys.stdout.encoding,
                              columnas=shutil.get_terminal_size().columns,
                              pillow=identidad.pillow_disponible())
-    respuestas = Respuestas()
+    respuestas, logo = Respuestas(), interfaz.logo
     if identidad.conviene_consultar(terminal, variables, logo, opciones):
         respuestas = identidad.consultar_terminal()
         aviso = identidad.aviso_vscode(variables, logo, respuestas, carpeta_datos)
         if aviso:
             datos = replace(datos, avisos=(*datos.avisos, aviso))
-        ancha = replace(terminal, columnas=identidad.COLUMNAS_MINIMAS)
-        if identidad.detectar_modo(ancha, variables, logo, opciones, respuestas) == "imagen":
-            for estado in DURACION:  # antes de abrir, para no hacerlo durante la animación
-                identidad.fotogramas(estado, respuestas.celda or CELDA, TINTA,
-                                     respuestas.fondo or FONDO)
-    app = InterfazPrueba(datos, terminal, variables, logo, opciones, respuestas)
+    app = InterfazPrueba(datos, terminal, variables, interfaz, opciones, respuestas)
     if not interactivo:
         print(captura_de_texto(app))
         return 0
+    app.preparar()
     with terminal_restaurada():
         app.run()
     if app.resumen:

@@ -12,15 +12,17 @@ from textual.widgets import Input, Static
 
 from voxdesk import __main__ as modulo_main
 from voxdesk import interfaz_prueba as modulo_interfaz
-from voxdesk.identidad import DatosTerminal, Opciones, Respuestas, fotogramas
+from voxdesk.config import ConfigInterfaz
+from voxdesk.identidad import TINTA_OSCURA, DatosTerminal, Opciones, Respuestas, fotogramas
 from voxdesk.interfaz_prueba import (
     AVISO_PRUEBA,
     DatosInterfaz,
     InterfazPrueba,
-    MedidorProcesador,
+    Medidor,
     Reproductor,
     abreviar,
     envolver_fotograma,
+    linea_de_estado,
 )
 
 DATOS = DatosInterfaz("modelo-x", "estandar", False, "~/proyecto", ("Aviso: sale del equipo.",))
@@ -45,6 +47,10 @@ def texto(app: InterfazPrueba, id_: str) -> str:
     return str(app.query_one(f"#{id_}", Static).render())
 
 
+def pantalla(app: InterfazPrueba) -> list[str]:
+    return [tira.text.rstrip() for tira in app.screen._compositor.render_strips()]
+
+
 def transcripcion(app: InterfazPrueba) -> list[str]:
     return [str(s.render()) for s in app.query_one("#transcripcion").query(Static)]
 
@@ -57,18 +63,73 @@ def test_las_cuatro_zonas():
     async def prueba(piloto):
         zonas = [app.query_one(f"#{z}").region for z in ("cabecera", "transcripcion", "caja",
                                                          "estado")]
-        assert [z.y for z in zonas] == [0, 4, 30 - zonas[3].height - 3, 30 - zonas[3].height]
-        assert zonas[0].height == 4 and zonas[2].height == 3
+        assert [(z.y, z.height) for z in zonas] == [(0, 4), (4, 22), (26, 3), (29, 1)]
         assert all(z.width == 100 for z in zonas)
-        assert app.query_one("#logo").region[:3] == (0, 0, 8)  # columnas 1 a 8
-        assert texto(app, "titulo") == "VOX Desk v4"
+        assert app.query_one("#logo").region == (0, 0, 10, 4)
+        assert texto(app, "titulo") == "VOX Desk  v4"
         assert texto(app, "motor") == "modelo-x · estandar · remoto"
         assert texto(app, "carpeta") == "~/proyecto"
         assert transcripcion(app) == ["Aviso: sale del equipo.", AVISO_PRUEBA]
-        assert texto(app, "ayuda") == (
-            "perfil estandar · F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · "
-            "F5 arranque · Esc salir")
         assert isinstance(app.focused, Input)
+    en_interfaz(app, prueba)
+
+
+@pytest.mark.parametrize("otros, lineas", [
+    ({}, ["╲    ╱    VOX Desk  v4", " ╲  ╱     modelo-x · estandar · remoto",
+          "  ╲ ▮     ~/proyecto"]),
+    ({"codificacion": "cp1252"}, ["\\    /    VOX Desk  v4",
+                                  " \\  /     modelo-x · estandar · remoto",
+                                  "  \\ _     ~/proyecto"]),
+    ({"opciones": Opciones(silencioso=True)}, ["╲╱▮       VOX Desk  v4",
+                                               "          modelo-x · estandar · remoto",
+                                               "          ~/proyecto"]),
+    # Con la imagen, el hueco vacío: Textual no la conoce.
+    ({"respuestas": CON_SIXEL}, ["          VOX Desk  v4",
+                                 "          modelo-x · estandar · remoto",
+                                 "          ~/proyecto"]),
+    # Sin logo, solo el texto.
+    ({"interfaz": ConfigInterfaz(logo="ninguno")}, ["VOX Desk  v4",
+                                                    "modelo-x · estandar · remoto", "~/proyecto"]),
+])
+def test_el_texto_de_la_cabecera_empieza_en_la_columna_11(otros, lineas):
+    app = crear(**otros)
+
+    async def prueba(piloto):
+        await piloto.press("f4")  # con el cursor encendido
+        await piloto.pause(0.1)
+        assert pantalla(app)[:3] == lineas
+    en_interfaz(app, prueba)
+
+
+# ---------------------------------------------------------------- línea de estado
+
+LARGA = ("perfil estandar · F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · "
+         "F5 arranque · Esc salir")
+CORTA = "perfil estandar · F1–F5 estados · Esc salir"
+MINIMA = "F1–F5 · Esc"
+
+
+@pytest.mark.parametrize("ancho, ayuda, contador", [
+    (200, LARGA, True), (120, LARGA, True), (119, CORTA, True), (100, CORTA, True),
+    (65, CORTA, True), (64, MINIMA, True), (33, MINIMA, True), (32, MINIMA, False),
+])
+def test_version_de_la_linea_de_estado(ancho, ayuda, contador):
+    assert linea_de_estado(ancho, "estandar") == (ayuda, contador)
+
+
+def test_la_linea_de_estado_nunca_se_parte():
+    app = crear()
+
+    async def prueba(piloto):
+        for ancho in (140, 120, 119, 100, 70, 64, 40, 33, 25, 12):
+            await piloto.resize_terminal(ancho, 20)
+            app.query_one("#medidas", Static).update("30 fps · 100,0 % CPU")  # lo más ancho
+            await piloto.pause()
+            ayuda, contador = linea_de_estado(ancho, "estandar")
+            *_, caja, estado = pantalla(app)
+            assert caja.startswith("╰") and app.query_one("#estado").region.height == 1
+            assert estado.startswith(ayuda)
+            assert estado.endswith("30 fps · 100,0 % CPU") is contador
     en_interfaz(app, prueba)
 
 
@@ -119,11 +180,10 @@ def test_redimensionar_pasa_a_una_linea_y_vuelve():
         for columnas, filas in ((50, 20), (24, 6)):
             await piloto.resize_terminal(columnas, filas)
             await piloto.pause()
-            assert app.modo == "una_linea" and not app.query_one("#logo").display
-            assert texto(app, "titulo").startswith("╲╱") and "VOX Desk v4" in texto(app, "titulo")
+            assert app.modo == "una_linea" and texto(app, "logo").startswith("╲╱")
         await piloto.resize_terminal(90, 30)
         await piloto.pause()
-        assert app.modo == "imagen" and texto(app, "titulo") == "VOX Desk v4"
+        assert app.modo == "imagen" and texto(app, "logo") == ""
         assert app.query_one("#caja").region.width == 90
     en_interfaz(app, prueba)
     assert app.modos_usados == ["imagen", "una_linea"]
@@ -153,10 +213,10 @@ def test_logo_en_texto_solo_anima_el_cursor():
     async def prueba(piloto):
         await piloto.press("f4")
         await piloto.pause(0.1)
-        assert texto(app, "logo") == "╲   ╱\n ╲ ╱ \n  ╲ ▮"
+        assert texto(app, "logo") == "╲    ╱\n ╲  ╱\n  ╲ ▮"
         await piloto.press("f2")
         await piloto.pause(0.1)
-        assert texto(app, "logo") == "╲   ╱\n ╲ ╱ \n  ╲  "
+        assert texto(app, "logo") == "╲    ╱\n ╲  ╱\n  ╲  "
     en_interfaz(app, prueba)
 
 
@@ -164,7 +224,7 @@ def test_logo_en_ascii():
     app = crear(codificacion="cp1252")
 
     async def prueba(piloto):
-        assert app.modo == "ascii" and texto(app, "logo").startswith("\\   /\n \\ / ")
+        assert app.modo == "ascii" and texto(app, "logo").startswith("\\    /\n \\  /")
         assert app.query_one("#caja").has_class("ascii")
     en_interfaz(app, prueba)
 
@@ -174,8 +234,53 @@ def test_sin_logo():
 
     async def prueba(piloto):
         await piloto.pause(0.1)
-        assert not app.query_one("#logo").display and texto(app, "titulo") == "VOX Desk v4"
+        assert not app.query_one("#logo").display and app.reproductor.mostrados == 0
+    en_interfaz(app, prueba)
+    assert app.resumen.startswith("Logo: ninguno · sin animación · ")
+
+
+@pytest.mark.parametrize("logo, esperado", [
+    ("auto", "texto"), ("imagen", "imagen"), ("texto", "texto"), ("ascii", "ascii"),
+    ("ninguno", "ninguno"),
+])
+def test_cada_valor_de_logo_da_su_modo(logo, esperado):
+    """En una terminal que no anuncia Sixel."""
+    assert crear(interfaz=ConfigInterfaz(logo=logo)).modo == esperado
+
+
+def test_sin_animacion_el_fotograma_final():
+    escrito: list[str] = []
+    quieta = ConfigInterfaz(animacion=False)
+    app = crear(CON_SIXEL, interfaz=quieta, escribir=escrito.append)
+    final = fotogramas("arranque", (10, 20))[-1]
+
+    async def con_imagen(piloto):
+        await piloto.press("f2")  # los estados no mueven nada
+        await piloto.pause(0.1)
+        assert set(escrito) == {envolver_fotograma(final, 1, 1)}
         assert app.reproductor.mostrados == 0
+    en_interfaz(app, con_imagen)
+    en_texto = crear(interfaz=quieta)
+
+    async def con_texto(piloto):
+        await piloto.press("f2")
+        await piloto.pause(0.1)
+        assert texto(en_texto, "logo") == "╲    ╱\n ╲  ╱\n  ╲ ▮"
+    en_interfaz(en_texto, con_texto)
+
+
+@pytest.mark.parametrize("tinta, fondo, esperada", [
+    ("auto", (255, 255, 255), TINTA_OSCURA), ("auto", (12, 12, 12), (0xE6, 0xE6, 0xE6)),
+    ("auto", None, (0xE6, 0xE6, 0xE6)), ("#ff8800", (255, 255, 255), (255, 136, 0)),
+])
+def test_tinta_de_la_imagen(tinta, fondo, esperada):
+    escrito: list[str] = []
+    app = crear(Respuestas((4,), (10, 20), fondo), escribir=escrito.append,
+                interfaz=ConfigInterfaz(animacion=False, tinta=tinta))
+
+    async def prueba(piloto):
+        imagen = fotogramas("reposo", (10, 20), esperada, fondo or (12, 12, 12))[0]
+        assert escrito[-1] == envolver_fotograma(imagen, 1, 1)
     en_interfaz(app, prueba)
 
 
@@ -218,7 +323,7 @@ def test_reproductor_arranque_y_luego_reposo():
     assert vistos[0] == (0, "arranque") and vistos[54] == (54, "arranque")
     assert vistos[55] == (1, "reposo")  # la imagen final del arranque es el principio del reposo
     assert reproductor.mostrados == 60 and reproductor.perdidos == 0
-    assert reproductor.fps() == pytest.approx(30) == reproductor.fps_medios()
+    assert reproductor.fps_medios() == pytest.approx(30)
 
 
 def test_reproductor_cuenta_los_perdidos_y_no_se_retrasa():
@@ -236,13 +341,28 @@ def test_reproductor_cuenta_los_perdidos_y_no_se_retrasa():
     assert reproductor.avanzar() == 0
 
 
-def test_medidor_de_procesador():
-    reloj, proceso = Reloj(), [2.0]
-    medidor = MedidorProcesador(reloj, lambda: proceso[0])
-    reloj.ahora, proceso[0] = 102.0, 2.1
-    assert medidor.reciente() == pytest.approx(5)
-    reloj.ahora, proceso[0] = 104.0, 2.1
-    assert medidor.reciente() == 0 and medidor.medio() == pytest.approx(2.5)
+def test_el_contador_da_la_media_de_los_ultimos_2_segundos():
+    reloj, mostrados, proceso = Reloj(), [0], [2.0]
+    medidor = Medidor(reloj, lambda: mostrados[0], lambda: proceso[0])
+    proceso[0] = 2.4  # arranque: 400 ms de procesador antes de la primera muestra
+    medidas = []
+    for i in range(1, 9):  # una muestra cada 0,5 s: 15 fotogramas y 10 ms de procesador
+        reloj.ahora, mostrados[0], proceso[0] = 100 + i / 2, 15 * i, proceso[0] + 0.01
+        medidas.append(medidor.medir())
+    assert medidas[:4] == [None] * 4  # todavía no hay 2 s
+    assert all(m == pytest.approx((30, 2)) for m in medidas[4:])  # sin el arranque
+    reloj.ahora, proceso[0] = 104.5, proceso[0] + 0.21  # un tirón cuenta solo en su ventana
+    assert medidor.medir() == pytest.approx((22.5, 12))
+    assert medidor.procesador_medio() == pytest.approx(100 * 0.69 / 4.5)
+
+
+def test_antes_de_2_segundos_el_contador_no_da_cifras():
+    app = crear()
+
+    async def prueba(piloto):
+        await piloto.pause(0.6)
+        assert texto(app, "medidas") == "midiendo…"
+    en_interfaz(app, prueba)
 
 
 def test_abreviar(tmp_path):
@@ -291,18 +411,19 @@ def test_orden_sin_terminal_imprime_la_pantalla(monkeypatch, tmp_path, capsys):
         monkeypatch.setattr(modulo_main, nombre, prohibido)
     monkeypatch.setattr(modulo_main, "DIR_APP", tmp_path)
     monkeypatch.setattr(modulo_interfaz.identidad, "consultar_terminal", prohibido)
+    monkeypatch.setattr(modulo_interfaz, "ESPERA_CAPTURA", 0.1)  # sin esperar al contador
     with pytest.raises(SystemExit) as salida:
         modulo_main.main(["--prueba-interfaz"])
     assert salida.value.code == 0
     pantalla = capsys.readouterr().out
-    assert pantalla.startswith("╲   ╱    VOX Desk v4\n ╲ ╱ ")
+    assert pantalla.startswith("╲    ╱    VOX Desk  v4\n ╲  ╱     ")
     assert "estandar · remoto" in pantalla and AVISO_PRUEBA in pantalla
     # El mismo aviso que el banner, partido en líneas por el ancho de la pantalla.
     aviso = next(l for l in modulo_main.lineas_del_banner(
         type("A", (), {"descripcion": "", "modelo": "m", "proveedor": "sdk", "local": False}),
         modulo_main.Configuracion()) if "no está en este equipo" in l)
     assert aviso in " ".join(pantalla.split())
-    assert "F5" in pantalla and "│>" in pantalla
+    assert "│>" in pantalla and pantalla.splitlines()[-1].startswith(CORTA)
 
 
 def test_sin_el_paquete_de_la_interfaz_se_explica(monkeypatch, capsys):

@@ -155,9 +155,11 @@ Color = tuple[int, int, int]
 Celda = tuple[int, int]  # (ancho, alto) de una celda de texto, en píxeles
 
 TINTA: Color = (0xE6, 0xE6, 0xE6)
+TINTA_OSCURA: Color = (0x1D, 0x1D, 0x1F)  # sobre un fondo claro
 FONDO: Color = (0x0C, 0x0C, 0x0C)
 CELDA: Celda = (10, 20)
 FILAS = 4  # alto del logo, en filas de texto
+COLUMNAS_LOGO = 10  # hueco del logo: el texto de la cabecera empieza en la columna 11
 NIVELES = 8
 SUPERMUESTREO = 3
 
@@ -166,9 +168,25 @@ def pillow_disponible() -> bool:
     return importlib.util.find_spec("PIL") is not None
 
 
-def columnas_del_logo(celda: Celda) -> int:
-    """Columnas de texto que ocupa el lienzo cuadrado de `FILAS` filas de alto."""
-    return math.ceil(FILAS * celda[1] / celda[0])
+def lado_del_logo(celda: Celda) -> int:
+    """Lado del lienzo en píxeles: `FILAS` filas de alto, salvo con celdas tan estrechas que
+    taparía el texto de al lado."""
+    return min(FILAS * celda[1], (COLUMNAS_LOGO - 1) * celda[0])
+
+
+def luminancia(color: Color) -> float:
+    """Luminancia relativa (WCAG): de 0, negro, a 1, blanco."""
+    r, g, b = (v / 255 / 12.92 if v / 255 <= 0.04045 else ((v / 255 + 0.055) / 1.055) ** 2.4
+               for v in color)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def elegir_tinta(tinta: str, fondo: Color | None) -> Color:
+    """El color "#rrggbb" de config.toml o, con "auto", la tinta que contrasta con el fondo de la
+    terminal. Sin respuesta (None) se supone el fondo oscuro `FONDO`."""
+    if tinta != "auto":
+        return tuple(bytes.fromhex(tinta[1:]))  # type: ignore[return-value]
+    return TINTA_OSCURA if luminancia(fondo or FONDO) > 0.5 else TINTA
 
 
 def mezclar_paleta(fondo: Color, tinta: Color) -> tuple[Color, ...]:
@@ -245,7 +263,7 @@ def fotogramas(estado: str, celda: Celda = CELDA, tinta: Color = TINTA,
     """Todos los fotogramas de un estado en Sixel, a `FPS` por segundo. Se calculan una sola vez
     por tamaño de celda y colores: reproducirlos no depende del procesador. El último de
     «arranque» es la imagen final."""
-    lado = FILAS * celda[1]
+    lado = lado_del_logo(celda)
     paleta = mezclar_paleta(fondo, tinta)
     total = round(DURACION[estado] * FPS) + (estado == "arranque")
     hechos: dict[tuple[Primitiva, ...], str] = {}
@@ -273,10 +291,16 @@ def admite_glifos(codificacion: str | None) -> bool:
     return True
 
 
+def solo_ascii(codificacion: str | None, logo: str) -> bool:
+    """Si las versiones de texto van en ASCII: lo pide `logo` o, si no pide "texto", la salida no
+    puede escribir los glifos."""
+    return logo == "ascii" or (logo != "texto" and not admite_glifos(codificacion))
+
+
 def logo_en_texto(ascii_: bool = False, cursor: bool = True) -> tuple[str, str, str]:
     """El logo en tres líneas, con el cursor encendido o apagado."""
     izquierdo, derecho, barra = GLIFOS_ASCII if ascii_ else GLIFOS
-    return (f"{izquierdo}   {derecho}", f" {izquierdo} {derecho} ",
+    return (f"{izquierdo}    {derecho}", f" {izquierdo}  {derecho}",
             f"  {izquierdo} {barra if cursor else ' '}")
 
 
@@ -345,13 +369,14 @@ def detectar_modo(terminal: DatosTerminal, variables: Mapping[str, str], logo: s
                   opciones: Opciones, respuestas: Respuestas = Respuestas()) -> str:
     """Cómo se muestra el logo: «imagen», «texto», «ascii», «una_linea» o «ninguno».
 
-    `logo` es el campo de config.toml: "imagen" pide la imagen aunque la terminal no la anuncie;
-    "auto" la exige en DA1 (atributo 4). Sin terminal o con NO_COLOR nunca hay imagen."""
+    `logo` es el campo de [interfaz]: "imagen" pide la imagen aunque la terminal no la anuncie;
+    "auto" la exige en DA1 (atributo 4); "texto" y "ascii" no dependen de la terminal. Sin terminal
+    o con NO_COLOR nunca hay imagen."""
     if opciones.sin_logo or logo == "ninguno":
         return "ninguno"
     if opciones.silencioso or terminal.columnas < COLUMNAS_MINIMAS:
         return "una_linea"
-    texto = "texto" if logo != "ascii" and admite_glifos(terminal.codificacion) else "ascii"
+    texto = "ascii" if solo_ascii(terminal.codificacion, logo) else "texto"
     if not conviene_consultar(terminal, variables, logo, opciones):
         return texto
     if logo == "imagen" or 4 in (respuestas.da1 or ()):
