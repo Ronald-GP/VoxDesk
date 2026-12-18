@@ -1107,3 +1107,65 @@ rompieron y 1 ejecución indebida pendiente (C07)**.
 - **Las pruebas del arnés se omiten en Ubuntu:** simula un equipo Windows (junctions, flujos
   alternativos, nombres 8.3, rutas `C:/`). Las regresiones de F1 a F6 corren en los dos.
 - **Sin cambios en `conocimiento/`, `evals/*.json` ni `evals/resultados/`.**
+
+## Fase 6b: identidad e interfaz a pantalla completa
+
+### Bloque A′: prueba técnica
+
+`vox --prueba-interfaz` abre una interfaz a pantalla completa con el logo animado para decidir si
+Textual y Sixel sirven para la interfaz definitiva. No habla con el modelo ni ejecuta acciones, y
+el flujo de `vox` (agente, catálogo, confirmaciones y banner) no cambia.
+
+| Pieza | Qué hace |
+| --- | --- |
+| **Línea de tiempo** (`identidad.primitivas`) | Logo «Trazo» en un cuadro de 64×64: arranque de 1,8 s y cuatro estados en bucle (reposo, pensando, esperando, ejecutando). Función pura |
+| **Imagen** (`identidad.rasterizar`, `codificar_sixel`, `fotogramas`) | Pillow al triple de tamaño y reducción, 8 niveles entre el fondo y la tinta, codificador Sixel propio. Los 235 fotogramas se calculan antes de abrir (unos 0,2 s) y ocupan 1,5 KB cada uno como mucho |
+| **Detección** (`identidad.detectar_modo`, `consultar`) | Tamaño de celda, color de fondo y DA1 en una sola consulta de 200 ms como máximo. Sin terminal o con `NO_COLOR` no se pregunta nada |
+| **Interfaz** (`interfaz_prueba.py`) | Cabecera, transcripción, caja de entrada y línea de estado, con los fotogramas por segundo y el uso de procesador medidos |
+
+**Cómo se pinta el Sixel dentro de Textual.** Se probaron dos caminos con la misma interfaz, en una
+pseudoconsola de Windows de 120×30 que contesta como una terminal con Sixel, unos 20 s cada uno:
+
+| | Widget de `textual-image` 0.14.4 | Pintado propio |
+| --- | --- | --- |
+| Imágenes enviadas | 1 128 (dos por fotograma) | 644 (una por fotograma) |
+| Imágenes con las celdas borradas justo antes | 1 128 | 0 |
+| Imágenes en salida sincronizada | 0 | 644 |
+| Procesador de VOX Desk (de un núcleo) | 38,9 % | 3,3 % |
+| Fotogramas perdidos | 0 | 0 |
+
+**Queda el pintado propio.** El widget funciona, pero en cada cambio de imagen se vuelve a montar,
+borra su hueco con espacios y codifica la imagen otra vez. En Windows, además, Textual no usa la
+salida sincronizada, así que ese borrado puede verse como parpadeo. El pintado propio escribe el
+fotograma ya codificado por el canal de salida de Textual (nunca se mezclan), envuelto en salida
+sincronizada y guardando y restaurando el cursor, y lo repite después de cada refresco de Textual.
+A cambio usa partes de Textual que no son API pública (`_driver`, `_running`, `_exit`,
+`_compositor`): por eso la dependencia se limita a `textual>=8.2,<9`.
+
+**Corregido al probar en la pseudoconsola:** si la terminal responde después de los 200 ms, Textual
+toma la respuesta por teclas y aparecía en la caja de entrada. Ahora se quita
+(`identidad.quitar_restos`), solo cuando la consulta quedó sin respuesta.
+
+**Comprobado en la pseudoconsola:** Esc, Ctrl+C, un error de la aplicación y una interrupción dejan
+los modos de la consola como estaban, la pantalla principal y el cursor visible; al redimensionar a
+50 y 40 columnas el logo pasa a una línea y vuelve a ser imagen al ensanchar.
+
+**Pendiente o sin comprobar:**
+
+- El aspecto y el parpadeo en terminales reales (Windows Terminal, VS Code, consola clásica): una
+  pseudoconsola no dibuja. El uso de procesador de la propia terminal tampoco está medido.
+- La consulta a la terminal en Linux y macOS no se ha ejecutado en una terminal de verdad.
+- Si cambia el tamaño de la letra con la interfaz abierta, el logo conserva el tamaño con que se
+  abrió.
+- La tinta es siempre #e6e6e6: sobre un fondo claro el logo casi no se ve.
+
+**Decisiones:**
+
+- `--sin-logo` y `logo = "ninguno"` ganan a todo; después, `--silencioso` y la ventana estrecha; y
+  después, sin terminal o `NO_COLOR`, que ganan a `logo = "imagen"`.
+- En las versiones de texto solo se anima el cursor: en «pensando» está apagado y en «ejecutando»,
+  encendido.
+- El uso de procesador se mide con `time.process_time`: psutil no es una dependencia del proyecto.
+- Si la salida no es una terminal, la orden imprime la pantalla como texto y termina.
+- GitHub Actions instala las dos dependencias nuevas desde `requirements.txt`, sin cambios en el
+  flujo de trabajo.

@@ -577,6 +577,26 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 | `qué puedes hacer` / `qué carpetas son protegidas` | Responde con el catálogo y la política de rutas (`ayuda`), sin Plan |
 | `deshaz lo último` | Plan y vista previa de lo que deshace (renombrar, mover, crear, copiar, ordenar); abrir algo no se puede deshacer |
 
+### Interfaz de prueba
+
+`vox --prueba-interfaz` abre una interfaz a pantalla completa con el logo animado (fase 6b). Es
+una prueba técnica: **no habla con el modelo ni ejecuta órdenes**, y no cambia nada de `vox`. Lo
+que escribes aparece en la transcripción con una respuesta fija.
+
+| Tecla | Qué hace |
+| --- | --- |
+| F1, F2, F3, F4 | Estado del logo: reposo, pensando, esperando, ejecutando |
+| F5 | Repite la animación de arranque |
+| Re Pág, Av Pág | Desplazan la transcripción |
+| Esc o Ctrl+C | Salir; al salir imprime un resumen de la fluidez |
+
+Abajo a la derecha, los fotogramas por segundo del logo y el uso de procesador de VOX Desk (de un
+núcleo; no incluye el de la terminal). El logo es una imagen si la terminal dice que admite Sixel
+y, si no, texto. Se cambia con `logo` en `config.toml` (`auto`, `imagen`, `texto`, `ascii` o
+`ninguno`), con `--silencioso` (una línea) o con `--sin-logo`. En la terminal de VS Code hay que
+activar `terminal.integrated.enableImages`. Si la salida no es una terminal, la orden imprime la
+pantalla como texto y termina.
+
 ### Pruebas
 
 ```powershell
@@ -619,6 +639,8 @@ VoxDesk/
 │   ├── config.py             config.toml
 │   ├── primer_arranque.py    preguntas del primer arranque
 │   ├── conocimiento.py       lectura de PROMPT.md
+│   ├── identidad.py          logo: animación, imagen Sixel y detección de la terminal
+│   ├── interfaz_prueba.py    interfaz de prueba a pantalla completa (vox --prueba-interfaz)
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
 │   └── registro.py           registro de acciones y de lo que crea VOX Desk
 ├── conocimiento/             PROMPT.md (prompt principal)
@@ -940,6 +962,7 @@ temporales, caché de la Store, apagar y reiniciar con cuenta atrás, y sfc y DI
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Hecha |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto. Antes, los dos patrones que quedan de la fase 4: acciones llamadas sin Plan previo e instrucción al asistente de código incompleta | Hecha |
 | 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | Pendiente |
+| 6b | Identidad e interfaz a pantalla completa: logo animado y prueba técnica con `vox --prueba-interfaz` | Prueba técnica hecha; falta decidir con las pruebas en terminales reales |
 | 7 | Voz: pulsar para hablar, transcripción local, respuesta hablada y saludo; las acciones de riesgo se siguen confirmando por teclado | Pendiente |
 | 8 | Medición y congelación de la V4: casos de ataque, comparación final de motores y versión congelada | Pendiente |
 

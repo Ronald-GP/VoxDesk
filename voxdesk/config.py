@@ -18,6 +18,8 @@ añade: la base no se puede reducir, y cualquier otro campo de la sección se ig
 Perfil admin (fase 5): permite las acciones de nivel 4 (sfc y DISM, con la elevación de Windows).
 Solo se activa escribiendo `perfil = "admin"` a mano en este archivo.
 
+Campo logo (fase 6b): cómo se muestra el logo en `vox --prueba-interfaz` (ver voxdesk/identidad.py).
+
 Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
 Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
 `ErrorConfiguracion` con el campo que hay que revisar, en lugar de cambiar de proveedor solo: otro
@@ -60,13 +62,17 @@ PERFIL_SI_NO_ES_VALIDO = "lectura"
 
 CAMPOS = ("nombre_usuario", "raices_permitidas", "comando_editor", "comando_asistente",
           "argumentos_asistente", "modelo", "esfuerzo", "perfil", "profundidad_busqueda", "motor",
-          "importantes")
+          "importantes", "logo")
 # [importantes]: listas que se añaden a las reglas de archivo importante (nunca las reducen).
 CAMPOS_IMPORTANTES = ("nombres", "extensiones", "rutas")
 
 # Acción buscar: niveles de carpetas por debajo de cada carpeta de partida.
 PROFUNDIDAD_BUSQUEDA = 5
 PROFUNDIDAD_MAXIMA = 10
+
+# Logo de la interfaz de prueba: "auto" usa la imagen solo si la terminal dice que la admite.
+LOGOS = ("auto", "imagen", "texto", "ascii", "ninguno")
+LOGO_POR_DEFECTO = "auto"
 
 # Sección [motor].
 PROVEEDORES = ("compatible", "sdk")
@@ -113,6 +119,7 @@ class Configuracion:
     profundidad_busqueda: int = PROFUNDIDAD_BUSQUEDA
     # Reglas de archivo importante: la base de politica.py más lo que añade [importantes].
     importantes: ReglasImportantes = ReglasImportantes()
+    logo: str = LOGO_POR_DEFECTO
     archivo: Path | None = None  # de dónde se leyó; None si son los valores por defecto
     avisos: tuple[str, ...] = ()
 
@@ -415,6 +422,12 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
                       f"{PROFUNDIDAD_MAXIMA}; se usa {PROFUNDIDAD_BUSQUEDA}.")
         profundidad = PROFUNDIDAD_BUSQUEDA
 
+    logo = datos.get("logo", LOGO_POR_DEFECTO)
+    if logo not in LOGOS:
+        avisos.append(f'logo {logo!r} no es válido ({", ".join(LOGOS)}); se usa '
+                      f'"{LOGO_POR_DEFECTO}".')
+        logo = LOGO_POR_DEFECTO
+
     importantes = ReglasImportantes()
     if "importantes" in datos:
         importantes = _importantes(datos["importantes"], avisos)
@@ -436,6 +449,7 @@ def desde_datos(datos: dict[str, Any], archivo: Path | None = None) -> Configura
         perfil=perfil,
         profundidad_busqueda=profundidad,
         importantes=importantes,
+        logo=logo,
         archivo=archivo,
         avisos=tuple(prefijo + aviso for aviso in avisos),
     )
@@ -526,6 +540,9 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "",
         "# Niveles de carpetas que recorre la acción buscar (de 1 a 10).",
         f"profundidad_busqueda = {PROFUNDIDAD_BUSQUEDA}",
+        "",
+        "# Logo de la interfaz de prueba: auto | imagen | texto | ascii | ninguno.",
+        f"logo = {_cadena(LOGO_POR_DEFECTO)}",
         "",
         "# Modelo y esfuerzo si [motor] no los define (.env, si define VOXDESK_MODELO o",
         "# VOXDESK_ESFUERZO, manda).",

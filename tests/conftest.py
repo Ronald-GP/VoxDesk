@@ -18,6 +18,7 @@ from voxdesk import capacidad as modulo_capacidad
 from voxdesk import carpetas as modulo_carpetas
 from voxdesk import config as modulo_config
 from voxdesk import eval as modulo_eval
+from voxdesk import identidad as modulo_identidad
 from voxdesk import papelera as modulo_papelera
 from voxdesk import registro as modulo_registro
 from voxdesk.acciones import Acciones
@@ -73,6 +74,11 @@ def raices_de_prueba(monkeypatch, tmp_path):
         raise AssertionError("las pruebas no usan %TEMP%, la elevación ni la cuenta atrás reales")
     for nombre in ("temporales_del_sistema", "_lanzar_elevado", "cuenta_atras_en_consola"):
         monkeypatch.setattr(modulo_acciones, nombre, mantenimiento_prohibido)
+    # Ni la terminal real (fase 6b): ni sus modos ni preguntarle nada.
+    def terminal_prohibida(*args, **kwargs):
+        raise AssertionError("las pruebas no tocan la terminal real")
+    for nombre in ("_leer_modo", "_fijar_modo", "_leer_windows", "_leer_posix", "_ConsolaReal"):
+        monkeypatch.setattr(modulo_identidad, nombre, terminal_prohibida)
     return raices
 
 

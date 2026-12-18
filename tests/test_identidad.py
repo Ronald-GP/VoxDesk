@@ -1,0 +1,304 @@
+"""Identidad de VOX Desk (fase 6b): línea de tiempo del logo, versiones de texto y detección de lo
+que admite la terminal. Sin terminal: las consultas usan una consola y un reloj simulados."""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from voxdesk import identidad
+from voxdesk.config import desde_datos
+from voxdesk.identidad import (
+    CONSULTA,
+    DatosTerminal,
+    Opciones,
+    Punto,
+    Respuestas,
+    Segmento,
+    consultar,
+    conviene_consultar,
+    detectar_modo,
+    interpretar,
+    primitivas,
+)
+
+solo_windows = pytest.mark.skipif(sys.platform != "win32", reason="modos de la consola de Windows")
+
+IZQUIERDO = Segmento(14, 16, 32, 48)
+DERECHO = Segmento(50, 16, 39, 36)
+CURSOR = Segmento(44, 44, 44, 52)
+FINAL = [IZQUIERDO, DERECHO, CURSOR]
+
+
+def _valores(primitiva) -> list[float]:
+    return list(vars(primitiva).values())
+
+
+def comprobar(lista, esperadas) -> None:
+    assert [type(p) for p in lista] == [type(p) for p in esperadas]
+    for obtenida, esperada in zip(lista, esperadas):
+        assert _valores(obtenida) == pytest.approx(_valores(esperada), abs=1e-3)
+
+
+# ---------------------------------------------------------------- línea de tiempo
+
+@pytest.mark.parametrize("t, esperadas", [
+    (0.0, [Punto(14, 16, 2.5)]),
+    (0.10, [Punto(14, 16, 3.0)]),
+    (0.20, [Punto(14, 16, 2.5)]),  # un trazo de longitud 0 es un punto
+    (0.5, [Segmento(14, 16, 29.75, 44)]),
+    (0.875, [IZQUIERDO, Punto(32, 7)]),
+    # t = 1,0: u = e(0,3/0,35) = 0,98834; x = 14 + 36u; y = 16 − 36u(1 − u)
+    (1.0, [IZQUIERDO, Punto(49.5802, 15.5851)]),
+    # t = 1,3: s(0,25/0,40) = 1 − 0,375³ = 0,94727 del brazo derecho
+    (1.3, [IZQUIERDO, Segmento(50, 16, 39.5801, 34.9453)]),
+    (1.48, [IZQUIERDO, DERECHO]),  # el cursor todavía no ha aparecido
+    (1.65, [IZQUIERDO, DERECHO, Segmento(44, 44.3, 44, 52.3, 5.0, 1.0)]),
+    (1.8, FINAL),
+    (60.0, FINAL),
+])
+def test_arranque(t, esperadas):
+    comprobar(primitivas("arranque", t), esperadas)
+
+
+def test_arranque_el_cursor_aparece_mientras_cae():
+    cursor = primitivas("arranque", 1.565)[2]
+    assert cursor.opacidad == pytest.approx(0.5) and cursor.y1 < 44
+
+
+def test_reposo_apaga_el_cursor_un_cuarto_de_segundo_por_ciclo():
+    comprobar(primitivas("reposo", 0), FINAL)
+    comprobar(primitivas("reposo", 2.1), FINAL)
+    comprobar(primitivas("reposo", 2.2), [IZQUIERDO, DERECHO])
+    comprobar(primitivas("reposo", 2.4 * 3 + 1), FINAL)
+    apagados = sum(len(primitivas("reposo", i / 100)) == 2 for i in range(240))
+    assert apagados == 25
+
+
+def test_pensando_el_punto_va_y_vuelve_sin_cursor():
+    comprobar(primitivas("pensando", 0), [IZQUIERDO, DERECHO, Punto(14, 16)])
+    comprobar(primitivas("pensando", 0.4), [IZQUIERDO, DERECHO, Punto(32, 7)])
+    comprobar(primitivas("pensando", 0.8), [IZQUIERDO, DERECHO, Punto(50, 16)])
+    for dt in (0.1, 0.3, 0.6):  # la vuelta, por el mismo arco
+        comprobar(primitivas("pensando", 0.8 + dt), primitivas("pensando", 0.8 - dt))
+    comprobar(primitivas("pensando", 2.0), primitivas("pensando", 0.4))
+
+
+def test_esperando_el_cursor_late():
+    opacidades = [primitivas("esperando", i * 0.01)[2].opacidad for i in range(121)]
+    assert opacidades[0] == pytest.approx(1) and opacidades[60] == pytest.approx(0.35)
+    assert opacidades[120] == pytest.approx(1)
+    assert min(opacidades) >= 0.35 - 1e-9 and max(opacidades) <= 1 + 1e-9
+
+
+def test_ejecutando_redibuja_el_brazo_izquierdo():
+    comprobar(primitivas("ejecutando", 0), [Punto(14, 16), DERECHO, CURSOR])
+    # s(0,5) = 0,875
+    comprobar(primitivas("ejecutando", 0.4), [Segmento(14, 16, 29.75, 44), DERECHO, CURSOR])
+    comprobar(primitivas("ejecutando", 1.2), primitivas("ejecutando", 0.4))
+
+
+def test_suavizados_limitados():
+    for funcion in (identidad.salida_suave, identidad.entrada_salida, identidad.rebote):
+        assert funcion(-3) == pytest.approx(0) and funcion(7) == pytest.approx(1)
+    assert identidad.rebote(0.5) == pytest.approx(1.05)
+
+
+# ---------------------------------------------------------------- versiones de texto
+
+def test_logo_en_texto():
+    assert identidad.logo_en_texto() == ("╲   ╱", " ╲ ╱ ", "  ╲ ▮")
+    assert identidad.logo_en_texto(cursor=False)[2] == "  ╲  "
+    assert identidad.logo_en_texto(ascii_=True) == ("\\   /", " \\ / ", "  \\ _")
+    assert identidad.logo_en_una_linea() == "╲╱▮"
+    assert identidad.logo_en_una_linea(ascii_=True, cursor=False) == "\\/ "
+
+
+# ---------------------------------------------------------------- detección
+
+TERMINAL = DatosTerminal(tty=True, columnas=120)
+CON_SIXEL = Respuestas(da1=(62, 4, 22))
+SIN_SIXEL = Respuestas(da1=(62, 22))
+
+
+def modo(terminal=TERMINAL, variables=None, logo="auto", opciones=Opciones(), respuestas=CON_SIXEL):
+    return detectar_modo(terminal, variables or {}, logo, opciones, respuestas)
+
+
+@pytest.mark.parametrize("cambios, esperado", [
+    ({}, "imagen"),
+    ({"respuestas": SIN_SIXEL}, "texto"),
+    ({"respuestas": Respuestas()}, "texto"),  # la terminal no respondió
+    ({"respuestas": Respuestas(da1=(64, 14, 40))}, "texto"),  # 14 y 40 no son el atributo 4
+    ({"logo": "imagen", "respuestas": SIN_SIXEL}, "imagen"),
+    ({"logo": "imagen", "respuestas": Respuestas()}, "imagen"),
+    ({"logo": "imagen", "variables": {"NO_COLOR": "1"}}, "texto"),
+    ({"logo": "texto"}, "texto"),
+    ({"logo": "ascii"}, "ascii"),
+    ({"logo": "ninguno"}, "ninguno"),
+    ({"variables": {"NO_COLOR": "1"}}, "texto"),
+    ({"variables": {"NO_COLOR": ""}}, "imagen"),  # vacía no cuenta (no-color.org)
+    ({"terminal": DatosTerminal(tty=False, columnas=120)}, "texto"),
+    ({"terminal": DatosTerminal(tty=False, columnas=120), "logo": "imagen"}, "texto"),
+    ({"terminal": DatosTerminal(tty=True, columnas=120, pillow=False)}, "texto"),
+    ({"terminal": DatosTerminal(tty=True, columnas=120, pillow=False), "logo": "imagen"}, "texto"),
+    ({"terminal": DatosTerminal(True, 120, "cp1252"), "respuestas": SIN_SIXEL}, "ascii"),
+    ({"terminal": DatosTerminal(True, 120, "cp1252")}, "imagen"),  # el Sixel es ASCII
+    ({"terminal": DatosTerminal(tty=True, columnas=59)}, "una_linea"),
+    ({"terminal": DatosTerminal(tty=True, columnas=60)}, "imagen"),
+    ({"opciones": Opciones(silencioso=True)}, "una_linea"),
+    ({"opciones": Opciones(sin_logo=True)}, "ninguno"),
+    ({"opciones": Opciones(silencioso=True, sin_logo=True)}, "ninguno"),
+])
+def test_detectar_modo(cambios, esperado):
+    assert modo(**cambios) == esperado
+
+
+@pytest.mark.parametrize("cambios, esperado", [
+    ({}, True),
+    ({"logo": "imagen"}, True),  # para el tamaño de celda y el fondo
+    ({"terminal": DatosTerminal(tty=True, columnas=40)}, True),  # puede ensancharse después
+    ({"terminal": DatosTerminal(tty=False, columnas=120)}, False),
+    ({"terminal": DatosTerminal(tty=True, columnas=120, pillow=False)}, False),
+    ({"variables": {"NO_COLOR": "1"}}, False),
+    ({"logo": "texto"}, False),
+    ({"opciones": Opciones(silencioso=True)}, False),
+    ({"opciones": Opciones(sin_logo=True)}, False),
+])
+def test_conviene_consultar(cambios, esperado):
+    datos = {"terminal": TERMINAL, "variables": {}, "logo": "auto", "opciones": Opciones(),
+             **cambios}
+    assert conviene_consultar(**datos) is esperado
+
+
+def test_interpretar_respuestas():
+    texto = "\x1b[6;20;10t\x1b]11;rgb:0c0c/1e1e/ffff\x1b\\\x1b[?61;4;6c"
+    assert interpretar(texto) == Respuestas((61, 4, 6), (10, 20), (12, 30, 255))
+    assert interpretar("") == Respuestas()
+    assert interpretar("\x1b[?6c").da1 == (6,)
+    assert interpretar("\x1b[6;0;0t\x1b[?6c").celda is None  # tamaño imposible
+
+
+@pytest.mark.parametrize("color, esperado", [
+    ("f/0/8", (255, 0, 136)), ("ff/00/80", (255, 0, 128)), ("fff/000/800", (255, 0, 128)),
+    ("ffff/0000/8000", (255, 0, 128)),
+])
+def test_fondo_de_uno_a_cuatro_digitos(color, esperado):
+    for fin in ("\x1b\\", "\x07"):
+        assert interpretar(f"\x1b]11;rgb:{color}{fin}").fondo == esperado
+
+
+# ---------------------------------------------------------------- consulta
+
+class ConsolaSimulada:
+    """Entrega cada trozo a su hora (en segundos desde la primera lectura) con un reloj propio."""
+
+    def __init__(self, *trozos: tuple[float, str]):
+        self.trozos = list(trozos)
+        self.ahora = 0.0
+        self.escrito: list[str] = []
+
+    def reloj(self) -> float:
+        return self.ahora
+
+    def escribir(self, texto: str) -> None:
+        self.escrito.append(texto)
+
+    def leer(self, espera: float) -> str:
+        if self.trozos and self.trozos[0][0] <= self.ahora + espera:
+            llegada, texto = self.trozos.pop(0)
+            self.ahora = max(self.ahora, llegada)
+            return texto
+        self.ahora += espera
+        return ""
+
+
+def test_una_sola_escritura_y_termina_con_da1():
+    consola = ConsolaSimulada((0.01, "\x1b[6;20;10t\x1b]11;rgb:0c0c/0c"),
+                              (0.02, "0c/0c0c\x1b\\\x1b[?61;4c"))
+    respuestas = consultar(consola, consola.reloj)
+    assert consola.escrito == [CONSULTA] == ["\x1b[16t\x1b]11;?\x1b\\\x1b[c"]
+    assert respuestas == Respuestas((61, 4), (10, 20), (12, 12, 12))
+    assert consola.ahora == pytest.approx(0.02)  # no espera más
+
+
+def test_sin_respuesta_espera_200_ms_en_total():
+    consola = ConsolaSimulada((0.15, "\x1b[6;20;10t"))  # responde a una y calla
+    respuestas = consultar(consola, consola.reloj)
+    assert respuestas == Respuestas(celda=(10, 20))
+    assert consola.ahora == pytest.approx(0.2)
+    assert modo(respuestas=respuestas) == "texto"
+
+
+def test_resto_tardio_descartado():
+    """Lo que llega justo tras el límite se lee y se tira: no acaba en la caja de entrada."""
+    consola = ConsolaSimulada((0.2, "\x1b[6;20;"), (0.2, "10t"), (0.2, "\x1b[?61;4c"))
+    assert consultar(consola, consola.reloj) == Respuestas()
+    assert consola.trozos == []
+
+
+def test_quitar_restos():
+    assert identidad.quitar_restos("\x1b[6;20;10t\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[?61;4;6chola") \
+        == "hola"
+    # Como los entrega Textual cuando los toma por teclas.
+    assert identidad.quitar_restos("^[6;20;10t^]11;rgb:0c0c/0c0c/0c0c\\?61;4;6c") == ""
+    assert identidad.quitar_restos("abre [notas] a las 6;20 ¿c?") == "abre [notas] a las 6;20 ¿c?"
+
+
+def test_sin_terminal_no_hay_respuestas(monkeypatch):
+    def abrir():
+        raise OSError("no es una consola")
+    monkeypatch.setattr(identidad, "abrir_terminal", abrir)
+    assert identidad.consultar_terminal() == Respuestas()
+
+
+@solo_windows
+@pytest.mark.parametrize("falla", [False, True])
+def test_modos_de_windows_restaurados(monkeypatch, falla):
+    modos = {identidad._ENTRADA: 0x1F7, identidad._SALIDA: 0x3}
+    vistos = []
+    monkeypatch.setattr(identidad, "_leer_modo", modos.__getitem__)
+    monkeypatch.setattr(identidad, "_fijar_modo", modos.__setitem__)
+    try:
+        with identidad.modos_de_windows():
+            vistos.append(dict(modos))
+            if falla:
+                raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        pass
+    # Entrada: con secuencias (0x200), sin línea (0x2) ni eco (0x4). Salida: con secuencias (0x4).
+    assert vistos == [{identidad._ENTRADA: 0x3F1, identidad._SALIDA: 0x7}]
+    assert modos == {identidad._ENTRADA: 0x1F7, identidad._SALIDA: 0x3}
+
+
+# ---------------------------------------------------------------- aviso de VS Code
+
+VSCODE = {"TERM_PROGRAM": "vscode"}
+
+
+def test_aviso_de_vscode_una_sola_vez(tmp_path):
+    carpeta = tmp_path / "datos"
+    aviso = identidad.aviso_vscode(VSCODE, "auto", SIN_SIXEL, carpeta)
+    assert "terminal.integrated.enableImages" in aviso
+    assert identidad.aviso_vscode(VSCODE, "auto", SIN_SIXEL, carpeta) is None
+
+
+@pytest.mark.parametrize("variables, logo, respuestas", [
+    (VSCODE, "auto", CON_SIXEL), ({}, "auto", SIN_SIXEL), (VSCODE, "imagen", SIN_SIXEL),
+    (VSCODE, "auto", Respuestas()),
+])
+def test_sin_aviso_de_vscode(variables, logo, respuestas, tmp_path):
+    assert identidad.aviso_vscode(variables, logo, respuestas, tmp_path / "datos") is None
+    assert not (tmp_path / "datos").exists()
+
+
+# ---------------------------------------------------------------- config.toml
+
+def test_campo_logo_de_la_configuracion():
+    assert desde_datos({}).logo == "auto"
+    for valor in ("auto", "imagen", "texto", "ascii", "ninguno"):
+        config = desde_datos({"logo": valor})
+        assert config.logo == valor and not config.avisos
+    config = desde_datos({"logo": "gigante"})
+    assert config.logo == "auto" and "logo 'gigante' no es válido" in config.avisos[0]

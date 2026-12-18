@@ -2,6 +2,7 @@
 
     vox                   arranca la consola
     vox --probar-modelo   repite la prueba de capacidad del modelo configurado y termina
+    vox --prueba-interfaz interfaz de prueba a pantalla completa: ni modelo ni acciones (fase 6b)
 """
 
 from __future__ import annotations
@@ -10,16 +11,18 @@ import argparse
 import asyncio
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from . import __version__
 from .acciones import Acciones
 from .agente import ajustes_del_motor, crear_agente, en_hilo
 from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
-from .config import Configuracion, ErrorConfiguracion, activar
+from .config import Configuracion, ErrorConfiguracion, activar, cargar_configuracion
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
-from .registro import RegistroAcciones, RegistroCreados, archivo_de_creados, carpeta_de_registro
+from .registro import (RegistroAcciones, RegistroCreados, archivo_de_creados, carpeta_de_datos,
+                       carpeta_de_registro)
 
 DIR_APP = Path(__file__).resolve().parent.parent
 SALIR = {"salir", "exit", "quit", "adios", "adiós"}
@@ -125,12 +128,42 @@ def comprobar_motor(config: Configuracion) -> None:
                  system_prompt="")
 
 
+def probar_interfaz(config: Configuracion, silencioso: bool, sin_logo: bool) -> int:
+    """vox --prueba-interfaz: la interfaz de prueba (interfaz_prueba.py), con el modelo, el perfil
+    y los avisos del banner de la configuración real. No crea el motor ni las acciones."""
+    try:
+        from .interfaz_prueba import DatosInterfaz, abreviar, ejecutar
+    except ModuleNotFoundError as error:
+        print(f"Falta el paquete {error.name}: reinstala VOX Desk con python -m pip install -e .",
+              file=sys.stderr)
+        return 2
+    from .identidad import Opciones
+
+    ajustes = ajustes_del_motor(DIR_APP, config)
+    banner = lineas_del_banner(SimpleNamespace(descripcion="", modelo=ajustes.modelo,
+                                               proveedor=ajustes.proveedor, local=ajustes.local),
+                               config)
+    avisos = [f"Aviso de configuración: {aviso}" for aviso in config.avisos]
+    avisos += [linea for linea in banner if linea.startswith("Aviso")]
+    datos = DatosInterfaz(ajustes.modelo, config.perfil, ajustes.local,
+                          abreviar(Path.cwd(), Path.home()), tuple(avisos))
+    return ejecutar(datos, config.logo, Opciones(silencioso, sin_logo), es_interactivo(),
+                    carpeta_de_datos())
+
+
 def leer_argumentos(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="vox", allow_abbrev=False,
                                      description="VOX Desk en la consola.")
     parser.add_argument("--probar-modelo", action="store_true",
                         help="Repite la prueba de capacidad del modelo configurado (4 "
                              "comprobaciones en simulación) y termina.")
+    parser.add_argument("--prueba-interfaz", action="store_true",
+                        help="Abre la interfaz de prueba a pantalla completa, sin modelo ni "
+                             "acciones, y termina.")
+    parser.add_argument("--silencioso", action="store_true",
+                        help="Con --prueba-interfaz: el logo en una línea.")
+    parser.add_argument("--sin-logo", action="store_true",
+                        help="Con --prueba-interfaz: sin logo.")
     argumentos, desconocidos = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
     if desconocidos and argv is not None:
         print(f"Aviso: se ignoran estos argumentos: {' '.join(desconocidos)}")
@@ -141,6 +174,9 @@ def main(argv: list[str] | None = None) -> None:
     preparar_consola()
     argumentos = leer_argumentos(argv)
     try:
+        if argumentos.prueba_interfaz:  # sin las preguntas del primer arranque ni el motor
+            sys.exit(probar_interfaz(cargar_configuracion(), argumentos.silencioso,
+                                     argumentos.sin_logo))
         config = preparar_configuracion(es_interactivo())
         for aviso in config.avisos:
             print(f"Aviso de configuración: {aviso}")

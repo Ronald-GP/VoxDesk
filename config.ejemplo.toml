@@ -68,6 +68,14 @@ perfil = "estandar"
 # modelo = "nombre-del-modelo"
 esfuerzo = "low"  # low | medium | high | xhigh | max
 
+# Logo de la interfaz de prueba (vox --prueba-interfaz):
+#   auto     imagen animada si la terminal dice que admite Sixel; si no, texto
+#   imagen   imagen aunque la terminal no lo diga (nunca sin terminal ni con NO_COLOR)
+#   texto    tres líneas de texto
+#   ascii    lo mismo, solo con caracteres ASCII
+#   ninguno  sin logo
+logo = "auto"
+
 # Archivos importantes: VOX Desk nunca los envía a la Papelera, aunque los haya creado él. La
 # base es fija (README, «Seguridad»): nombres como contrato, factura, tesis o clave; extensiones
 # como .kdbx, .pem, .bak o .sql; lo que está en Imágenes, Vídeos o DCIM o en una ruta con

@@ -15,6 +15,9 @@ requires-python = ">=3.12"
 dependencies = [
     "openai>=3.68",
     "python-dotenv>=1.0",
+    # Interfaz a pantalla completa (vox --prueba-interfaz) e imagen del logo.
+    "textual>=8.2,<9",
+    "pillow>=11.0",
 ]
 
 [project.optional-dependencies]
