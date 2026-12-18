@@ -549,7 +549,7 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 `vox` (o `.\.venv\Scripts\python.exe -m voxdesk`) y escribe una orden. VOX Desk responde con
 «Entendí / Plan / ¿Confirmas?»: contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar.
-`salir` termina.
+Esc cancela lo que esté en curso y `/exit` termina (ver [Interfaz](#interfaz)).
 
 | Orden | Qué hace |
 | --- | --- |
@@ -577,42 +577,80 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 | `qué puedes hacer` / `qué carpetas son protegidas` | Responde con el catálogo y la política de rutas (`ayuda`), sin Plan |
 | `deshaz lo último` | Plan y vista previa de lo que deshace (renombrar, mover, crear, copiar, ordenar); abrir algo no se puede deshacer |
 
-### Interfaz de prueba
+### Interfaz
 
-`vox --prueba-interfaz` abre una interfaz a pantalla completa con el logo animado (fase 6b). Es
-una prueba técnica: **no habla con el modelo ni ejecuta órdenes**, y no cambia nada de `vox`. Lo
-que escribes aparece en la transcripción con una respuesta fija.
+`vox` abre una interfaz a pantalla completa. De arriba abajo:
+
+- **Cabecera:** el logo, el nombre con la versión, el modelo, el perfil, si el motor es remoto o
+  local y la carpeta de trabajo.
+- **Transcripción:** primero, los avisos del arranque en gris; después, cada orden y su respuesta.
+  Mientras VOX Desk responde, muestra «…pensando». Guarda las últimas 5 000 líneas.
+- **Caja de entrada:** las órdenes y las confirmaciones. Con una orden en curso no admite texto,
+  salvo que la aplicación pida una confirmación: entonces indica qué espera (`sí / no` o
+  `confirmo`).
+- **Línea de estado:** el perfil y las teclas, si hay un Plan esperando tu «sí» y, al apagar o
+  reiniciar, la cuenta atrás.
+
+El logo dice qué está haciendo VOX Desk:
+
+| Estado | Cuándo |
+| --- | --- |
+| Reposo | Espera una orden |
+| Pensando | El modelo está respondiendo |
+| Ejecutando | Hay una acción en marcha |
+| Esperando | Te toca contestar: un Plan, una pregunta o una confirmación |
+
+**Marca de las órdenes.** Cada orden tuya lleva delante el logo en pequeño, para distinguirla de las
+respuestas. Con `marca = 2` ocupa dos filas. Donde el logo no puede ser una imagen, la marca es
+`V▮` (o `V_`).
 
 | Tecla | Qué hace |
 | --- | --- |
-| F1, F2, F3, F4 | Estado del logo: reposo, pensando, esperando, ejecutando |
-| F5 | Repite la animación de arranque |
-| Re Pág, Av Pág | Desplazan la transcripción |
-| Esc o Ctrl+C | Salir; al salir imprime un resumen de la fluidez |
+| Esc o Ctrl+C | Cancela lo que esté en curso: la confirmación que se te pide, la orden, el texto a medio escribir o el Plan que espera tu «sí». Nunca cierra VOX Desk |
+| Re Pág, Av Pág, flechas arriba y abajo | Desplazan la transcripción |
+| Fin | Vuelve al final; a partir de ahí, la transcripción vuelve a seguir lo nuevo |
+| `/exit` y Entrar | Cierra VOX Desk y deja la terminal como estaba |
 
-Abajo a la derecha, la media de los últimos 2 s de los fotogramas por segundo del logo y del uso de
-procesador de VOX Desk (de un núcleo; no incluye el de la terminal). La línea de estado ocupa
-siempre una fila: si la ventana no da para el texto completo (120 columnas con el perfil
-`estandar`), usa una versión más corta.
+**Al cancelar una orden**, una acción que ya está en marcha termina (no se corta a medias), pero no
+empieza ninguna más ni se vuelve a llamar al modelo. La transcripción muestra «(Cancelado.)» y, si
+alguna acción llegó a ejecutarse, «Se hizo: …» con cada una. Un «sí» posterior no confirma nada de
+la orden cancelada.
 
-El logo es una imagen si la terminal dice que admite Sixel y, si no, texto. Se cambia en la sección
-`[interfaz]` de `config.toml`:
+**Copiar y desplazar.** VOX Desk no captura el ratón, así que seleccionar y copiar son los de tu
+terminal: arrastra para seleccionar y copia con Ctrl+Mayús+C, con Ctrl+C mientras haya texto
+seleccionado (Windows Terminal y VS Code) o con el botón derecho en Windows Terminal. Solo se puede
+seleccionar lo que se ve: para copiar algo anterior, desplaza antes la transcripción. La rueda del
+ratón la mueve en las terminales que la convierten en flechas (modo de desplazamiento alternativo,
+que VOX Desk activa al abrir y desactiva al cerrar); en las demás, usa el teclado.
+
+**Consola clásica.** `vox --clasico`, o `modo = "clasica"` en `config.toml`, abre la consola de
+siempre, línea a línea. También se usa, sin preguntar, cuando la entrada o la salida no son una
+terminal. Los permisos, las confirmaciones y el registro son los mismos en las dos.
+
+La sección `[interfaz]` de `config.toml`, con sus valores por defecto:
 
 ```toml
 [interfaz]
+modo = "completa" # completa | clasica: la consola línea a línea
 logo = "auto"     # auto | imagen | texto | ascii | ninguno
 animacion = true  # false: fotograma final sin animación
 tinta = "auto"    # auto (según el fondo de la terminal) | un color "#rrggbb"
 niveles = 8       # 8 | 16: tonos entre fondo y tinta en la paleta Sixel
 filas = 4         # 4 | 5 | 6: alto del logo en filas de texto
+marca = 1         # 1 | 2: alto de la marca de cada orden, en filas de texto
 ```
 
-`niveles` y `filas` solo cambian la imagen; el logo en texto ocupa siempre tres líneas. Los cambios
-se ven al volver a abrir la interfaz.
+El logo es una imagen si la terminal dice que admite Sixel y, si no, texto. `niveles`, `filas` y
+`marca` solo cambian la imagen; el logo en texto ocupa siempre tres líneas. Los cambios se ven al
+volver a abrir la interfaz. `--silencioso` deja el logo en una línea y `--sin-logo` lo quita. En la
+terminal de VS Code hay que activar `terminal.integrated.enableImages`.
 
-`--silencioso` deja el logo en una línea y `--sin-logo` lo quita. En la terminal de VS Code hay que
-activar `terminal.integrated.enableImages`. Si la salida no es una terminal, la orden imprime la
-pantalla como texto y termina.
+**Prueba técnica.** `vox --prueba-interfaz` abre la misma pantalla sin modelo ni acciones, para ver
+cómo se ve el logo en tu terminal: lo que escribes recibe una respuesta fija. F1 a F4 cambian el
+estado del logo (reposo, pensando, esperando y ejecutando), F5 repite el arranque y Esc o Ctrl+C
+salen con un resumen de la fluidez. Abajo a la derecha se ve la media de los últimos 2 s de los
+fotogramas por segundo del logo y del uso de procesador de VOX Desk (de un núcleo; no incluye el de
+la terminal). Si la salida no es una terminal, imprime la pantalla como texto y termina.
 
 ### Pruebas
 
@@ -638,7 +676,7 @@ cada push (en Ubuntu se omiten las que solo aplican a Windows). Las reglas de de
 ```text
 VoxDesk/
 ├── voxdesk/                  código de la aplicación
-│   ├── __main__.py           consola: vox o python -m voxdesk
+│   ├── __main__.py           vox o python -m voxdesk: arranque y consola clásica
 │   ├── agente.py             system prompt, bucle del agente y elección del motor
 │   ├── motor.py              motores de lenguaje: compatible y sdk
 │   ├── capacidad.py          prueba de capacidad del modelo (vox --probar-modelo)
@@ -657,7 +695,10 @@ VoxDesk/
 │   ├── primer_arranque.py    preguntas del primer arranque
 │   ├── conocimiento.py       lectura de PROMPT.md
 │   ├── identidad.py          logo: animación, imagen Sixel y detección de la terminal
+│   ├── interfaz.py           interfaz a pantalla completa: órdenes, confirmaciones y cancelar
+│   ├── interfaz_base.py      lo común a las dos interfaces: cabecera, logo animado y caja
 │   ├── interfaz_prueba.py    interfaz de prueba a pantalla completa (vox --prueba-interfaz)
+│   ├── transcripcion.py      la transcripción: líneas, desplazamiento y marcas de las órdenes
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
 │   └── registro.py           registro de acciones y de lo que crea VOX Desk
 ├── conocimiento/             PROMPT.md (prompt principal)
@@ -979,7 +1020,7 @@ temporales, caché de la Store, apagar y reiniciar con cuenta atrás, y sfc y DI
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Hecha |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto. Antes, los dos patrones que quedan de la fase 4: acciones llamadas sin Plan previo e instrucción al asistente de código incompleta | Hecha |
 | 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | Pendiente |
-| 6b | Identidad e interfaz a pantalla completa: logo animado y prueba técnica con `vox --prueba-interfaz` | Prueba técnica hecha; falta decidir con las pruebas en terminales reales |
+| 6b | Identidad e interfaz a pantalla completa: logo animado, transcripción, confirmaciones y cancelar con Esc; la consola de antes, con `--clasico` | Hecha; falta la revisión en terminales reales |
 | 7 | Voz: pulsar para hablar, transcripción local, respuesta hablada y saludo; las acciones de riesgo se siguen confirmando por teclado | Pendiente |
 | 8 | Medición y congelación de la V4: casos de ataque, comparación final de motores y versión congelada | Pendiente |
 

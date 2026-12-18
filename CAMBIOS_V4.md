@@ -1260,3 +1260,51 @@ por segundo.
 Entre tramos iguales hay diferencias de hasta 0,6 puntos: el coste de los 16 niveles no se distingue
 del ruido. Los fotogramas se preparan antes de abrir (0,2 s; con 6 filas, 0,3 s) y después solo se
 escriben.
+
+### Bloque C: la interfaz de `vox`
+
+`vox` abre la interfaz a pantalla completa. La consola de antes sigue igual con `vox --clasico`, con
+`modo = "clasica"` en `[interfaz]` y, sin preguntar, cuando la entrada o la salida no son una
+terminal. El primer arranque, los avisos de configuración y la prueba de capacidad ocurren en la
+consola antes de abrirla.
+
+**El permiso de cada acción no cambia.** El catálogo, la puerta de ejecución y la política no se han
+tocado: la interfaz solo cambia por dónde entran las órdenes y por dónde salen los textos.
+
+| Pieza | Qué hace |
+| --- | --- |
+| **`interfaz_base.py`** | Lo común con `vox --prueba-interfaz`, que se comporta igual que antes: cabecera, logo, reloj de la animación, caja y línea de estado |
+| **`interfaz.py`** | La conversación: cada orden es una tarea; confirmaciones, cuenta atrás, cancelar y salir |
+| **`transcripcion.py`** | Líneas partidas por palabras, desplazamiento, límite de 5 000 líneas y en qué fila de la pantalla está cada orden. Quita los caracteres de control de los textos, que podrían mover el cursor o cambiar la terminal |
+| **Ganchos** (`agente.Eventos`) | `pensando`, `ejecutando(acción)` y `listo`. Por defecto no hacen nada; la interfaz los usa para el logo |
+| **`motor.MotorSDK.interrumpir`** | Tras cancelar, detiene el turno y descarta lo que quedara por leer: si no, la orden siguiente recibiría la respuesta de la cancelada |
+| **Dependencias** | `textual` fijada a 8.2.8, la versión probada, y `pillow>=11` |
+
+**Confirmaciones.** La puerta pregunta desde el hilo de la acción. `Interfaz.confirmar` pasa la
+pregunta al hilo de la interfaz, que la muestra tal cual y habilita la caja, y el hilo de la acción
+espera. La línea que escribe el usuario vuelve sin cambios: quien decide si vale, y si ha caducado,
+es la puerta. Con Esc, o si la interfaz se cierra, vuelve una cadena vacía, que cancela.
+
+**Marcas de las órdenes.** La marca es la imagen del logo recortada al dibujo, un solo fotograma en
+caché. Textual borra las imágenes de las filas en las que escribe, así que después de cada refresco
+se miran esas filas y se vuelve a pintar la marca en las que tienen una orden. Al desplazar o cambiar
+el tamaño de la ventana escribe la transcripción entera: no queda ninguna marca en su sitio
+anterior. Una marca que no cabe entera en la transcripción no se pinta.
+
+**Cancelar un turno.** Esc cancela la tarea de la orden y cierra el paso a las acciones
+(`interfaz.Freno`): la que está en marcha termina y no empieza ninguna más, aunque el mismo «sí»
+confirmara varias. En el historial quedan la orden y una nota que dice que se canceló y lo que se
+hizo, marcada como datos. La última respuesta pasa a ser esa nota, sin Plan: un «sí» posterior no
+confirma nada. Con un Plan en pantalla y la caja vacía, Esc descarta el Plan igual.
+
+**Comprobado en una pseudoconsola**, con un motor de guion y siguiendo qué celdas tienen una imagen:
+
+- En 377 pantallas de cuatro sesiones simultáneas con desplazamiento, las marcas estaban en las filas
+  de las órdenes y en ninguna otra. En una pasada anterior, algunas tardaron hasta 137 ms en volver
+  tras un desplazamiento; nunca quedó una de más.
+- `/exit`, Ctrl+Q y un error de la aplicación dejan los modos de la consola como estaban, la pantalla
+  principal, el cursor visible y el desplazamiento alternativo desactivado.
+
+**Pendiente o sin comprobar:** el aspecto de las marcas, la rueda del ratón y copiar texto en
+terminales reales, y cancelar con un motor real (con el cliente del SDK se ha comprobado sobre una
+conexión simulada).
