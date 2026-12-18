@@ -1433,3 +1433,11 @@ nivel, de 0 a 4, con la confirmación que pide cada uno, y los niveles de cada p
 en cada nivel si el perfil lo permite, una marca dice dónde acaba: «--- Hasta aquí llega tu perfil:
 estandar ---». Se sigue generando del catálogo. `/perfil detalle`, que la enseñó durante un commit,
 responde «Usa /niveles».
+
+### El medidor al cerrar
+
+Con `medir = true`, un tic del medidor podía coincidir con el cierre y buscar su texto cuando Textual ya
+lo había quitado de la pantalla: los temporizadores de la aplicación se paran después que los textos.
+Ahora los del medidor son de su propio texto, que los para al cerrarse, y escribir sin él no hace nada.
+Salir con `/exit` no lo provocaba; sí dos pruebas, que fallaban a veces con el equipo cargado y ya no
+dependen de cuándo salta el temporizador.

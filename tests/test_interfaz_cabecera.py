@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from interfaz_falsa import CON_SIXEL, Reloj, abrir, crear
+from interfaz_falsa import CON_SIXEL, Reloj, abrir, crear, hasta
 from textual._xterm_parser import XTermParser
 from textual.widgets import Input, Static
 
@@ -420,21 +420,44 @@ def test_un_fallo_en_el_hilo_del_logo_no_pasa_en_silencio(monkeypatch):
 # ---------------------------------------------------------------- el medidor en la línea de estado
 
 def test_con_medir_la_linea_de_estado_da_fps_y_procesador(monkeypatch):
+    """Lo que escriben los temporizadores, en orden y tarden lo que tarden."""
     monkeypatch.setattr(modulo_base, "PRIMERA_MEDIDA", 0.05)
-    monkeypatch.setattr(modulo_base, "VENTANA_MEDIDAS", 0.3)
+    monkeypatch.setattr(modulo_base, "VENTANA_MEDIDAS", 0.05)
     app = crear(interfaz=ConfigInterfaz(medir=True))
+    assert str(app._medidas.render()) == MIDIENDO  # desde antes de medir
+    escritos, actualizar = [], app._medidas.update
+    monkeypatch.setattr(app._medidas, "update", lambda contenido, **otros: (
+        escritos.append(contenido), actualizar(contenido, **otros)))
 
     async def prueba(piloto):
-        assert app.query_one("#medidas").display and texto(app, "medidas") == MIDIENDO
-        await piloto.pause(0.2)  # ya empezó a medir, sin cifras todavía
-        assert texto(app, "medidas") == MIDIENDO
-        await piloto.pause(0.4)
+        await hasta(piloto, lambda: len(escritos) >= 3)
+        assert escritos[0] == MIDIENDO  # empieza a medir, sin cifras todavía
+        assert all(re.fullmatch(r"\d+ fps · \d+,\d % CPU", t) for t in escritos[1:])
+        assert app.query_one("#medidas").display
         assert re.fullmatch(r"\d+ fps · \d+,\d % CPU", texto(app, "medidas"))
         assert app.query_one("#medidas").region.right == app.query_one("#directorio").region.x - 2
     abrir(app, prueba)
 
 
-def test_la_linea_de_estado_nunca_se_parte():
+@pytest.mark.parametrize("quitar_antes", [False, True])
+def test_el_medidor_se_para_al_cerrar(monkeypatch, quitar_antes):
+    """Un tic que coincide con el cierre, con el texto ya fuera de la pantalla, no falla."""
+    monkeypatch.setattr(modulo_base, "PRIMERA_MEDIDA", 0.001)
+    monkeypatch.setattr(modulo_base, "VENTANA_MEDIDAS", 0.001)
+    app = crear(interfaz=ConfigInterfaz(medir=True))
+
+    async def prueba(piloto):
+        await hasta(piloto, lambda: texto(app, "medidas") != MIDIENDO)
+        if quitar_antes:
+            await app.query_one("#medidas").remove()
+            app._medir()
+            app._empezar_a_medir()
+    abrir(app, prueba)
+    assert quitar_antes or app._medicion._task is None
+
+
+def test_la_linea_de_estado_nunca_se_parte(monkeypatch):
+    monkeypatch.setattr(modulo_base, "PRIMERA_MEDIDA", 3600)  # el texto lo pone la prueba
     app = crear(interfaz=ConfigInterfaz(medir=True))
 
     async def prueba(piloto):

@@ -303,6 +303,7 @@ class InterfazBase(App[None]):
                           for estado, segundos in DURACION.items()}
         self._cuadro = b""  # último fotograma pintado
         self._hueco = HuecoLogo(id="logo", markup=False)
+        self._medidas = Static(MIDIENDO, id="medidas", markup=False)  # el texto del medidor
         self._cursor = not interfaz.animacion  # el del logo en las versiones de texto
 
     def get_driver_class(self) -> type[Driver]:
@@ -351,7 +352,7 @@ class InterfazBase(App[None]):
             yield Input(id="entrada", compact=True)
         with Horizontal(id="estado"):
             yield Static(id="ayuda", markup=False)
-            yield Static(MIDIENDO, id="medidas", markup=False)
+            yield self._medidas
             yield self.componer_derecha()
 
     def on_mount(self) -> None:
@@ -360,7 +361,7 @@ class InterfazBase(App[None]):
         self.al_montar()
         self._animar()
         if self.interfaz.medir:  # al abrir, sin contar la preparación
-            self._medicion = self.set_timer(PRIMERA_MEDIDA, self._empezar_a_medir)
+            self._medicion = self._medidas.set_timer(PRIMERA_MEDIDA, self._empezar_a_medir)
 
     def al_montar(self) -> None:
         """Lo que hace cada interfaz al abrir, con el logo ya colocado."""
@@ -434,6 +435,9 @@ class InterfazBase(App[None]):
             self._compas.parar()
 
     # ------------------------------------------------------------ medidor
+    #
+    # Sus temporizadores son del texto, no de la aplicación: Textual los para con él al cerrar. Los
+    # de la aplicación siguen un momento más, cuando los textos ya no están en la pantalla.
 
     def medir(self, si: bool) -> None:
         """Empieza o deja de medir. Cada vez que empieza, la media es desde ese momento."""
@@ -446,13 +450,18 @@ class InterfazBase(App[None]):
     def _empezar_a_medir(self) -> None:
         self.medidor = Medidor(self.reproductor.reloj, lambda: self.reproductor.mostrados)
         self.medidor.medir()  # la primera solo marca el principio
-        self.query_one("#medidas", Static).update(MIDIENDO)
-        self._medicion = self.set_interval(VENTANA_MEDIDAS, self._medir)
+        self._escribir_medidas(MIDIENDO)
+        self._medicion = self._medidas.set_interval(VENTANA_MEDIDAS, self._medir)
 
     def _medir(self) -> None:
         medidas = self.medidor.medir()
         if medidas is not None:  # el ancho es fijo: no hace falta recolocar nada
-            self.query_one("#medidas", Static).update(texto_de_medidas(*medidas), layout=False)
+            self._escribir_medidas(texto_de_medidas(*medidas))
+
+    def _escribir_medidas(self, texto: str) -> None:
+        """Nada, si la interfaz se está cerrando y el texto ya no está en la pantalla."""
+        if self._medidas.is_attached:
+            self._medidas.update(texto, layout=False)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Si la terminal no contestó a tiempo, su respuesta puede llegar ahora como si fueran
