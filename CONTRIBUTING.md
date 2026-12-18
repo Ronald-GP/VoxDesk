@@ -66,8 +66,10 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   (`catalogo.Inverso`), que comprueba antes de aplicarse que todavía se puede.
 - Toda ruta pasa por `politica.py`. Las confirmaciones se comprueban en código, no en el
   prompt; ninguna acción puede cambiar `config.toml` ni el perfil. Solo el usuario cambia el perfil,
-  editando el archivo o con el comando `/perfil`, y la línea `perfil` es lo único de `config.toml` que
-  escribe un comando (`config.guardar_perfil`).
+  editando el archivo o con el comando `/perfil`. Lo único de `config.toml` que escribe un comando es
+  la línea `perfil` (`/perfil … guardar`, `config.guardar_perfil`) y los valores de `[interfaz]`
+  salvo `modo` (`/logo … guardar`, `config.guardar_interfaz`); los dos comprueban antes de escribir
+  que no cambia nada más.
 - Los comandos con «/» están en `comandos.py`: no llegan al modelo ni pasan por la puerta, así que
   ninguno puede hacer lo que hace una acción.
 - El prompt completo (system + herramientas) no debe pasar de 2 300 tokens con el perfil `estandar`

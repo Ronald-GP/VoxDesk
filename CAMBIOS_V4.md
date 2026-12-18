@@ -1356,3 +1356,64 @@ perfil `estandar`), S30 (por http) y S31 (desde otro servidor), en `casos_v4_6.j
 **Pendiente:** instalar programas y paquetes (bloque B). Hasta entonces, con el perfil `estandar` VOX Desk
 responde que instalar está desactivado y que `/perfil completo` lo permitiría; con `completo`, que
 todavía no está disponible.
+
+### Bloque A2: comandos de la aplicación y limpieza de opciones
+
+`vox` y `vox --clasico` son las únicas opciones de arranque. Lo que hacían las demás se hace desde
+dentro, con un comando:
+
+| Antes | Ahora |
+| --- | --- |
+| `vox --prueba-interfaz` | Se quita, con `interfaz_prueba.py` y sus pruebas. La captura de texto y el medidor de fluidez pasan a `interfaz_base.py`; el medidor se enciende con `/logo medir on` o `medir = true` |
+| `vox --silencioso` | `/logo linea` o `logo = "linea"` |
+| `vox --sin-logo` | `/logo ninguno` o `logo = "ninguno"` |
+| `vox --probar-modelo` | `/modelo probar`. La prueba automática del primer arranque y de cada cambio de modelo no cambia |
+| `/ayuda` | `/comando`. La acción `ayuda` («qué puedes hacer») sigue igual |
+
+Una opción que no existe ya no se ignora: `vox` dice cuál es y no arranca (código 2).
+
+| Cambio | Detalle |
+| --- | --- |
+| **Registro de comandos** (`comandos.REGISTRO`) | Nombre, uso, una línea de qué hace y quién lo atiende. `/comando` se genera desde ahí, igual que el reparto; un comando nuevo no puede quedar fuera de la lista |
+| **`/comando`** | Una línea por comando. La línea de estado lo recuerda: «perfil … · /comando · /exit · Esc cancelar» y, si no cabe, las versiones cortas de antes |
+| **`/logo`** | Sin argumentos, la sección `[interfaz]` de la sesión y qué admite cada opción. Con opciones (`auto`, `imagen`, `texto`, `ascii`, `linea`, `ninguno`, `animacion`, `niveles`, `filas`, `marca`, `tinta`, `medir`), combinables en una línea, cambia la sesión y recompone la cabecera (`InterfazBase.cambiar_interfaz`) |
+| **`/logo … guardar`** | Escribe en `[interfaz]` las opciones nombradas y las que ya se cambiaron en la sesión (`config.guardar_interfaz`), con la misma mecánica que `/perfil guardar`: cambia solo esos valores, conserva comentarios, BOM y finales de línea, añade las claves o la sección que falten y comprueba antes de escribir que no cambia nada más |
+| **Valores que no valen** | Un aviso en gris que dice cuál y qué admite; no cambia nada, tampoco lo que sí valía en la misma línea |
+| **`/logo` en `--clasico`** | No hay cabecera: enseña la configuración y, con `guardar`, la escribe. Sin `guardar`, explica que solo guarda |
+| **`/modelo`** | Modelo, proveedor, local o remoto y el resultado guardado de la prueba de capacidad, con lo que no pasó |
+| **`/modelo probar`** | Repite la prueba con el motor de la sesión y la enseña en la transcripción mientras avanza; guarda el resultado como antes |
+| **`[interfaz] medir`** | `true` o `false` (por defecto). La línea de estado reserva su ancho y lo oculta si no cabe |
+| **`logo = "linea"`** | Nuevo valor: el logo en una línea, lo que antes era `--silencioso` |
+
+**Qué se recalcula.** Cambiar de versión del logo, la animación o el medidor no calcula nada. Los
+fotogramas de la imagen se vuelven a calcular solo si cambian `niveles`, `filas` o `tinta`, y la marca
+de las órdenes, si cambian `marca`, `niveles` o `tinta`: unas décimas de segundo la primera vez, y
+nada al volver a unos valores ya usados en la sesión. La animación sigue donde iba: `/logo` no repite
+la de arranque.
+
+**Pruebas.** Las de la cabecera, el medidor, el consumo y la captura de texto se hacen contra la
+interfaz real (`tests/test_interfaz_cabecera.py`, con lo común en `tests/interfaz_falsa.py`). El
+candado visual también recorre, tic a tic, lo que pinta la interfaz real en cada estado y lo compara
+con `tests/datos/huellas_logo.json`, que no cambia. Las nuevas están en
+`tests/test_fase6_bloque_a2.py`: `/comando` desde el registro, cada opción de `/logo` sobre la
+cabecera, cuándo se regeneran los fotogramas, combinaciones, valores que no valen, `guardar` con el
+texto exacto de `config.toml`, `/logo` en la consola clásica, `/modelo` y `/modelo probar` con un
+motor simulado y las opciones de arranque rechazadas. Todas sin red, sin archivos reales y sin
+terminal.
+
+**Confiabilidad:** los mismos resultados que antes del bloque, caso a caso.
+
+### Decisiones tomadas en el bloque A2
+
+- **La terminal se consulta al arrancar** aunque `logo` no sea `auto` ni `imagen`: si no, `/logo
+  imagen` no sabría si la terminal admite Sixel. Sin terminal, sin Pillow o con `NO_COLOR` no se
+  consulta.
+- **`guardar` escribe también lo cambiado antes en la sesión**, no solo las opciones de esa línea:
+  «/logo filas 5» y después «/logo guardar» guarda `filas = 5`. Lo que ya tiene `config.toml` no se
+  reescribe.
+- **`modo` no se cambia con `/logo`**: pasar de la interfaz a la consola clásica a mitad de sesión no
+  tiene sentido. Se enseña en la lista y se cambia en `config.toml`.
+- **Tras cualquier comando el logo queda en reposo**, como en el bloque A; lo que no vuelve es la
+  animación de arranque.
+- **`/modelo probar` no se cancela con Esc**: los comandos no pasan por el freno de las órdenes. Son
+  4 comprobaciones en simulación, sin abrir nada, y el resultado se guarda solo cuando terminan.

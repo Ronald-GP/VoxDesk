@@ -142,7 +142,7 @@ voxdesk-app/
 │   ├── voz.py             # captura de micrófono + transcripción local (sin enviar audio a terceros)
 │   ├── agente.py          # bucle del agente con el system prompt (PROMPT.md) y las tools, igual con cualquier motor
 │   ├── motor.py           # motores de lenguaje: API de chat compatible (nube o local) y el motor por defecto (sdk)
-│   ├── capacidad.py       # prueba de capacidad del modelo (vox --probar-modelo)
+│   ├── capacidad.py       # prueba de capacidad del modelo (/modelo probar)
 │   ├── catalogo.py        # catálogo de acciones y puerta única de ejecución: niveles, perfiles, confirmaciones, caducidad, deshacer
 │   ├── politica.py        # política de rutas unificada (raíces, protegidos, ejecutables) y reglas de archivo importante
 │   ├── papelera.py        # Papelera de reciclaje de Windows (SHFileOperationW, SHQueryRecycleBinW, SHEmptyRecycleBinW) y la simulada

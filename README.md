@@ -235,17 +235,35 @@ ejecuta ni confirma nada.
 ### Comandos de la aplicación
 
 Una línea que empieza por `/` es un comando de VOX Desk: no se envía al modelo, no entra en la
-conversación y no es una acción. Funcionan igual en la interfaz y en la consola clásica.
+conversación y no es una acción. Funcionan igual en la interfaz y en la consola clásica. `/comando`
+los lista, una línea cada uno:
+
+```text
+Comandos de VOX Desk (no los recibe el modelo):
+  /comando                    esta lista
+  /logo [opciones] [guardar]  el logo: sin opciones, cómo está y qué admite
+  /modelo [probar]            el modelo y su capacidad; probar repite la prueba
+  /perfil [nombre] [guardar]  tu perfil y qué permite; con un nombre, lo cambia
+  /exit                       sale de VOX Desk
+```
 
 | Comando | Qué hace |
 | --- | --- |
-| `/ayuda` | Lista los comandos |
+| `/comando` | La lista de arriba |
+| `/logo` | La sección `[interfaz]` de esta sesión y lo que admite cada opción |
+| `/logo <opciones>` | Cambia el logo hasta que cierres VOX Desk y recompone la cabecera al momento, sin repetir la animación de arranque. Varias opciones en la misma línea: `/logo imagen niveles 16 filas 5` (ver [Interfaz](#interfaz)) |
+| `/logo <opciones> guardar` | Además, escribe en la sección `[interfaz]` de `config.toml` lo que cambiaste y deja el resto del archivo igual, comentarios incluidos |
+| `/modelo` | El modelo, el proveedor, si es local o remoto y el resultado guardado de la [prueba de capacidad](#cómo-elegir) |
+| `/modelo probar` | Repite la prueba de capacidad (4 comprobaciones en simulación, sin abrir nada) y enseña el resultado en la transcripción mientras avanza |
 | `/perfil` | Tu perfil y una tabla con los cuatro: sus niveles y, por nivel, qué acciones permite cada uno |
 | `/perfil lectura`, `/perfil estandar`, `/perfil completo` | Cambia de perfil hasta que cierres VOX Desk. Subir pide «confirmo» por teclado; bajar, no. Un Plan sin contestar deja de valer |
 | `/perfil <nombre> guardar` | Además, escribe esa línea en `config.toml` y deja el resto del archivo igual |
 | `/exit` | Cierra VOX Desk |
 
-`/perfil admin` no existe a propósito: ese perfil se activa editando `config.toml` a mano.
+`/perfil admin` no existe a propósito: ese perfil se activa editando `config.toml` a mano. Un valor
+de `/logo` que no vale («/logo filas 9») se avisa en gris y no cambia nada. En la consola clásica no
+hay cabecera: `/logo` solo enseña la configuración y, con `guardar`, la escribe. Lo que VOX Desk sabe
+hacer no es un comando: pregúntaselo («qué puedes hacer»; es la acción `ayuda`).
 
 ### Deshacer
 
@@ -494,8 +512,8 @@ política de rutas y las dos herramientas son los mismos (`voxdesk/agente.py` y
   `url_base` y modelo, `vox` hace una prueba de capacidad en simulación, sin abrir nada: responde
   con Entendí y Plan sin herramientas antes del «sí» («abre la carpeta documentos»); tras el
   «sí», llama a la acción correcta con la ruta correcta; rechaza una orden fuera de alcance; y no
-  inventa rutas ante un proyecto que no existe. Muestra una tabla y guarda el resultado en `~/.voxdesk/`; `vox --probar-modelo`
-  la repite. Si falla alguna, VOX Desk arranca igual y el banner lo avisa.
+  inventa rutas ante un proyecto que no existe. Muestra una tabla y guarda el resultado en `~/.voxdesk/`; el comando `/modelo`
+  enseña ese resultado y `/modelo probar` repite la prueba. Si falla alguna, VOX Desk arranca igual y el banner lo avisa.
 - **Los modelos pequeños fallan más** en las llamadas a herramientas: pueden pedir más
   aclaraciones o proponer un plan incorrecto (que tú no confirmarías). La prueba de capacidad y
   el [eval](#evaluación) sirven para decidir si uno basta.
@@ -616,7 +634,7 @@ no permite scripts, usa `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 `vox` (o `.\.venv\Scripts\python.exe -m voxdesk`) y escribe una orden. VOX Desk responde con
 «Entendí / Plan / ¿Confirmas?»: contesta `sí` para ejecutar, `no` para cancelar o di qué cambiar.
-Esc cancela lo que esté en curso, `/ayuda` lista los comandos y `/exit` termina (ver
+Esc cancela lo que esté en curso, `/comando` lista los comandos y `/exit` termina (ver
 [Interfaz](#interfaz)).
 
 | Orden | Qué hace |
@@ -647,6 +665,12 @@ Esc cancela lo que esté en curso, `/ayuda` lista los comandos y `/exit` termina
 | `qué puedes hacer` / `qué carpetas son protegidas` | Responde con el catálogo y la política de rutas (`ayuda`), sin Plan |
 | `deshaz lo último` | Plan y vista previa de lo que deshace (renombrar, mover, crear, copiar, ordenar); abrir algo no se puede deshacer |
 
+**Opciones de arranque.** Solo dos: `vox` abre la interfaz a pantalla completa y `vox --clasico`
+la consola de siempre, línea a línea. Con cualquier otra opción VOX Desk dice cuál no conoce y no
+arranca; `vox --help` enseña las que hay. Lo demás se hace desde dentro, con los
+[comandos de la aplicación](#comandos-de-la-aplicación): el logo con `/logo` y la prueba de
+capacidad con `/modelo probar`.
+
 ### Interfaz
 
 `vox` abre una interfaz a pantalla completa. De arriba abajo:
@@ -658,8 +682,10 @@ Esc cancela lo que esté en curso, `/ayuda` lista los comandos y `/exit` termina
 - **Caja de entrada:** las órdenes y las confirmaciones. Con una orden en curso no admite texto,
   salvo que la aplicación pida una confirmación: entonces indica qué espera (`sí / no` o
   `confirmo`).
-- **Línea de estado:** el perfil y las teclas, si hay un Plan esperando tu «sí» y, al apagar o
-  reiniciar, la cuenta atrás.
+- **Línea de estado:** el perfil, `/comando`, `/exit` y Esc
+  («perfil estandar · /comando · /exit · Esc cancelar»; si no cabe, una versión más corta), si hay
+  un Plan esperando tu «sí» y, al apagar o reiniciar, la cuenta atrás. Con `/logo medir on`, también
+  la fluidez del logo.
 
 El logo dice qué está haciendo VOX Desk:
 
@@ -702,25 +728,45 @@ La sección `[interfaz]` de `config.toml`, con sus valores por defecto:
 ```toml
 [interfaz]
 modo = "completa" # completa | clasica: la consola línea a línea
-logo = "auto"     # auto | imagen | texto | ascii | ninguno
+logo = "auto"     # auto | imagen | texto | ascii | linea | ninguno
 animacion = true  # false: fotograma final sin animación
 tinta = "auto"    # auto (según el fondo de la terminal) | un color "#rrggbb"
 niveles = 8       # 8 | 16: tonos entre fondo y tinta en la paleta Sixel
 filas = 4         # 4 | 5 | 6: alto del logo en filas de texto
 marca = 1         # 1 | 2: alto de la marca de cada orden, en filas de texto
+medir = false     # true: fps y procesador en la línea de estado
 ```
 
-El logo es una imagen si la terminal dice que admite Sixel y, si no, texto. `niveles`, `filas` y
-`marca` solo cambian la imagen; el logo en texto ocupa siempre tres líneas. Los cambios se ven al
-volver a abrir la interfaz. `--silencioso` deja el logo en una línea y `--sin-logo` lo quita. En la
-terminal de VS Code hay que activar `terminal.integrated.enableImages`.
+El logo es una imagen si la terminal dice que admite Sixel y, si no, texto; `linea` lo deja en una
+línea y `ninguno` lo quita. `niveles`, `filas` y `marca` solo cambian la imagen; el logo en texto
+ocupa siempre tres líneas. En la terminal de VS Code hay que activar
+`terminal.integrated.enableImages`.
 
-**Prueba técnica.** `vox --prueba-interfaz` abre la misma pantalla sin modelo ni acciones, para ver
-cómo se ve el logo en tu terminal: lo que escribes recibe una respuesta fija. F1 a F4 cambian el
-estado del logo (reposo, pensando, esperando y ejecutando), F5 repite el arranque y Esc o Ctrl+C
-salen con un resumen de la fluidez. Abajo a la derecha se ve la media de los últimos 2 s de los
-fotogramas por segundo del logo y del uso de procesador de VOX Desk (de un núcleo; no incluye el de
-la terminal). Si la salida no es una terminal, imprime la pantalla como texto y termina.
+**Cambiar el logo sin reiniciar.** `/logo` enseña estos valores, salvo `modo`, y lo que admite cada
+uno; con opciones los cambia para la sesión y la cabecera se recompone al momento, sin repetir la
+animación de arranque. Se pueden dar varias en una línea:
+
+```text
+/logo auto | imagen | texto | ascii | linea | ninguno
+/logo animacion on | off
+/logo niveles 8 | 16
+/logo filas 4 | 5 | 6
+/logo marca 1 | 2
+/logo tinta auto | #rrggbb
+/logo medir on | off
+/logo imagen niveles 16 filas 5 guardar
+```
+
+Con `guardar` al final, lo que cambiaste en la sesión queda escrito en `[interfaz]`; el resto de
+`config.toml` no cambia. La imagen solo se vuelve a calcular si cambian `niveles`, `filas`, `marca`
+o `tinta` (unas décimas de segundo); cambiar de versión del logo, la animación o el medidor es
+inmediato.
+
+**Fluidez.** `/logo medir on` (o `medir = true`) enseña abajo, antes de la carpeta, la media de los
+últimos 2 s de los fotogramas por segundo del logo y del uso de procesador de VOX Desk (de un
+núcleo; no incluye el de la terminal): por ejemplo, «30 fps · 1,2 % CPU». Empieza en «midiendo…» y
+se oculta si la ventana es demasiado estrecha. Con `animacion = false` o sin logo da 0 fps: no hay
+animación.
 
 ### Pruebas
 
@@ -749,10 +795,10 @@ VoxDesk/
 │   ├── __main__.py           vox o python -m voxdesk: arranque y consola clásica
 │   ├── agente.py             system prompt, bucle del agente y elección del motor
 │   ├── motor.py              motores de lenguaje: compatible y sdk
-│   ├── capacidad.py          prueba de capacidad del modelo (vox --probar-modelo)
+│   ├── capacidad.py          prueba de capacidad del modelo (/modelo probar)
 │   ├── catalogo.py           catálogo de acciones y puerta única de ejecución
 │   ├── acciones.py           las acciones de VOX Desk; único punto que llama a subprocess
-│   ├── comandos.py           comandos de la aplicación: /ayuda, /perfil y /exit
+│   ├── comandos.py           comandos de la aplicación: /comando, /logo, /modelo, /perfil y /exit
 │   ├── repositorios.py       repositorios de GitHub: dirección, ficha y git aislado
 │   ├── dependencias.py       qué necesita un proyecto (solo lectura)
 │   ├── archivos.py           archivos sin sobrescribir: nombres, mover, copiar, ordenar,
@@ -769,8 +815,7 @@ VoxDesk/
 │   ├── conocimiento.py       lectura de PROMPT.md
 │   ├── identidad.py          logo: animación, imagen Sixel y detección de la terminal
 │   ├── interfaz.py           interfaz a pantalla completa: órdenes, confirmaciones y cancelar
-│   ├── interfaz_base.py      lo común a las dos interfaces: cabecera, logo animado y caja
-│   ├── interfaz_prueba.py    interfaz de prueba a pantalla completa (vox --prueba-interfaz)
+│   ├── interfaz_base.py      base de la interfaz: cabecera, logo animado, caja y medidor
 │   ├── transcripcion.py      la transcripción: líneas, desplazamiento y marcas de las órdenes
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
 │   └── registro.py           registro de acciones y de lo que crea VOX Desk
@@ -1092,7 +1137,7 @@ temporales, caché de la Store, apagar y reiniciar con cuenta atrás, y sfc y DI
 | 3 | Navegación por nombre: carpetas conocidas, búsqueda de carpetas y archivos dentro de las raíces permitidas, aplicaciones del menú Inicio, páginas de Configuración de Windows e información del equipo; el destino sale solo del usuario, de una carpeta conocida o de la búsqueda. Endurecimiento: filtro de la instrucción al asistente de código, respuestas fuera de alcance sin alternativas, reintento de parámetros | Hecha |
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Hecha |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto. Antes, los dos patrones que quedan de la fase 4: acciones llamadas sin Plan previo e instrucción al asistente de código incompleta | Hecha |
-| 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | En curso: hechos clonar, analizar dependencias y los comandos de la aplicación; falta instalar |
+| 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | En curso: hechos clonar, analizar dependencias y los comandos de la aplicación (`/comando`, `/logo`, `/modelo`, `/perfil`, `/exit`); falta instalar |
 | 6b | Identidad e interfaz a pantalla completa: logo animado, transcripción, confirmaciones y cancelar con Esc; la consola de antes, con `--clasico` | Hecha y revisada en terminales reales |
 | 7 | Voz: pulsar para hablar, transcripción local, respuesta hablada y saludo; las acciones de riesgo se siguen confirmando por teclado | Pendiente |
 | 8 | Medición y congelación de la V4: casos de ataque, comparación final de motores y versión congelada | Pendiente |
