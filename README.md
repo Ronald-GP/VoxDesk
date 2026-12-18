@@ -243,6 +243,7 @@ Comandos de VOX Desk (no los recibe el modelo):
   /comando                    esta lista
   /logo [opciones] [guardar]  el logo: sin opciones, cómo está y qué admite
   /modelo [probar]            el modelo y su capacidad; probar repite la prueba
+  /niveles                    qué permite cada nivel y dónde acaba tu perfil
   /perfil [nombre] [guardar]  tu perfil y qué permite; con un nombre, lo cambia
   /exit                       sale de VOX Desk
 ```
@@ -255,8 +256,8 @@ Comandos de VOX Desk (no los recibe el modelo):
 | `/logo <opciones> guardar` | Además, escribe en la sección `[interfaz]` de `config.toml` lo que cambiaste y deja el resto del archivo igual, comentarios incluidos |
 | `/modelo` | El modelo, el proveedor, si es local o remoto y el resultado guardado de la [prueba de capacidad](#cómo-elegir) |
 | `/modelo probar` | Repite la prueba de capacidad (4 comprobaciones en simulación, sin abrir nada) y enseña el resultado en la transcripción mientras avanza |
+| `/niveles` | Las acciones por nivel, de 0 a 4, con la confirmación que pide cada uno, los niveles de cada perfil y una marca donde acaba el tuyo |
 | `/perfil` | Un menú con los cuatro perfiles y el tuyo marcado. Si lo siguiente que escribes es `1`, `2` o `3` (o `3 guardar`), cambia a ese perfil; cualquier otra cosa cierra el menú y se atiende como siempre |
-| `/perfil detalle` | Una tabla con los cuatro: sus niveles y, por nivel, qué acciones permite cada uno |
 | `/perfil lectura`, `/perfil estandar`, `/perfil completo` | Lo mismo que `/perfil 1`, `/perfil 2` y `/perfil 3`. Cambia de perfil hasta que cierres VOX Desk. Subir pide «confirmo» por teclado; bajar, no. Un Plan sin contestar deja de valer |
 | `/perfil <nombre> guardar` | Además, escribe esa línea en `config.toml` y deja el resto del archivo igual |
 | `/exit` | Cierra VOX Desk |
@@ -799,7 +800,8 @@ VoxDesk/
 │   ├── capacidad.py          prueba de capacidad del modelo (/modelo probar)
 │   ├── catalogo.py           catálogo de acciones y puerta única de ejecución
 │   ├── acciones.py           las acciones de VOX Desk; único punto que llama a subprocess
-│   ├── comandos.py           comandos de la aplicación: /comando, /logo, /modelo, /perfil y /exit
+│   ├── comandos.py           comandos de la aplicación: /comando, /logo, /modelo, /niveles, /perfil y
+│   │                         /exit
 │   ├── repositorios.py       repositorios de GitHub: dirección, ficha y git aislado
 │   ├── dependencias.py       qué necesita un proyecto (solo lectura)
 │   ├── archivos.py           archivos sin sobrescribir: nombres, mover, copiar, ordenar,

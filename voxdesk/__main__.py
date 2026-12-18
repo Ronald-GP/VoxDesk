@@ -179,7 +179,7 @@ def leer_argumentos(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="vox", allow_abbrev=False, description="VOX Desk en la terminal.",
         epilog="Dentro de VOX Desk, /comando lista los comandos de la aplicación (/logo, /modelo, "
-               "/perfil, /exit).")
+               "/niveles, /perfil, /exit).")
     parser.add_argument("--clasico", action="store_true",
                         help="La consola de siempre, sin pantalla completa.")
     argumentos, desconocidos = parser.parse_known_args(sys.argv[1:] if argv is None else argv)

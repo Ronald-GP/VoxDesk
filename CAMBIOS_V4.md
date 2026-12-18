@@ -1420,8 +1420,16 @@ terminal.
 
 ### Menú corto de /perfil
 
-`/perfil` enseña un menú de cuatro líneas en lugar de la tabla, que pasa a `/perfil detalle` sin
-cambios. La línea siguiente, si es un número del menú (con o sin «guardar»), es ese `/perfil`, con las
-mismas reglas: subir pide «confirmo», bajar no y 4 se rechaza. Cualquier otra cierra el menú y sigue su
-camino: `Comandos.comando_de` decide, en las dos interfaces, si una línea es un comando o una orden para
-el modelo. Una línea vacía no cuenta.
+`/perfil` enseña un menú de cuatro líneas en lugar de la tabla (ver [`/niveles`](#niveles)). La línea
+siguiente, si es un número del menú (con o sin «guardar»), es ese `/perfil`, con las mismas reglas:
+subir pide «confirmo», bajar no y 4 se rechaza. Cualquier otra cierra el menú y sigue su camino:
+`Comandos.comando_de` decide, en las dos interfaces, si una línea es un comando o una orden para el
+modelo. Una línea vacía no cuenta.
+
+### /niveles
+
+La tabla larga que enseñaba `/perfil` es ahora el comando `/niveles`: las acciones del catálogo por
+nivel, de 0 a 4, con la confirmación que pide cada uno, y los niveles de cada perfil. En lugar de repetir
+en cada nivel si el perfil lo permite, una marca dice dónde acaba: «--- Hasta aquí llega tu perfil:
+estandar ---». Se sigue generando del catálogo. `/perfil detalle`, que la enseñó durante un commit,
+responde «Usa /niveles».

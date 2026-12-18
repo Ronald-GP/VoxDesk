@@ -24,9 +24,9 @@ from voxdesk import repositorios
 from voxdesk.acciones import Acciones, AccionRechazada, _git, _version_instalada
 from voxdesk.agente import Agente, construir_system_prompt
 from voxdesk.carpetas import nombrada_en
-from voxdesk.catalogo import PERFILES, Puerta, perfil_para
+from voxdesk.catalogo import NIVELES, PERFILES, Puerta, perfil_para
 from voxdesk.comandos import (ADMIN_A_MANO, DESCONOCIDO, EN_POCAS_PALABRAS, PLAN_DESCARTADO,
-                              Comandos, es_comando)
+                              USA_NIVELES, Comandos, es_comando)
 from voxdesk.config import (DIR_APP, Configuracion, ErrorConfiguracion, con_perfil,
                             guardar_perfil)
 from voxdesk.dependencias import COMANDOS_DE_VERSION, MAXIMO_BYTES, analizar
@@ -791,9 +791,9 @@ def test_comando_desconocido(tmp_path, linea):
     assert todo.acciones.puerta.perfil == "estandar" and todo.acciones.registro.entradas() == []
 
 
-def test_la_tabla_de_perfiles_sale_del_catalogo(tmp_path):
+def test_niveles_sale_del_catalogo(tmp_path):
     todo = _comandos(tmp_path)
-    texto = todo.comandos.ejecutar("/perfil detalle").texto
+    texto = todo.comandos.ejecutar("/niveles").texto
     lineas = texto.splitlines()
     assert lineas[0] == "Tu perfil: estandar (niveles 0 a 2)."
     assert lineas[2:7] == [
@@ -807,14 +807,33 @@ def test_la_tabla_de_perfiles_sale_del_catalogo(tmp_path):
     for accion in todo.acciones.catalogo:
         if accion.id != "deshacer":
             assert f" {accion.id}" in bloques[accion.nivel], accion.id
-    assert "desactivado en tu perfil" in bloques[3] and "tu perfil lo permite" in bloques[2]
+    # Cada nivel, con la confirmación que pide.
+    assert len(bloques) == len(NIVELES)
+    for (nivel, confirmacion), bloque in zip(NIVELES.items(), bloques):
+        assert bloque.startswith(f"{nivel}, {confirmacion}: ")
     assert "Con ningún perfil: borrar archivos o carpetas para siempre" in seguido
     assert max(map(len, lineas)) <= 80
     # Una acción nueva aparece sola.
     de_prueba = todo.acciones.catalogo.obtener("cache_dns")
     todo.acciones.catalogo.registrar(type(de_prueba)("accion_nueva", "x", 1, (),
                                                      de_prueba.preparar))
-    assert "accion_nueva" in todo.comandos.ejecutar("/perfil detalle").texto
+    assert "accion_nueva" in todo.comandos.ejecutar("/niveles").texto
+
+
+@pytest.mark.parametrize("perfil", PERFILES)
+def test_niveles_marca_hasta_donde_llega_el_perfil(tmp_path, perfil):
+    texto = _comandos(tmp_path, perfil=perfil).comandos.ejecutar("/niveles").texto
+    marca = f"\n\n--- Hasta aquí llega tu perfil: {perfil} ---\n\n"
+    assert texto.count("Hasta aquí llega") == texto.count(marca) == 1
+    antes, despues = texto.split(marca)
+    en_orden = [antes.count("\nNivel "), despues.count("\nNivel ") + despues.startswith("Nivel ")]
+    assert en_orden == [PERFILES[perfil] + 1, len(NIVELES) - PERFILES[perfil] - 1]
+
+
+def test_perfil_detalle_ya_no_existe(tmp_path):
+    todo = _comandos(tmp_path)
+    assert todo.comandos.ejecutar("/perfil detalle").texto == USA_NIVELES == "Usa /niveles"
+    assert todo.preguntas == [] and todo.acciones.puerta.perfil == "estandar"
 
 
 MENU = """Tu perfil: estandar
@@ -822,7 +841,7 @@ MENU = """Tu perfil: estandar
   2  estandar   abre, crea, mueve y ordena con tu «sí»  ← actual
   3  completo   además edita, Papelera, mantenimiento e instala
   4  admin      reparación del sistema; solo editando config.toml
-Escribe el número para cambiar (subir pide «confirmo»). /perfil detalle: qué permite cada nivel."""
+Escribe el número para cambiar (subir pide «confirmo»). /niveles: qué permite cada nivel."""
 
 
 def _con_menu(todo, linea):
@@ -900,9 +919,9 @@ def test_otro_comando_tambien_cierra_el_menu(tmp_path):
     todo = _comandos(tmp_path)
     assert "Comandos de VOX Desk" in _con_menu(todo, "/comando").texto
     assert todo.comandos.comando_de("1") is None
-    # La tabla de /perfil detalle no abre el menú.
-    _con_menu(todo, "/perfil detalle")
-    assert todo.comandos.comando_de("1") is None
+    for linea in ("/niveles", "/perfil detalle"):
+        _con_menu(todo, linea)
+        assert todo.comandos.comando_de("1") is None
 
 
 @pytest.mark.parametrize("numero, nombre", [("1", "lectura"), ("2", "estandar"),

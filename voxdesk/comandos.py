@@ -12,10 +12,11 @@ atienden igual la interfaz a pantalla completa y la consola clásica. Cada coman
   /logo solo informa y guarda.
 - /modelo: el modelo, el proveedor, si es local o remoto y la prueba de capacidad guardada.
   /modelo probar la repite (capacidad.probar_modelo) y enseña el resultado mientras avanza.
+- /niveles: las acciones del catálogo por nivel, con la confirmación que pide cada uno, qué niveles
+  tiene cada perfil y hasta dónde llega el actual.
 - /perfil: un menú corto con los cuatro perfiles y el actual marcado. La línea siguiente, si es un
   número del menú (con o sin «guardar»), lo elige; cualquier otra lo cierra y sigue su camino
   (`Comandos.comando_de`).
-- /perfil detalle: la tabla de los cuatro y qué permite cada nivel, generada del catálogo.
 - /perfil <nombre o número>: otro perfil para esta sesión. Subir pide «confirmo» por teclado; bajar,
   no. admin se rechaza: solo se activa editando config.toml a mano.
 - /perfil <nombre> guardar: además, lo escribe en config.toml (`config.guardar_perfil`, que solo
@@ -46,7 +47,7 @@ from .config import (DIR_APP, FILAS_LOGO, FILAS_MARCA, LOGOS, MODOS, NIVELES_LOG
 
 GUARDAR = "guardar"
 PROBAR = "probar"
-DETALLE = "detalle"
+USA_NIVELES = "Usa /niveles"  # lo que era /perfil detalle
 DESCONOCIDO = "Comando desconocido. Escribe /comando"
 ADMIN_A_MANO = "admin se activa editando config.toml a mano."
 PLAN_DESCARTADO = "El Plan que estaba pendiente ya no vale: repite la orden."
@@ -192,12 +193,13 @@ def menu_de_perfiles(actual: str) -> str:
         f"Tu perfil: {actual}",
         *(f"  {numero}  {perfil.ljust(ancho)}   {EN_POCAS_PALABRAS[perfil]}"
           + ("  ← actual" if perfil == actual else "") for numero, perfil in NUMEROS.items()),
-        f"Escribe el número para cambiar (subir pide «{PALABRA_CONFIRMO}»). /perfil {DETALLE}: qué "
-        "permite cada nivel."])
+        f"Escribe el número para cambiar (subir pide «{PALABRA_CONFIRMO}»). /niveles: qué permite "
+        "cada nivel."])
 
 
-def texto_de_perfiles(catalogo: Catalogo, actual: str) -> str:
-    """La tabla de perfiles y, por nivel, sus acciones y si el perfil actual las permite."""
+def texto_de_niveles(catalogo: Catalogo, actual: str) -> str:
+    """/niveles: los niveles de cada perfil y, por nivel, su confirmación y sus acciones, con una
+    marca donde acaba el perfil actual."""
     lineas = [f"Tu perfil: {_con_niveles(actual)}.", "",
               "  Perfil    Niveles  " + "  ".join(f"N{n}" for n in NIVELES)]
     for perfil, maximo in PERFILES.items():
@@ -206,11 +208,12 @@ def texto_de_perfiles(catalogo: Catalogo, actual: str) -> str:
         lineas.append(f"{'>' if perfil == actual else ' '} {perfil:<9} {_niveles(perfil):<8} "
                       f"{permite}{nota}")
     for nivel, confirmacion in NIVELES.items():
-        estado = "tu perfil lo permite" if nivel <= PERFILES[actual] else "desactivado en tu perfil"
-        lineas += ["", *textwrap.wrap(f"Nivel {nivel}, {confirmacion} ({estado}):", ANCHO)]
+        lineas += ["", *textwrap.wrap(f"Nivel {nivel}, {confirmacion}:", ANCHO)]
         ids = [a.id for a in catalogo if a.nivel == nivel and a.id != "deshacer"]
         lineas += textwrap.wrap(", ".join(ids) or "ninguna", ANCHO, initial_indent="  ",
                                 subsequent_indent="  ")
+        if nivel == PERFILES[actual]:
+            lineas += ["", f"--- Hasta aquí llega tu perfil: {actual} ---"]
     lineas += ["", "deshacer tiene el nivel de la acción que deshace.", "",
                *textwrap.wrap(f"Con ningún perfil: {NO_HACE}.", ANCHO), "",
                *textwrap.wrap("Para cambiar: /perfil lectura, /perfil estandar o /perfil completo. "
@@ -291,7 +294,10 @@ class Comandos:
     def _exit(self, argumentos: list[str]) -> Respuesta:
         return Respuesta(salir=True)
 
-    # ------------------------------------------------------------ /perfil
+    # ------------------------------------------------------------ /niveles y /perfil
+
+    def _niveles(self, argumentos: list[str]) -> Respuesta:
+        return Respuesta(texto_de_niveles(self._acciones.catalogo, self._acciones.puerta.perfil))
 
     def _perfil(self, argumentos: list[str]) -> Respuesta:
         puerta = self._acciones.puerta
@@ -299,8 +305,8 @@ class Comandos:
             self._menu = True
             return Respuesta(menu_de_perfiles(puerta.perfil))
         nuevo, *resto = argumentos
-        if nuevo == DETALLE:
-            return Respuesta(texto_de_perfiles(self._acciones.catalogo, puerta.perfil))
+        if nuevo == "detalle":
+            return Respuesta(USA_NIVELES)
         nuevo = NUMEROS.get(nuevo, nuevo)
         if nuevo == PERFIL_A_MANO:
             return Respuesta(ADMIN_A_MANO)
@@ -455,6 +461,8 @@ REGISTRO: tuple[Comando, ...] = (
             Comandos._logo),
     Comando("/modelo", "/modelo [probar]", "el modelo y su capacidad; probar repite la prueba",
             Comandos._modelo),
+    Comando("/niveles", "/niveles", "qué permite cada nivel y dónde acaba tu perfil",
+            Comandos._niveles),
     Comando("/perfil", "/perfil [nombre] [guardar]", "tu perfil y qué permite; con un nombre, lo "
             "cambia", Comandos._perfil),
     Comando("/exit", "/exit", "sale de VOX Desk", Comandos._exit),
