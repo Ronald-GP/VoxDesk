@@ -96,10 +96,19 @@ rutas = []        # por ejemplo ["Familia", "Empresa"]
 # tinta: color del logo como imagen. "auto" usa #1d1d1f si el fondo de la terminal es claro
 # (luminancia relativa mayor que 0,5) y #e6e6e6 si es oscuro o no se sabe; un color "#rrggbb" lo
 # fija.
+#
+# niveles: tonos de la imagen, del fondo a la tinta. Con 16 los bordes son más suaves, y cada
+# fotograma ocupa más.
+#
+# filas: alto de la imagen en filas de texto. Ocupa el doble de columnas, y el texto de la cabecera
+# empieza dos más allá: en la columna 11 con 4, en la 13 con 5 y en la 15 con 6. La cabecera crece
+# a costa de la transcripción. El logo en texto no cambia.
 [interfaz]
 logo = "auto"     # auto | imagen | texto | ascii | ninguno
 animacion = true  # true | false
 tinta = "auto"    # auto | "#rrggbb"
+niveles = 8       # 8 | 16: tonos entre fondo y tinta en la paleta Sixel
+filas = 4         # 4 | 5 | 6: alto del logo en filas de texto
 
 # Motor de lenguaje: el modelo que responde a tus órdenes. Sin esta sección, VOX Desk usa el
 # proveedor sdk (el motor por defecto) y el banner recuerda que puedes configurar otro.

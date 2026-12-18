@@ -38,8 +38,8 @@ from textual.widgets import Input, Static
 
 from . import identidad
 from .config import ConfigInterfaz
-from .identidad import (CELDA, DURACION, ESTADOS, FONDO, FPS, Celda, Color, DatosTerminal, Opciones,
-                        Respuestas)
+from .identidad import (CELDA, DURACION, ESTADOS, FILAS, FONDO, FPS, NIVELES, Celda, Color,
+                        DatosTerminal, Opciones, Respuestas)
 
 TITULO = "VOX Desk  v4"
 AVISO_PRUEBA = "Interfaz de prueba: no ejecuta órdenes"
@@ -90,9 +90,10 @@ def ensamblar(sixel: str) -> bytes:
 
 
 @lru_cache(maxsize=32)
-def cuadros(estado: str, celda: Celda, tinta: Color, fondo: Color) -> tuple[bytes, ...]:
+def cuadros(estado: str, celda: Celda, tinta: Color, fondo: Color, niveles: int = NIVELES,
+            filas: int = FILAS) -> tuple[bytes, ...]:
     """Los fotogramas de un estado, listos para escribir. Los que son idénticos comparten objeto."""
-    sixeles = identidad.fotogramas(estado, celda, tinta, fondo)
+    sixeles = identidad.fotogramas(estado, celda, tinta, fondo, niveles, filas)
     listos = {sixel: ensamblar(sixel) for sixel in set(sixeles)}
     return tuple(listos[sixel] for sixel in sixeles)
 
@@ -365,7 +366,8 @@ class InterfazPrueba(App[None]):
         if self._detectar(identidad.COLUMNAS_MINIMAS) == "imagen":
             for estado in DURACION if self.interfaz.animacion else ("reposo",):
                 self._listos[estado] = cuadros(estado, self.respuestas.celda or CELDA, self.tinta,
-                                               self.respuestas.fondo or FONDO)
+                                               self.respuestas.fondo or FONDO,
+                                               self.interfaz.niveles, self.interfaz.filas)
 
     def _detectar(self, columnas: int) -> str:
         return identidad.detectar_modo(replace(self.terminal, columnas=columnas), self.variables,
@@ -403,8 +405,12 @@ class InterfazPrueba(App[None]):
     # ------------------------------------------------------------ logo
 
     def _colocar_logo(self) -> None:
-        """Ajusta la cabecera al modo actual. El hueco del logo mide siempre lo mismo, para que el
-        texto no se mueva; sin logo, desaparece."""
+        """Ajusta la cabecera al modo actual. [interfaz] filas solo cambia el tamaño de la imagen:
+        con las versiones de texto, el hueco es el de `FILAS`; sin logo, desaparece."""
+        filas = self.interfaz.filas if self.modo == "imagen" else FILAS
+        self.query_one("#cabecera").styles.height = filas
+        self._hueco.styles.height = filas
+        self._hueco.styles.width = identidad.columnas_del_hueco(filas)
         self._hueco.display = self.modo != "ninguno"
         self._cuadro = b""
         if self.modo == "imagen":

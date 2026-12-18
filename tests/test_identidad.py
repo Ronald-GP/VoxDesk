@@ -393,7 +393,8 @@ def test_interfaz_por_defecto():
     nuevo = texto_toml("Ana", ["~"], "code", "asistente")
     for texto in (ejemplo, nuevo):
         seccion = tomllib.loads(texto)["interfaz"]
-        assert seccion == {"logo": "auto", "animacion": True, "tinta": "auto"}
+        assert seccion == {"logo": "auto", "animacion": True, "tinta": "auto", "niveles": 8,
+                           "filas": 4}
         config = desde_datos({"interfaz": seccion})
         assert config.interfaz == ConfigInterfaz() and not config.avisos
 
@@ -402,6 +403,11 @@ def test_interfaz_valores_validos():
     for logo in ("auto", "imagen", "texto", "ascii", "ninguno"):
         config = desde_datos({"interfaz": {"logo": logo, "animacion": False, "tinta": "#A0b1C2"}})
         assert config.interfaz == ConfigInterfaz(logo, False, "#A0b1C2") and not config.avisos
+    for niveles in (8, 16):
+        for filas in (4, 5, 6):
+            config = desde_datos({"interfaz": {"niveles": niveles, "filas": filas}})
+            assert config.interfaz == ConfigInterfaz(niveles=niveles, filas=filas)
+            assert not config.avisos
 
 
 @pytest.mark.parametrize("seccion, aviso", [
@@ -413,6 +419,14 @@ def test_interfaz_valores_validos():
     ({"tinta": "#fff"}, "tinta '#fff' no es válida"),
     ({"tinta": "#ff88001"}, "tinta '#ff88001' no es válida"),
     ({"tinta": 7}, "tinta 7 no es válida"),
+    ({"niveles": 12}, "niveles 12 no es válido (8, 16); se usa 8."),
+    ({"niveles": 0}, "niveles 0 no es válido"),
+    ({"niveles": "16"}, "niveles '16' no es válido"),
+    ({"niveles": 16.0}, "niveles 16.0 no es válido"),
+    ({"filas": 3}, "filas 3 no es válido (4, 5, 6); se usa 4."),
+    ({"filas": 7}, "filas 7 no es válido"),
+    ({"filas": True}, "filas True no es válido"),
+    ({"filas": [5]}, "filas [5] no es válido"),
     ({"brillo": 3}, 'campo desconocido "brillo" en [interfaz]'),
     ("auto", "[interfaz] debe ser una sección"),
 ])

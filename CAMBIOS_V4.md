@@ -1227,3 +1227,36 @@ procesador del proceso, que son estables (un núcleo ocupado: 2 082 millones por
   refrescos por segundo). No se toca porque se vería.
 - Las huellas dependen de cómo dibuja Pillow: si una versión nueva cambia el suavizado, el candado
   fallará aunque el código sea el mismo.
+
+### Nitidez del logo: `niveles` y `filas`
+
+Windows Terminal dibuja el Sixel con una celda fija de 10×20 px y escala la imagen al tamaño real
+de la letra: con letras grandes, el logo de 80×80 px se ve pixelado. Dos opciones nuevas en
+`[interfaz]` permiten comparar; los valores por defecto (8 y 4) dejan los mismos fotogramas, y el
+candado visual no cambia.
+
+| Opción | Detalle |
+| --- | --- |
+| **`niveles`** = 8 o 16 (`identidad.mezclar_paleta`, `rasterizar`) | Tonos de la paleta, del fondo a la tinta. La mezcla y el supermuestreo son los mismos |
+| **`filas`** = 4, 5 o 6 (`identidad.lado_del_logo`, `columnas_del_hueco`) | Alto de la imagen, que sigue siendo cuadrada. Ocupa las columnas 1 a 2·filas y el texto empieza en la 2·filas + 3. La cabecera crece a costa de la transcripción |
+
+- `filas` solo afecta a la imagen. El logo en texto mantiene sus tres líneas y la cabecera de
+  siempre; por eso, si con 5 o 6 filas la ventana baja de 60 columnas y el logo pasa a una línea,
+  el texto de la cabecera vuelve a la columna 11.
+- Un valor que no está en la lista (tampoco `"16"`, `16.0` ni `true`) se cambia por el de por
+  defecto, con un aviso.
+
+Medido como el consumo de antes, en «ejecutando», con una celda de 20×10: cuatro tramos de 11 s en
+dos sesiones, en ciclos de procesador y en tanto por ciento de un núcleo. Siempre a 30 fotogramas
+por segundo.
+
+| | Ciclos | Bytes por fotograma, media de «ejecutando» | Media de todos los estados |
+| --- | --- | --- | --- |
+| 8 niveles, 4 filas | 1,48 % | 1 177 | 1 319 |
+| 16 niveles, 4 filas | 1,55 % | 1 605 | 1 575 |
+| 8 niveles, 6 filas | 1,43 % | 1 673 | 1 934 |
+| 16 niveles, 6 filas | 1,67 % | 2 279 | 2 271 |
+
+Entre tramos iguales hay diferencias de hasta 0,6 puntos: el coste de los 16 niveles no se distingue
+del ruido. Los fotogramas se preparan antes de abrir (0,2 s; con 6 filas, 0,3 s) y después solo se
+escriben.

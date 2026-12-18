@@ -112,6 +112,56 @@ def test_el_texto_de_la_cabecera_empieza_en_la_columna_11(otros, lineas):
     en_interfaz(app, prueba)
 
 
+@pytest.mark.parametrize("filas, columna", [(4, 11), (5, 13), (6, 15)])
+def test_cabecera_segun_las_filas_de_la_imagen(filas, columna):
+    escrito: list[bytes] = []
+    app = crear(CON_SIXEL, interfaz=ConfigInterfaz(animacion=False, niveles=16, filas=filas),
+                escribir=escrito.append)
+
+    async def prueba(piloto):
+        assert [linea.index(inicio) + 1 for linea, inicio in zip(
+            pantalla(app), ("VOX Desk", "modelo-x", "~/proyecto"))] == [columna] * 3
+        assert app.query_one("#logo").region == (0, 0, columna - 1, filas)
+        # La transcripción cede lo que crece la cabecera; la caja y la línea de estado no se mueven.
+        zonas = [app.query_one(f"#{z}").region for z in ("cabecera", "transcripcion", "caja",
+                                                         "estado")]
+        assert [(z.y, z.height) for z in zonas] == [(0, filas), (filas, 26 - filas), (26, 3),
+                                                    (29, 1)]
+        final = fotogramas("reposo", (10, 20), niveles=16, filas=filas)[0]
+        assert set(escrito) == {ensamblar(final)}
+    en_interfaz(app, prueba)
+
+
+@pytest.mark.parametrize("otros", [{}, {"codificacion": "cp1252"},
+                                   {"opciones": Opciones(silencioso=True)},
+                                   {"opciones": Opciones(sin_logo=True)}])
+def test_las_filas_no_cambian_las_versiones_de_texto(otros):
+    vistas = []
+
+    async def prueba(piloto):
+        vistas.append((pantalla(app), app.query_one("#transcripcion").region))
+    for filas in (4, 6):
+        app = crear(interfaz=ConfigInterfaz(animacion=False, niveles=16, filas=filas), **otros)
+        en_interfaz(app, prueba)
+    # Sin la última fila: el contador.
+    assert vistas[0][0][:-1] == vistas[1][0][:-1] and vistas[0][1] == vistas[1][1]
+
+
+def test_al_estrechar_y_ensanchar_la_cabecera_se_ajusta():
+    """Con menos de 60 columnas el logo va en una línea, con la cabecera de siempre."""
+    app = crear(CON_SIXEL, interfaz=ConfigInterfaz(animacion=False, filas=6),
+                escribir=lambda datos: None)
+
+    async def prueba(piloto):
+        for ancho, modo, columna, alto in ((50, "una_linea", 11, 4), (100, "imagen", 15, 6)):
+            await piloto.resize_terminal(ancho, 30)
+            await piloto.pause(0.1)
+            assert app.modo == modo
+            assert pantalla(app)[0].index("VOX Desk") + 1 == columna
+            assert app.query_one("#transcripcion").region.y == alto
+    en_interfaz(app, prueba)
+
+
 # ---------------------------------------------------------------- línea de estado
 
 LARGA = ("perfil estandar · F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · "

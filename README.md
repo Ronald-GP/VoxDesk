@@ -603,7 +603,12 @@ El logo es una imagen si la terminal dice que admite Sixel y, si no, texto. Se c
 logo = "auto"     # auto | imagen | texto | ascii | ninguno
 animacion = true  # false: fotograma final sin animación
 tinta = "auto"    # auto (según el fondo de la terminal) | un color "#rrggbb"
+niveles = 8       # 8 | 16: tonos entre fondo y tinta en la paleta Sixel
+filas = 4         # 4 | 5 | 6: alto del logo en filas de texto
 ```
+
+`niveles` y `filas` solo cambian la imagen; el logo en texto ocupa siempre tres líneas. Los cambios
+se ven al volver a abrir la interfaz.
 
 `--silencioso` deja el logo en una línea y `--sin-logo` lo quita. En la terminal de VS Code hay que
 activar `terminal.integrated.enableImages`. Si la salida no es una terminal, la orden imprime la

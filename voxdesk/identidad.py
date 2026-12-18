@@ -188,9 +188,11 @@ TINTA: Color = (0xE6, 0xE6, 0xE6)
 TINTA_OSCURA: Color = (0x1D, 0x1D, 0x1F)  # sobre un fondo claro
 FONDO: Color = (0x0C, 0x0C, 0x0C)
 CELDA: Celda = (10, 20)
-FILAS = 4  # alto del logo, en filas de texto
-COLUMNAS_LOGO = 10  # hueco del logo: el texto de la cabecera empieza en la columna 11
+# Valores por defecto de [interfaz] filas (alto del logo, en filas de texto) y niveles (tonos del
+# fondo a la tinta).
+FILAS = 4
 NIVELES = 8
+NIVELES_MAXIMOS = 16
 SUPERMUESTREO = 3
 
 
@@ -198,10 +200,16 @@ def pillow_disponible() -> bool:
     return importlib.util.find_spec("PIL") is not None
 
 
-def lado_del_logo(celda: Celda) -> int:
-    """Lado del lienzo en píxeles: `FILAS` filas de alto, salvo con celdas tan estrechas que
+def columnas_del_hueco(filas: int = FILAS) -> int:
+    """Ancho del hueco del logo: las 2·filas columnas que ocupa y 2 de separación. El texto de la
+    cabecera empieza en la siguiente."""
+    return 2 * filas + 2
+
+
+def lado_del_logo(celda: Celda, filas: int = FILAS) -> int:
+    """Lado del lienzo en píxeles: `filas` filas de alto, salvo con celdas tan estrechas que
     taparía el texto de al lado."""
-    return min(FILAS * celda[1], (COLUMNAS_LOGO - 1) * celda[0])
+    return min(filas * celda[1], (columnas_del_hueco(filas) - 1) * celda[0])
 
 
 def luminancia(color: Color) -> float:
@@ -219,16 +227,16 @@ def elegir_tinta(tinta: str, fondo: Color | None) -> Color:
     return TINTA_OSCURA if luminancia(fondo or FONDO) > 0.5 else TINTA
 
 
-def mezclar_paleta(fondo: Color, tinta: Color) -> tuple[Color, ...]:
-    """`NIVELES` colores, del fondo (0) a la tinta (7)."""
-    ultimo = NIVELES - 1
+def mezclar_paleta(fondo: Color, tinta: Color, niveles: int = NIVELES) -> tuple[Color, ...]:
+    """`niveles` colores, del fondo (0) a la tinta (el último)."""
+    ultimo = niveles - 1
     return tuple(tuple(round(f + (t - f) * i / ultimo) for f, t in zip(fondo, tinta))
-                 for i in range(NIVELES))  # type: ignore[misc]
+                 for i in range(niveles))  # type: ignore[misc]
 
 
-def rasterizar(lista: Sequence[Primitiva], lado: int) -> bytes:
-    """El logo en un lienzo de `lado`×`lado` píxeles: un byte por píxel, del 0 (fondo) al 7
-    (tinta). Dibuja al triple de tamaño y reduce, para suavizar los bordes."""
+def rasterizar(lista: Sequence[Primitiva], lado: int, niveles: int = NIVELES) -> bytes:
+    """El logo en un lienzo de `lado`×`lado` píxeles: un byte por píxel, del 0 (fondo) a
+    `niveles` - 1 (tinta). Dibuja al triple de tamaño y reduce, para suavizar los bordes."""
     from PIL import Image, ImageChops, ImageDraw
 
     grande = lado * SUPERMUESTREO
@@ -249,7 +257,7 @@ def rasterizar(lista: Sequence[Primitiva], lado: int) -> bytes:
             dibujo.ellipse([(x - radio) * escala, (y - radio) * escala,
                             (x + radio) * escala, (y + radio) * escala], fill=valor)
         lienzo = ImageChops.lighter(lienzo, capa)
-    ultimo = NIVELES - 1
+    ultimo = niveles - 1
     return (lienzo.reduce(SUPERMUESTREO)
             .point([round(v * ultimo / 255) for v in range(256)]).tobytes())
 
@@ -262,7 +270,7 @@ def _comprimir(columnas: bytes) -> str:
 
 # Por color y fila de la banda: traduce cada píxel al bit que enciende en su columna (o a 0).
 _BITS = [[bytes(1 << fila if v == color else 0 for v in range(256)) for fila in range(6)]
-         for color in range(NIVELES)]
+         for color in range(NIVELES_MAXIMOS)]
 _A_SIXEL = bytes((63 + v) % 256 for v in range(256))
 
 
@@ -289,19 +297,20 @@ def codificar_sixel(indices: bytes, ancho: int, alto: int, paleta: Sequence[Colo
 
 @lru_cache(maxsize=32)
 def fotogramas(estado: str, celda: Celda = CELDA, tinta: Color = TINTA,
-               fondo: Color = FONDO) -> tuple[str, ...]:
+               fondo: Color = FONDO, niveles: int = NIVELES,
+               filas: int = FILAS) -> tuple[str, ...]:
     """Todos los fotogramas de un estado en Sixel, a `FPS` por segundo. Se calculan una sola vez
-    por tamaño de celda y colores: reproducirlos no depende del procesador. El último de
-    «arranque» es la imagen final."""
-    lado = lado_del_logo(celda)
-    paleta = mezclar_paleta(fondo, tinta)
+    por tamaño de celda, colores, niveles y filas: reproducirlos no depende del procesador. El
+    último de «arranque» es la imagen final."""
+    lado = lado_del_logo(celda, filas)
+    paleta = mezclar_paleta(fondo, tinta, niveles)
     total = round(DURACION[estado] * FPS) + (estado == "arranque")
     hechos: dict[tuple[Primitiva, ...], str] = {}
     salida = []
     for i in range(total):
         clave = tuple(primitivas(estado, i / FPS))
         if clave not in hechos:
-            hechos[clave] = codificar_sixel(rasterizar(clave, lado), lado, lado, paleta)
+            hechos[clave] = codificar_sixel(rasterizar(clave, lado, niveles), lado, lado, paleta)
         salida.append(hechos[clave])
     return tuple(salida)
 
