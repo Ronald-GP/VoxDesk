@@ -42,7 +42,7 @@ ESTADOS = ("reposo", "pensando", "esperando", "ejecutando")
 
 # «Ejecutando»: los trazos se atenúan y un pulso con cola los recorre, como un cometa.
 OPACIDAD_BASE = 0.38
-OPACIDADES_COLA = (1.0, 0.6, 0.3)  # de la cabeza al final
+OPACIDADES_COLA = (1.0, 0.75, 0.55)  # de la cabeza al final
 
 
 @dataclass(frozen=True)

@@ -110,11 +110,11 @@ def comprobar_pulso(lista, esperadas) -> None:
 @pytest.mark.parametrize("f, pulso", [
     (0.0, []),
     (0.31, [Segmento(23.98, 33.74, 25.94, 37.23, 5, 1.0),  # u = 0,5 en el brazo izquierdo
-            Segmento(22.02, 30.26, 23.98, 33.74, 5, 0.6),
-            Segmento(20.06, 26.77, 22.02, 30.26, 5, 0.3)]),
+            Segmento(22.02, 30.26, 23.98, 33.74, 5, 0.75),
+            Segmento(20.06, 26.77, 22.02, 30.26, 5, 0.55)]),
     (0.775, [Segmento(43.70, 27.46, 42.09, 30.38, 5, 1.0),  # u = 0,5 en el brazo derecho
-             Segmento(45.30, 24.54, 43.70, 27.46, 5, 0.6),
-             Segmento(46.91, 21.62, 45.30, 24.54, 5, 0.3)]),
+             Segmento(45.30, 24.54, 43.70, 27.46, 5, 0.75),
+             Segmento(46.91, 21.62, 45.30, 24.54, 5, 0.55)]),
     (1.40, []),
     (1.50, []),  # vuelve a empezar
 ])
@@ -150,7 +150,7 @@ def test_ejecutando_los_pulsos_se_solapan_y_se_apagan():
     # u = 0,9 (f = 0,4387): head = 0,9·1,32684 = 1,19416. El primer tramo ya salió; los otros van
     # de 0,97627 a 1 y de 0,86732 a 0,97627, a medio apagar.
     comprobar_pulso(en(IZQUIERDO, 0.43870), [
-        Segmento(31.57, 47.24, 32, 48, 5, 0.49), Segmento(29.61, 43.75, 31.57, 47.24, 5, 0.34)])
+        Segmento(31.57, 47.24, 32, 48, 5, 0.565), Segmento(29.61, 43.75, 31.57, 47.24, 5, 0.465)])
     for i in range(150):
         for p in primitivas("ejecutando", i / 100)[3:]:
             brazo = IZQUIERDO if p.x1 < 33 else DERECHO
