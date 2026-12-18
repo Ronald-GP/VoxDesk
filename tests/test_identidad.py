@@ -394,7 +394,7 @@ def test_interfaz_por_defecto():
     for texto in (ejemplo, nuevo):
         seccion = tomllib.loads(texto)["interfaz"]
         assert seccion == {"logo": "auto", "animacion": True, "tinta": "auto", "niveles": 8,
-                           "filas": 4}
+                           "filas": 4, "marca": 1, "modo": "completa"}
         config = desde_datos({"interfaz": seccion})
         assert config.interfaz == ConfigInterfaz() and not config.avisos
 
@@ -407,6 +407,11 @@ def test_interfaz_valores_validos():
         for filas in (4, 5, 6):
             config = desde_datos({"interfaz": {"niveles": niveles, "filas": filas}})
             assert config.interfaz == ConfigInterfaz(niveles=niveles, filas=filas)
+            assert not config.avisos
+    for marca in (1, 2):
+        for modo in ("completa", "clasica"):
+            config = desde_datos({"interfaz": {"marca": marca, "modo": modo}})
+            assert config.interfaz == ConfigInterfaz(marca=marca, modo=modo)
             assert not config.avisos
 
 
@@ -427,6 +432,10 @@ def test_interfaz_valores_validos():
     ({"filas": 7}, "filas 7 no es válido"),
     ({"filas": True}, "filas True no es válido"),
     ({"filas": [5]}, "filas [5] no es válido"),
+    ({"marca": 3}, "marca 3 no es válido (1, 2); se usa 1."),
+    ({"marca": True}, "marca True no es válido"),
+    ({"modo": "nueva"}, "modo 'nueva' no es válido (completa, clasica); se usa \"completa\"."),
+    ({"modo": ["clasica"]}, "modo ['clasica'] no es válido"),
     ({"brillo": 3}, 'campo desconocido "brillo" en [interfaz]'),
     ("auto", "[interfaz] debe ser una sección"),
 ])

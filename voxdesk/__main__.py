@@ -1,6 +1,8 @@
-"""Consola de VOX Desk V4 (sin voz todavía): python -m voxdesk (o vox).
+"""VOX Desk V4 (sin voz todavía): python -m voxdesk (o vox).
 
-    vox                   arranca la consola
+    vox                   abre la interfaz a pantalla completa (interfaz.py)
+    vox --clasico         la consola de siempre; también con [interfaz] modo = "clasica" o si la
+                          entrada o la salida no son una terminal
     vox --probar-modelo   repite la prueba de capacidad del modelo configurado y termina
     vox --prueba-interfaz interfaz de prueba a pantalla completa: ni modelo ni acciones (fase 6b)
 """
@@ -10,22 +12,23 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from . import __version__
 from .acciones import Acciones
-from .agente import ajustes_del_motor, crear_agente, en_hilo
+from .agente import Eventos, ajustes_del_motor, crear_agente, en_hilo
 from .capacidad import probar_modelo, prueba_automatica, resultado_guardado
-from .config import Configuracion, ErrorConfiguracion, activar, cargar_configuracion
+from .config import (SALIR, Configuracion, ErrorConfiguracion, activar,
+                     cargar_configuracion)
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
-from .registro import (RegistroAcciones, RegistroCreados, archivo_de_creados, carpeta_de_datos,
-                       carpeta_de_registro)
+from .registro import (RegistroAcciones, RegistroCreados, anotar_sin_accion, archivo_de_creados,
+                       carpeta_de_datos, carpeta_de_registro)
 
 DIR_APP = Path(__file__).resolve().parent.parent
-SALIR = {"salir", "exit", "quit", "adios", "adiós"}
 
 
 def preparar_consola() -> None:
@@ -47,17 +50,16 @@ def confirmar_en_consola(mensaje: str) -> str:
         return ""
 
 
-def primera_linea(texto: str) -> str:
-    return next((l.strip() for l in texto.splitlines() if l.strip()), "(sin respuesta)")
-
-
-def crear_acciones(config: Configuracion) -> Acciones:
+def crear_acciones(config: Configuracion,
+                   confirmar: Callable[[str], str] = confirmar_en_consola,
+                   cuenta_atras: Callable[[int, str], bool] | None = None) -> Acciones:
     """Las acciones de la app: raíces, comandos y perfil de config.toml, nada más (sin raíces
     del eval), con el registro en ~/.voxdesk/registro y lo que crea VOX Desk en
-    ~/.voxdesk/creados.jsonl."""
-    return Acciones(confirmar=confirmar_en_consola, config=config,
+    ~/.voxdesk/creados.jsonl. `confirmar` y `cuenta_atras`: las de la consola o las de la
+    interfaz."""
+    return Acciones(confirmar=confirmar, config=config,
                     registro=RegistroAcciones(carpeta_de_registro()),
-                    creados=RegistroCreados(archivo_de_creados()))
+                    creados=RegistroCreados(archivo_de_creados()), cuenta_atras=cuenta_atras)
 
 
 def lineas_del_banner(agente: Any, config: Configuracion,
@@ -65,11 +67,18 @@ def lineas_del_banner(agente: Any, config: Configuracion,
     """Banner: versión (la de pyproject.toml, que la toma de voxdesk.__version__), motor y
     modelo configurados, sin otros nombres de producto ni la clave."""
     local = bool(getattr(agente, "local", False))
-    lineas = [
+    return [
         f"VOX Desk V4 · versión {__version__}",
         f"Backend: {agente.descripcion}",
         f"Modelo: {agente.modelo} · {agente.proveedor} · {'local' if local else 'remoto'}",
+        *avisos_del_banner(local, config, capacidad),
     ]
+
+
+def avisos_del_banner(local: bool, config: Configuracion,
+                      capacidad: dict[str, Any] | None = None) -> list[str]:
+    """Los avisos del banner: los enseñan la consola y la interfaz."""
+    lineas = []
     if not local:
         lineas.append("Aviso: el modelo no está en este equipo. Los nombres y las rutas de archivos "
                       "(de tus órdenes, de tus carpetas conocidas y de los resultados de las acciones) salen "
@@ -109,14 +118,8 @@ async def bucle(config: Configuracion) -> None:
             respuesta = await agente.enviar(orden)
             print(f"\n{respuesta}\n")
 
-            # Cada acción ya quedó en el registro (la puerta de ejecución); una orden sin
-            # acciones queda como "sin acción".
-            if not acciones.tomar_historial() and acciones.registro is not None:
-                acciones.registro.escribir({
-                    "orden": acciones.puerta.orden, "confirmacion": acciones.puerta.confirmacion,
-                    "accion": "sin acción", "parametros": {}, "nivel": None,
-                    "resultado": primera_linea(respuesta), "deshacer": "",
-                })
+            if not acciones.tomar_historial():
+                anotar_sin_accion(acciones, respuesta)
 
     print("Hasta luego.")
 
@@ -126,6 +129,41 @@ def comprobar_motor(config: Configuracion) -> None:
     antes de la prueba de capacidad. Lanza `ErrorMotor`."""
     crear_agente(DIR_APP, Acciones(confirmar=lambda mensaje: False, config=config),
                  system_prompt="")
+
+
+def usar_clasica(config: Configuracion, clasico: bool) -> bool:
+    """La consola de siempre en lugar de la interfaz: si se pide o si no hay una terminal."""
+    return clasico or config.interfaz.modo == "clasica" or not es_interactivo()
+
+
+def abrir_interfaz(config: Configuracion, silencioso: bool, sin_logo: bool) -> None:
+    """La interfaz a pantalla completa, con las mismas acciones y el mismo agente que la consola.
+    Sin el paquete de la interfaz, la consola."""
+    try:
+        from .interfaz import ejecutar
+        from .interfaz_base import DatosInterfaz, abreviar
+    except ModuleNotFoundError as error:
+        print(f"Aviso: falta el paquete {error.name} (reinstala VOX Desk con python -m pip install "
+              "-e .); sigo con la consola clásica.", file=sys.stderr)
+        asyncio.run(bucle(config))
+        return
+    from .identidad import Opciones
+
+    def crear(interfaz: Any) -> tuple[Acciones, Any]:
+        acciones = crear_acciones(config, interfaz.confirmar, interfaz.cuenta_atras)
+        eventos: Eventos = interfaz
+        return acciones, crear_agente(DIR_APP, acciones, eventos=eventos)
+
+    ajustes = ajustes_del_motor(DIR_APP, config)
+    avisos = [f"Aviso de configuración: {aviso}" for aviso in config.avisos]
+    avisos += avisos_del_banner(ajustes.local, config, resultado_guardado(ajustes))
+    datos = DatosInterfaz(ajustes.modelo, config.perfil, ajustes.local,
+                          abreviar(Path.cwd(), Path.home()), tuple(avisos))
+    codigo = ejecutar(crear, datos, config.interfaz, Opciones(silencioso, sin_logo),
+                      carpeta_de_datos())
+    if codigo:
+        sys.exit(codigo)
+    print("Hasta luego.")
 
 
 def probar_interfaz(config: Configuracion, silencioso: bool, sin_logo: bool) -> int:
@@ -153,7 +191,9 @@ def probar_interfaz(config: Configuracion, silencioso: bool, sin_logo: bool) -> 
 
 def leer_argumentos(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="vox", allow_abbrev=False,
-                                     description="VOX Desk en la consola.")
+                                     description="VOX Desk en la terminal.")
+    parser.add_argument("--clasico", action="store_true",
+                        help="La consola de siempre, sin pantalla completa.")
     parser.add_argument("--probar-modelo", action="store_true",
                         help="Repite la prueba de capacidad del modelo configurado (4 "
                              "comprobaciones en simulación) y termina.")
@@ -161,9 +201,9 @@ def leer_argumentos(argv: list[str] | None) -> argparse.Namespace:
                         help="Abre la interfaz de prueba a pantalla completa, sin modelo ni "
                              "acciones, y termina.")
     parser.add_argument("--silencioso", action="store_true",
-                        help="Con --prueba-interfaz: el logo en una línea.")
+                        help="El logo en una línea.")
     parser.add_argument("--sin-logo", action="store_true",
-                        help="Con --prueba-interfaz: sin logo.")
+                        help="Sin logo.")
     argumentos, desconocidos = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
     if desconocidos and argv is not None:
         print(f"Aviso: se ignoran estos argumentos: {' '.join(desconocidos)}")
@@ -187,7 +227,10 @@ def main(argv: list[str] | None = None) -> None:
             return
         # La primera vez con una combinación de proveedor, url_base y modelo.
         prueba_automatica(config)
-        asyncio.run(bucle(config))
+        if usar_clasica(config, argumentos.clasico):
+            asyncio.run(bucle(config))
+        else:
+            abrir_interfaz(config, argumentos.silencioso, argumentos.sin_logo)
     except ErrorConfiguracion as error:
         print(f"Error de configuración: {error}", file=sys.stderr)
         sys.exit(2)

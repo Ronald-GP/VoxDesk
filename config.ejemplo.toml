@@ -81,7 +81,7 @@ nombres = []      # por ejemplo ["medico", "hacienda"]
 extensiones = []  # por ejemplo [".xlsx", ".psd"]
 rutas = []        # por ejemplo ["Familia", "Empresa"]
 
-# Interfaz de prueba a pantalla completa (vox --prueba-interfaz).
+# Interfaz a pantalla completa de vox (y de la prueba técnica, vox --prueba-interfaz).
 #
 # logo:
 #   "auto"     imagen si la terminal dice que admite Sixel; si no, texto
@@ -103,12 +103,21 @@ rutas = []        # por ejemplo ["Familia", "Empresa"]
 # filas: alto de la imagen en filas de texto. Ocupa el doble de columnas, y el texto de la cabecera
 # empieza dos más allá: en la columna 11 con 4, en la 13 con 5 y en la 15 con 6. La cabecera crece
 # a costa de la transcripción. El logo en texto no cambia.
+#
+# marca: alto, en filas, del logo en pequeño que va delante de cada orden tuya. Con 1, la orden
+# empieza en la columna 4; con 2, en la 6 y con una línea en blanco debajo. Donde el logo va en texto,
+# la marca es «V▮» o «V_».
+#
+# modo: "clasica" conserva la consola de siempre (igual que vox --clasico). Si la entrada o la salida
+# no son una terminal, se usa siempre la clásica.
 [interfaz]
 logo = "auto"     # auto | imagen | texto | ascii | ninguno
 animacion = true  # true | false
 tinta = "auto"    # auto | "#rrggbb"
 niveles = 8       # 8 | 16: tonos entre fondo y tinta en la paleta Sixel
 filas = 4         # 4 | 5 | 6: alto del logo en filas de texto
+marca = 1         # 1 | 2: alto, en filas, del logo que marca cada orden
+modo = "completa" # completa | clasica
 
 # Motor de lenguaje: el modelo que responde a tus órdenes. Sin esta sección, VOX Desk usa el
 # proveedor sdk (el motor por defecto) y el banner recuerda que puedes configurar otro.

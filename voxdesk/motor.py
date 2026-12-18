@@ -22,6 +22,7 @@ ningún proveedor, el tamaño del prompt completo (system + herramientas).
 Mensajes en formato neutro (los guarda agente.py):
     {"rol": "usuario", "texto": str}
     {"rol": "asistente", "textos": [str], "llamadas": [Llamada], "nativo": Any}
+        (con "cancelado": True si lo escribió la aplicación porque el usuario canceló el turno)
     {"rol": "herramienta", "id": str, "nombre": str, "texto": str, "es_error": bool}
 
 La clave del proveedor no se guarda en ningún mensaje ni se muestra: los errores que la pudieran
@@ -62,6 +63,7 @@ MAX_INTENTOS = 8
 ESPERA_INICIAL = 2.0  # segundos; se duplica en cada intento si el proveedor no dice cuánto esperar
 ESPERA_TOPE = 30.0  # la espera creciente propia no pasa de aquí: 2, 4, 8, 16, 30, 30, 30 s
 ESPERA_MAXIMA = 120.0  # si el proveedor pide esperar más, no se reintenta
+ESPERA_INTERRUPCION = 5.0  # segundos para que el SDK de agentes cierre un turno cancelado
 ESTADOS_TEMPORALES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
 # Los servidores locales no suelen pedir clave, pero el cliente necesita un texto.
 CLAVE_VACIA = "sin-clave"
@@ -110,6 +112,17 @@ def _aviso_en_consola(texto: str) -> None:
 
 def _ultimo_texto_de_usuario(mensajes: list[dict[str, Any]]) -> str:
     return next((m["texto"] for m in reversed(mensajes) if m.get("rol") == "usuario"), "")
+
+
+def _turnos_cancelados(mensajes: list[dict[str, Any]]) -> list[str]:
+    """Lo que anotó la aplicación en los turnos cancelados justo antes del último del usuario."""
+    notas: list[str] = []
+    for mensaje in reversed(mensajes):
+        if mensaje.get("cancelado"):
+            notas.insert(0, "\n\n".join(mensaje["textos"]))
+        elif mensaje.get("rol") != "usuario":
+            break
+    return notas
 
 
 # ---------------------------------------------------------------------------
@@ -778,6 +791,7 @@ class MotorSDK:
             max_turns=max_pasos,
         )
         self._cliente: Any = None
+        self._a_medias = False  # el SDK tiene un turno sin terminar de leer
 
     def __repr__(self) -> str:
         return f"MotorSDK(modelo={self.modelo!r})"
@@ -796,19 +810,46 @@ class MotorSDK:
             await self._cliente.disconnect()
             self._cliente = None
 
+    async def _descartar_turno(self) -> None:
+        async for _ in self._cliente.receive_response():
+            pass
+        self._a_medias = False
+
+    async def interrumpir(self) -> None:
+        """Tras cancelar `responder`: el SDK hace su propio bucle y seguiría por su cuenta. Detiene
+        el turno y descarta sus mensajes; si no, la respuesta siguiente empezaría por ellos. Si
+        tarda demasiado, `responder` termina de descartarlos antes de la orden siguiente."""
+        if not self._a_medias:
+            return
+        sdk = importar_opcional("claude_agent_sdk")
+        try:
+            async with asyncio.timeout(ESPERA_INTERRUPCION):
+                await self._cliente.interrupt()
+                await self._descartar_turno()
+        except (TimeoutError, sdk.ClaudeSDKError):
+            pass
+
     async def responder(self, system: str, mensajes: list[dict[str, Any]],
                         herramientas: list[dict[str, Any]]) -> RespuestaMotor:
         sdk = importar_opcional("claude_agent_sdk")
-        self._llamadas = []
         textos: list[str] = []
         final: Any = None
+        texto = _ultimo_texto_de_usuario(mensajes)
+        # El SDK lleva su propio historial: lo que pasó en un turno cancelado se le cuenta aquí.
+        for nota in _turnos_cancelados(mensajes):
+            texto += f"\n\n{envolver_datos(nota)}"
         try:
-            await self._cliente.query(_ultimo_texto_de_usuario(mensajes))
+            if self._a_medias:
+                await self._descartar_turno()
+            self._llamadas = []
+            self._a_medias = True
+            await self._cliente.query(texto)
             async for mensaje in self._cliente.receive_response():
                 if isinstance(mensaje, sdk.AssistantMessage):
                     textos += [b.text for b in mensaje.content if isinstance(b, sdk.TextBlock)]
                 elif isinstance(mensaje, sdk.ResultMessage):
                     final = mensaje
+            self._a_medias = False
         except sdk.ClaudeSDKError as error:
             raise ErrorMotor(f"Error del SDK de agentes: {error}") from None
 

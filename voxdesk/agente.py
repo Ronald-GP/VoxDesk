@@ -182,11 +182,36 @@ def espera_respuesta(texto: str | None) -> bool:
 # Bucle del agente (el mismo con cualquier motor)
 # ---------------------------------------------------------------------------
 
+class Eventos:
+    """Avisos de lo que va haciendo el agente, para la interfaz. Aquí no hacen nada. Se llaman
+    desde el bucle de eventos."""
+
+    def pensando(self) -> None:
+        """Justo antes de cada llamada al motor."""
+
+    def ejecutando(self, accion: str) -> None:
+        """Justo antes de ejecutar una herramienta."""
+
+    def listo(self) -> None:
+        """Al devolver la respuesta."""
+
+
+def _accion_de_la_llamada(nombre: str, argumentos: Any) -> str:
+    """La acción que pide una llamada a ejecutar_accion o, si no la dice, la herramienta."""
+    if nombre == "ejecutar_accion" and isinstance(argumentos, dict):
+        accion = argumentos.get("accion", argumentos.get("id"))
+        if isinstance(accion, str):
+            return accion
+    return nombre
+
+
 class Agente:
     """System prompt + motor + acciones. Guarda el historial en el formato neutro de motor.py."""
 
-    def __init__(self, motor: Any, system_prompt: str, acciones: Acciones):
+    def __init__(self, motor: Any, system_prompt: str, acciones: Acciones,
+                 eventos: Eventos | None = None):
         self.motor = motor
+        self._eventos = eventos or Eventos()
         self._system = system_prompt
         self._acciones = acciones
         # Las herramientas de acciones.py (V4: listar_acciones y ejecutar_accion, generadas del
@@ -246,11 +271,13 @@ class Agente:
 
     async def ejecutar_herramienta(self, nombre: str, argumentos: Any) -> Resultado:
         """Ejecuta una llamada del modelo con acciones.py (fuera del bucle de eventos)."""
+        self._eventos.ejecutando(_accion_de_la_llamada(nombre, argumentos))
         return await en_hilo(self._acciones.ejecutar, nombre, argumentos, daemon=False)
 
     async def enviar(self, texto: str) -> str:
         respuesta = await self._enviar(texto)
         self._ultima_respuesta = respuesta
+        self._eventos.listo()
         return respuesta
 
     async def _enviar(self, texto: str) -> str:
@@ -267,6 +294,8 @@ class Agente:
             return SIN_PENDIENTE
         # A1: lo que el usuario confirmó del Plan generado por la aplicación se ejecuta antes de
         # preguntar al modelo, por la misma puerta.
+        for pendiente in getattr(getattr(self._acciones, "puerta", None), "_confirmados", ()):
+            self._eventos.ejecutando(pendiente.accion)
         ejecutar_pendientes = getattr(self._acciones, "ejecutar_pendientes", None)
         hechos = (await en_hilo(ejecutar_pendientes, daemon=False)
                   if ejecutar_pendientes is not None else [])
@@ -278,6 +307,7 @@ class Agente:
         textos: list[str] = []
 
         for _ in range(MAX_PASOS):
+            self._eventos.pensando()
             try:
                 respuesta: RespuestaMotor = await self.motor.responder(
                     self._system, self._mensajes, self._herramientas)
@@ -333,17 +363,18 @@ class AgenteAPI(Agente):
 
     def __init__(self, system_prompt: str, acciones: Acciones, api_key: str | None,
                  modelo: str = MODELO_POR_DEFECTO, esfuerzo: str = ESFUERZO_POR_DEFECTO,
-                 cliente: Any = None):
+                 cliente: Any = None, eventos: Eventos | None = None):
         super().__init__(MotorAPI(api_key, modelo=modelo, esfuerzo=esfuerzo, cliente=cliente),
-                         system_prompt, acciones)
+                         system_prompt, acciones, eventos)
 
 
 class AgenteSDK(Agente):
     """Proveedor sdk con el SDK de agentes y la sesión local del asistente de código."""
 
     def __init__(self, system_prompt: str, acciones: Acciones, dir_app: Path,
-                 modelo: str = MODELO_POR_DEFECTO, esfuerzo: str = ESFUERZO_POR_DEFECTO):
-        super().__init__(None, system_prompt, acciones)
+                 modelo: str = MODELO_POR_DEFECTO, esfuerzo: str = ESFUERZO_POR_DEFECTO,
+                 eventos: Eventos | None = None):
+        super().__init__(None, system_prompt, acciones, eventos)
         self.motor = MotorSDK(system_prompt, self._herramientas, self.ejecutar_herramienta,
                               dir_app=dir_app, modelo=modelo, esfuerzo=esfuerzo,
                               max_pasos=MAX_PASOS)
@@ -423,10 +454,11 @@ def resolver_clave(especificacion: str, entorno: dict[str, str], local: bool = F
     return valor
 
 
-def crear_agente(dir_app: Path, acciones: Acciones,
-                 system_prompt: str | None = None) -> Agente:
+def crear_agente(dir_app: Path, acciones: Acciones, system_prompt: str | None = None,
+                 eventos: Eventos | None = None) -> Agente:
     """El agente con el motor de config.toml. `system_prompt` sustituye al de conocimiento/ (lo
-    usa el eval). Lanza `ErrorMotor` si el motor no se puede crear (clave o paquetes que faltan).
+    usa el eval); `eventos` recibe los avisos de lo que va haciendo. Lanza `ErrorMotor` si el motor
+    no se puede crear (clave o paquetes que faltan).
     """
     entorno = leer_configuracion(dir_app)
     if system_prompt is None:
@@ -445,12 +477,12 @@ def crear_agente(dir_app: Path, acciones: Acciones,
                 tiempo_maximo_respuesta=motor.tiempo_maximo_respuesta,
                 pausa_entre_peticiones=motor.pausa_entre_peticiones,
             ),
-            system_prompt, acciones,
+            system_prompt, acciones, eventos,
         )
 
     clave = entorno.get("ANTHROPIC_API_KEY", "").strip()
     if clave:
         return AgenteAPI(system_prompt, acciones, api_key=clave, modelo=ajustes.modelo,
-                         esfuerzo=ajustes.esfuerzo)
+                         esfuerzo=ajustes.esfuerzo, eventos=eventos)
     return AgenteSDK(system_prompt, acciones, dir_app=dir_app, modelo=ajustes.modelo,
-                     esfuerzo=ajustes.esfuerzo)
+                     esfuerzo=ajustes.esfuerzo, eventos=eventos)

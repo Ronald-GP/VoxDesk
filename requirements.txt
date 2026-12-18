@@ -3,10 +3,10 @@
 # voz se añaden en la fase de voz.
 openai>=3.68
 python-dotenv>=1.0
-# Interfaz a pantalla completa (vox --prueba-interfaz) e imagen del logo. Textual se limita a su
-# versión mayor porque el logo se pinta por su canal de salida, que no es una API pública.
-textual>=8.2,<9
-pillow>=11.0
+# Interfaz a pantalla completa e imagen del logo. Textual va fijada a la versión probada porque el
+# logo se pinta por su canal de salida, que no es una API pública; se amplía al probar otra.
+textual==8.2.8
+pillow>=11
 pytest>=8.0
 # Extra opcional [sdk] de pyproject.toml, solo para el proveedor "sdk" y sus pruebas:
 # pip install -e .[sdk]

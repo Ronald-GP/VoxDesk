@@ -18,8 +18,9 @@ añade: la base no se puede reducir, y cualquier otro campo de la sección se ig
 Perfil admin (fase 5): permite las acciones de nivel 4 (sfc y DISM, con la elevación de Windows).
 Solo se activa escribiendo `perfil = "admin"` a mano en este archivo.
 
-Sección [interfaz] (fase 6b): logo, animacion, tinta, niveles y filas de `vox --prueba-interfaz`
-(ver voxdesk/identidad.py). Un valor que no sirve se cambia por el de por defecto, con un aviso.
+Sección [interfaz] (fase 6b): logo, animacion, tinta, niveles, filas, marca y modo de la
+interfaz a pantalla completa (ver voxdesk/interfaz.py y voxdesk/identidad.py). Un valor que no
+sirve se cambia por el de por defecto, con un aviso.
 
 Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
 Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
@@ -72,11 +73,16 @@ PROFUNDIDAD_BUSQUEDA = 5
 PROFUNDIDAD_MAXIMA = 10
 
 # Sección [interfaz].
-CAMPOS_INTERFAZ = ("logo", "animacion", "tinta", "niveles", "filas")
+CAMPOS_INTERFAZ = ("logo", "animacion", "tinta", "niveles", "filas", "marca", "modo")
 LOGOS = ("auto", "imagen", "texto", "ascii", "ninguno")
 NIVELES_LOGO = (8, 16)
 FILAS_LOGO = (4, 5, 6)
+FILAS_MARCA = (1, 2)
+MODOS = ("completa", "clasica")
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+# Palabras que cierran VOX Desk, en la consola y en la interfaz.
+SALIR = frozenset({"salir", "exit", "quit", "adios", "adiós"})
 
 # Sección [motor].
 PROVEEDORES = ("compatible", "sdk")
@@ -115,6 +121,8 @@ class ConfigInterfaz:
     tinta: str = "auto"  # "auto" (según el fondo de la terminal) o "#rrggbb"
     niveles: int = 8  # uno de NIVELES_LOGO: tonos de la imagen, del fondo a la tinta
     filas: int = 4  # uno de FILAS_LOGO: alto de la imagen, en filas de texto
+    marca: int = 1  # uno de FILAS_MARCA: alto del logo que marca cada orden
+    modo: str = "completa"  # uno de MODOS: pantalla completa o la consola clásica
 
 
 @dataclass(frozen=True)
@@ -313,14 +321,20 @@ def _interfaz(seccion: Any, avisos: list[str]) -> ConfigInterfaz:
                       f'se usa "{defecto.tinta}".')
         tinta = defecto.tinta
     numeros = {}
-    for campo, validos in (("niveles", NIVELES_LOGO), ("filas", FILAS_LOGO)):
+    for campo, validos in (("niveles", NIVELES_LOGO), ("filas", FILAS_LOGO),
+                           ("marca", FILAS_MARCA)):
         valor = seccion.get(campo, getattr(defecto, campo))
         if type(valor) is not int or valor not in validos:  # ni true ni 8.0
             avisos.append(f"[interfaz] {campo} {valor!r} no es válido "
                           f"({', '.join(map(str, validos))}); se usa {getattr(defecto, campo)}.")
             valor = getattr(defecto, campo)
         numeros[campo] = valor
-    return ConfigInterfaz(logo, animacion, tinta, **numeros)
+    modo = seccion.get("modo", defecto.modo)
+    if modo not in MODOS:
+        avisos.append(f'[interfaz] modo {modo!r} no es válido ({", ".join(MODOS)}); se usa '
+                      f'"{defecto.modo}".')
+        modo = defecto.modo
+    return ConfigInterfaz(logo, animacion, tinta, **numeros, modo=modo)
 
 
 def es_url_local(url_base: str) -> bool:
@@ -601,13 +615,15 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "extensiones = []",
         "rutas = []",
         "",
-        "# Interfaz de prueba (vox --prueba-interfaz); config.ejemplo.toml explica cada campo.",
+        "# Interfaz a pantalla completa; config.ejemplo.toml explica cada campo.",
         "[interfaz]",
         'logo = "auto"  # auto | imagen | texto | ascii | ninguno',
         "animacion = true  # false: fotograma final sin animación",
         'tinta = "auto"  # auto | un color "#rrggbb"',
         "niveles = 8  # 8 | 16: tonos entre fondo y tinta en la paleta Sixel",
         "filas = 4  # 4 | 5 | 6: alto del logo en filas de texto",
+        "marca = 1  # 1 | 2: alto, en filas, del logo que marca cada orden",
+        'modo = "completa"  # completa | clasica (la consola de siempre)',
         "",
         *motor,
         "",

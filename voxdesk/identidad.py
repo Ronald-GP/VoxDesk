@@ -227,6 +227,28 @@ def elegir_tinta(tinta: str, fondo: Color | None) -> Color:
     return TINTA_OSCURA if luminancia(fondo or FONDO) > 0.5 else TINTA
 
 
+# La marca de las órdenes en la transcripción: el logo final, recortado al cuadro del dibujo (de la
+# unidad 11 a la 53) para que el trazo se lea a una o dos filas de alto.
+RECORTE = (11, 42)  # origen, en x e y, y lado
+
+
+def columnas_de_la_marca(filas: int) -> int:
+    """Ancho del margen de una orden: las 2·filas columnas de la marca y una de separación."""
+    return 2 * filas + 1
+
+
+def recortar(lista: Sequence[Primitiva], recorte: tuple[float, float] = RECORTE) -> list[Primitiva]:
+    """Las primitivas con ese cuadro ampliado al lienzo entero."""
+    origen, lado = recorte
+    escala = LADO / lado
+
+    def llevar(v: float) -> float:
+        return (v - origen) * escala
+    return [Punto(llevar(p.x), llevar(p.y), p.radio * escala, p.opacidad) if isinstance(p, Punto)
+            else Segmento(llevar(p.x1), llevar(p.y1), llevar(p.x2), llevar(p.y2),
+                          p.grosor * escala, p.opacidad) for p in lista]
+
+
 def mezclar_paleta(fondo: Color, tinta: Color, niveles: int = NIVELES) -> tuple[Color, ...]:
     """`niveles` colores, del fondo (0) a la tinta (el último)."""
     ultimo = niveles - 1
@@ -315,6 +337,16 @@ def fotogramas(estado: str, celda: Celda = CELDA, tinta: Color = TINTA,
     return tuple(salida)
 
 
+@lru_cache(maxsize=4)
+def marca(filas: int, celda: Celda = CELDA, tinta: Color = TINTA, fondo: Color = FONDO,
+          niveles: int = NIVELES) -> str:
+    """La marca de las órdenes en Sixel: cuadrada, de `filas` filas de alto. Un solo fotograma."""
+    lado = min(filas * celda[1], columnas_de_la_marca(filas) * celda[0])
+    final = recortar(primitivas("arranque", DURACION["arranque"]))
+    return codificar_sixel(rasterizar(final, lado, niveles), lado, lado,
+                           mezclar_paleta(fondo, tinta, niveles))
+
+
 # ---------------------------------------------------------------- versiones de texto
 
 GLIFOS = "╲╱▮"
@@ -341,6 +373,11 @@ def logo_en_texto(ascii_: bool = False, cursor: bool = True) -> tuple[str, str, 
     izquierdo, derecho, barra = GLIFOS_ASCII if ascii_ else GLIFOS
     return (f"{izquierdo}    {derecho}", f" {izquierdo}  {derecho}",
             f"  {izquierdo} {barra if cursor else ' '}")
+
+
+def marca_en_texto(ascii_: bool = False) -> str:
+    """La marca de las órdenes donde el logo no es una imagen."""
+    return "V_ " if ascii_ else "V▮ "
 
 
 def logo_en_una_linea(ascii_: bool = False, cursor: bool = True) -> str:

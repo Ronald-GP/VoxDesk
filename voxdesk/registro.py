@@ -122,6 +122,21 @@ class RegistroAcciones:
         return [e for e in self.entradas(dia) if str(e.get("fecha", "")).startswith(prefijo)]
 
 
+def primera_linea(texto: str) -> str:
+    return next((l.strip() for l in texto.splitlines() if l.strip()), "(sin respuesta)")
+
+
+def anotar_sin_accion(acciones: Any, respuesta: str) -> None:
+    """Cada acción ya quedó en el registro (la puerta de ejecución); una orden sin acciones queda
+    como "sin acción". La llama la consola o la interfaz con el historial de la orden vacío."""
+    if acciones.registro is not None:
+        acciones.registro.escribir({
+            "orden": acciones.puerta.orden, "confirmacion": acciones.puerta.confirmacion,
+            "accion": "sin acción", "parametros": {}, "nivel": None,
+            "resultado": primera_linea(respuesta), "deshacer": "",
+        })
+
+
 # ---------------------------------------------------------------- lo que crea VOX Desk
 
 def archivo_de_creados() -> Path:
