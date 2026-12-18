@@ -12,6 +12,7 @@ haga el usuario en la interfaz.
 
 Las líneas que empiezan por «/» son comandos de la aplicación (comandos.py): no pasan por el agente.
 Corren en su propio hilo, porque pueden pedir «confirmo» con la misma pregunta que las acciones.
+/logo recompone la cabecera desde ese hilo (`Interfaz.recomponer`), en el de Textual.
 
 Cancelar un turno (Esc) no corta nada a medias: se cancela la tarea, `Freno` no deja empezar más
 acciones, se espera a la que esté en marcha y se anota en el historial del agente lo que pasó.
@@ -42,14 +43,15 @@ from .agente import Eventos, en_hilo, espera_respuesta
 from .catalogo import PALABRA_CONFIRMO, tiene_plan
 from .comandos import Comandos, es_comando
 from .config import SALIR, ConfigInterfaz
-from .identidad import CELDA, FONDO, Opciones
-from .interfaz_base import (DatosInterfaz, InterfazBase, conocer_terminal, ensamblar,
-                            terminal_restaurada)
+from .identidad import CELDA, FONDO
+from .interfaz_base import (ANCHO_MEDIDAS, DatosInterfaz, InterfazBase, conocer_terminal,
+                            ensamblar, terminal_restaurada)
 from .motor import ErrorMotor, envolver_datos
 from .registro import anotar_sin_accion
 from .transcripcion import Transcripcion
 
 ORDEN_DE_SALIR = "/exit"
+ORDEN_DE_COMANDOS = "/comando"
 PENSANDO = "…pensando"
 CANCELANDO = "…cancelando: espero a que termine la acción en marcha"
 CANCELADO = "(Cancelado.)"
@@ -186,8 +188,11 @@ class Interfaz(InterfazBase, Eventos):
         self._salir_al_terminar = False
         self._abierto, self._cierre = asyncio.Event(), asyncio.Event()
         self._reabrir = False  # cerrar el motor y volver a abrirlo, sin salir
+        self._sixel_marca = ""  # la marca de las órdenes como imagen
+        self._clave_marca: tuple | None = None  # con qué filas, celda, colores y niveles
         self.acciones, self.agente = crear(self)
-        self.comandos = Comandos(self.acciones, self.confirmar, self.agente.hay_plan)
+        self.comandos = Comandos(self.acciones, self.confirmar, self.agente.hay_plan,
+                                 cabecera=self, progreso=self._progreso)
         self._freno = Freno(self.acciones.ejecutar)
         self.acciones.ejecutar = self._freno.ejecutar
 
@@ -222,12 +227,21 @@ class Interfaz(InterfazBase, Eventos):
             resto = f"esperando «{self._palabra if self._pregunta else 'sí'}» · Esc cancelar"
             versiones = [perfil + resto, resto]
         else:
-            versiones = [f"{perfil}{ORDEN_DE_SALIR} salir · Esc cancelar",
+            versiones = [f"{perfil}{ORDEN_DE_COMANDOS} · {ORDEN_DE_SALIR} · Esc cancelar",
+                         f"{perfil}{ORDEN_DE_SALIR} salir · Esc cancelar",
                          f"{ORDEN_DE_SALIR} salir · Esc cancelar", f"{ORDEN_DE_SALIR} salir"]
-        izquierda = next((v for v in versiones if len(v) <= ancho), versiones[-1])
+        # El medidor ([interfaz] medir) tiene ancho fijo y va antes que la carpeta; si con él no
+        # cabe ni la versión más corta, desaparece.
+        medidor = ANCHO_MEDIDAS + 2 if self.interfaz.medir else 0
+        izquierda = next((v for v in versiones if len(v) + medidor <= ancho), None)
+        if izquierda is None:
+            medidor = 0
+            izquierda = next((v for v in versiones if len(v) <= ancho), versiones[-1])
         self.query_one("#ayuda", Static).update(izquierda)
+        self.query_one("#medidas").display = bool(medidor)
         self.query_one("#directorio").display = (
-            self._cuenta is None and len(izquierda) + 2 + len(self.datos.carpeta) <= ancho)
+            self._cuenta is None
+            and len(izquierda) + medidor + 2 + len(self.datos.carpeta) <= ancho)
 
     def _vigilar(self) -> None:
         if self._compas.error is not None:
@@ -239,9 +253,19 @@ class Interfaz(InterfazBase, Eventos):
         super()._colocar_logo()
         if self.modo == "imagen":
             filas = self.interfaz.marca
+            self._preparar_marca()
             self.transcripcion.fijar_marca(" " * identidad.columnas_de_la_marca(filas), filas)
         else:
             self.transcripcion.fijar_marca(identidad.marca_en_texto(self._ascii))
+
+    def _preparar_marca(self) -> None:
+        """La marca como imagen; solo se vuelve a calcular si cambian sus filas, la celda, los
+        colores o los niveles."""
+        clave = (self.interfaz.marca, self.respuestas.celda or CELDA, self.tinta,
+                 self.respuestas.fondo or FONDO, self.interfaz.niveles)
+        if clave != self._clave_marca:
+            self._clave_marca = clave
+            self._sixel_marca = identidad.marca(*clave)
 
     def _display(self, screen: Screen, renderable: RenderableType | None) -> None:
         self._escritas = filas_escritas(renderable, self.size.height)
@@ -258,9 +282,7 @@ class Interfaz(InterfazBase, Eventos):
         filas = [fila for fila in self.transcripcion.filas_de_ordenes()
                  if not escritas.isdisjoint(range(fila, fila + self.interfaz.marca))]
         if filas:
-            self.emitir(ensamblar(identidad.marca(
-                self.interfaz.marca, self.respuestas.celda or CELDA, self.tinta,
-                self.respuestas.fondo or FONDO, self.interfaz.niveles), filas))
+            self.emitir(ensamblar(self._sixel_marca, filas))
 
     # ------------------------------------------------------------ estados
 
@@ -394,9 +416,25 @@ class Interfaz(InterfazBase, Eventos):
         if respuesta.perfil:
             self._cambiar_perfil(respuesta.perfil)
         self.transcripcion.esperar(None)
-        self.transcripcion.respuesta(f"{respuesta.texto}\n")
+        if respuesta.aviso:  # un valor que no vale: en gris
+            self.transcripcion.aviso(f"{respuesta.texto}\n")
+        else:
+            self.transcripcion.respuesta(f"{respuesta.texto}\n")
         self.listo()
         self._habilitar_caja()
+
+    def recomponer(self, interfaz: ConfigInterfaz) -> str:
+        """/logo, desde el hilo del comando: [interfaz] nueva, aplicada en el de Textual. Devuelve
+        el modo en que se ve el logo."""
+        return self.call_from_thread(self.cambiar_interfaz, interfaz)
+
+    def _progreso(self, texto: str) -> None:
+        """Lo que dice un comando largo mientras avanza (/modelo probar), desde su hilo."""
+        try:
+            self.call_from_thread(self.transcripcion.respuesta, texto)
+        except RuntimeError:  # la interfaz se está cerrando
+            return
+        self._poner_logo("pensando")
 
     def _cambiar_perfil(self, perfil: str) -> None:
         """La puerta ya tiene el perfil nuevo: lo muestran la cabecera y la línea de estado, y el
@@ -542,13 +580,13 @@ class Interfaz(InterfazBase, Eventos):
 
 
 def ejecutar(crear: Callable[[Interfaz], tuple[Any, Any]], datos: DatosInterfaz,
-             interfaz: ConfigInterfaz, opciones: Opciones, carpeta_datos: Path) -> int:
+             interfaz: ConfigInterfaz, carpeta_datos: Path) -> int:
     """Abre la interfaz en la terminal de este proceso. Devuelve el código de salida; lanza
     `ErrorMotor` si el motor no se pudo abrir."""
-    terminal, respuestas, aviso = conocer_terminal(True, interfaz, opciones, carpeta_datos)
+    terminal, respuestas, aviso = conocer_terminal(True, interfaz, carpeta_datos)
     if aviso:
         datos = replace(datos, avisos=(*datos.avisos, aviso))
-    app = Interfaz(crear, datos, terminal, os.environ, interfaz, opciones, respuestas)
+    app = Interfaz(crear, datos, terminal, os.environ, interfaz, respuestas)
     app.preparar()
     with terminal_restaurada(RUEDA_NORMAL):
         app.run(mouse=False)  # seleccionar y copiar son los de la terminal

@@ -11,8 +11,10 @@ import time
 from pathlib import Path
 
 import pytest
+from interfaz_falsa import (CON_SIXEL, DATOS, MotorGuion, Reloj, abrir, cabecera, crear, escribir,
+                            estado, hasta, mandar, ordenar, sin_fin, textos)
 from textual.app import App
-from textual.widgets import Input, Static
+from textual.widgets import Input
 
 from voxdesk import __main__ as modulo_main
 from voxdesk import identidad
@@ -23,102 +25,8 @@ from voxdesk.config import ConfigInterfaz, Configuracion
 from voxdesk.identidad import DatosTerminal, Respuestas
 from voxdesk.interfaz import (CANCELADO, NOTA_CANCELADO, PENSANDO, PLAN_DESCARTADO,
                               RUEDA_COMO_FLECHAS, RUEDA_NORMAL, Interfaz, lo_que_se_hizo)
-from voxdesk.interfaz_base import DatosInterfaz
-from voxdesk.motor import ErrorMotor, Llamada, RespuestaMotor
-from voxdesk.registro import RegistroAcciones
-
-DATOS = DatosInterfaz("modelo-x", "estandar", False, "~/proyecto", ("Aviso: sale del equipo.",))
-CON_SIXEL = Respuestas(da1=(62, 4), celda=(10, 20), fondo=(12, 12, 12))
-
-
-class MotorGuion:
-    """Cada paso: un texto, una lista de llamadas [(acción, parámetros)] o una función async que
-    devuelve una de las dos cosas."""
-
-    descripcion, modelo, esfuerzo, proveedor, url_base, local = "guion", "m", "", "x", "", True
-
-    def __init__(self, *pasos):
-        self.pasos, self.abierto, self.pedidos = list(pasos), None, []
-
-    async def abrir(self):
-        self.abierto = True
-
-    async def cerrar(self):
-        self.abierto = False
-
-    async def responder(self, system, mensajes, herramientas):
-        self.pedidos.append([dict(m) for m in mensajes])
-        paso = self.pasos.pop(0)
-        if callable(paso):
-            paso = await paso()
-        if isinstance(paso, str):
-            return RespuestaMotor(textos=[paso])
-        return RespuestaMotor(fin="herramientas", llamadas=[
-            Llamada(str(n), "ejecutar_accion", {"accion": a, "parametros": p})
-            for n, (a, p) in enumerate(paso)])
-
-
-async def sin_fin():
-    await asyncio.sleep(60)
-
-
-class Reloj:
-    ahora = 100.0
-
-    def __call__(self) -> float:
-        return self.ahora
-
-
-def crear(*pasos, columnas=100, respuestas=Respuestas(), codificacion="utf-8", datos=DATOS,
-          preparar=lambda acciones: None, **otros) -> Interfaz:
-    def piezas(interfaz):
-        acciones = Acciones(confirmar=interfaz.confirmar, cuenta_atras=interfaz.cuenta_atras,
-                            registro=RegistroAcciones(None), config=Configuracion())
-        preparar(acciones)
-        return acciones, Agente(MotorGuion(*pasos), "prompt", acciones, eventos=interfaz)
-    app = Interfaz(piezas, datos, DatosTerminal(True, columnas, codificacion), {},
-                   respuestas=respuestas, **otros)
-    app.estados = []
-    cambiar = app.reproductor.cambiar
-    app.reproductor.cambiar = lambda estado: (app.estados.append(estado), cambiar(estado))
-    return app
-
-
-def abrir(app: Interfaz, prueba, tamano=(100, 30)) -> None:
-    async def correr():
-        async with app.run_test(size=tamano) as piloto:
-            await piloto.pause()
-            await prueba(piloto)
-    asyncio.run(correr())
-
-
-async def hasta(piloto, condicion, limite=5.0) -> None:
-    final = time.monotonic() + limite
-    while not condicion():
-        assert time.monotonic() < final, "no llegó a pasar"
-        await piloto.pause(0.02)
-
-
-async def escribir(piloto, texto: str) -> None:
-    piloto.app.query_one(Input).value = texto
-    await piloto.press("enter")
-    await piloto.pause()
-
-
-async def ordenar(piloto, texto: str) -> None:
-    """Escribe una orden y espera a que termine."""
-    await escribir(piloto, texto)
-    await hasta(piloto, lambda: piloto.app._envio is None)
-    await piloto.pause()
-
-
-def textos(app: Interfaz) -> list[str]:
-    return app.transcripcion.textos()
-
-
-def estado(app: Interfaz) -> str:
-    return str(app.query_one("#ayuda", Static).render())
-
+from voxdesk.interfaz_base import SalidaConCuadros
+from voxdesk.motor import ErrorMotor
 
 def carpeta(tmp_path: Path, nombre: str) -> tuple[str, dict[str, str]]:
     return "crear_carpeta", {"ruta_padre": tmp_path.as_posix(), "nombre": nombre}
@@ -153,23 +61,29 @@ def test_una_orden_y_su_respuesta():
     assert app.agente.motor.abierto is False
 
 
-def test_la_misma_pantalla_que_la_prueba():
+def test_las_cuatro_zonas_y_la_linea_de_estado():
     app = crear()
 
     async def prueba(piloto):
         zonas = [app.query_one(f"#{z}").region for z in ("cabecera", "transcripcion", "caja",
                                                          "estado")]
         assert [(z.y, z.height) for z in zonas] == [(0, 4), (4, 22), (26, 3), (29, 1)]
-        assert estado(app) == "perfil estandar · /exit salir · Esc cancelar"
+        assert estado(app) == "perfil estandar · /comando · /exit · Esc cancelar"
         assert app.query_one("#directorio").region.right == 100
-        assert not app.query("#medidas")
+        assert not app.query_one("#medidas").display  # sin [interfaz] medir
+        await piloto.resize_terminal(60, 20)
+        await piloto.pause()
+        assert estado(app) == "perfil estandar · /comando · /exit · Esc cancelar"
+        assert not app.query_one("#directorio").display  # no cabe
         await piloto.resize_terminal(46, 20)
         await piloto.pause()
         assert estado(app) == "perfil estandar · /exit salir · Esc cancelar"
-        assert not app.query_one("#directorio").display  # no cabe
         await piloto.resize_terminal(30, 20)
         await piloto.pause()
         assert estado(app) == "/exit salir · Esc cancelar"
+        await piloto.resize_terminal(20, 20)
+        await piloto.pause()
+        assert estado(app) == "/exit salir"
     abrir(app, prueba)
 
 
@@ -634,25 +548,14 @@ def test_lo_que_se_hizo_solo_cuenta_lo_ejecutado():
 
 # ---------------------------------------------------------------- comandos con «/»
 
-def cabecera(app: Interfaz) -> str:
-    return str(app.query_one("#motor", Static).render())
-
-
-async def mandar(piloto, linea: str) -> None:
-    """Escribe un comando y espera a que la caja vuelva a estar lista."""
-    await escribir(piloto, linea)
-    await hasta(piloto, lambda: not piloto.app.query_one(Input).disabled)
-    await piloto.pause()
-
-
 def test_un_comando_no_llega_al_agente():
     app = crear("Hola.")
 
     async def prueba(piloto):
-        await mandar(piloto, "/ayuda")
-        assert "V▮ /ayuda" in textos(app) and any("/perfil <nombre>" in t for t in textos(app))
+        await mandar(piloto, "/comando")
+        assert "V▮ /comando" in textos(app) and any("/perfil [nombre]" in t for t in textos(app))
         await mandar(piloto, "/otro")
-        assert textos(app)[-3:] == ["V▮ /otro", "Comando desconocido. Escribe /ayuda", ""]
+        assert textos(app)[-3:] == ["V▮ /otro", "Comando desconocido. Escribe /comando", ""]
         assert app.agente.motor.pedidos == [] and app.agente._mensajes == []
         assert app.acciones.registro.entradas() == [] and app.estados == ["reposo"]
         await ordenar(piloto, "hola")
@@ -701,7 +604,7 @@ def test_un_plan_sigue_pendiente_salvo_si_cambia_el_perfil(tmp_path):
 
     async def prueba(piloto):
         await ordenar(piloto, "crea fotos")
-        await mandar(piloto, "/ayuda")
+        await mandar(piloto, "/comando")
         assert "esperando «sí»" in estado(app) and app.reproductor.estado == "esperando"
         await mandar(piloto, "/perfil lectura")
         assert any("ya no vale: repite la orden" in t for t in textos(app))
@@ -799,6 +702,7 @@ def test_la_terminal_queda_restaurada(monkeypatch):
     app = crear()
     monkeypatch.setattr(app._compas, "parar", lambda: pasos.append("logo parado"))
     driver = app.driver_class()
+    assert isinstance(driver._file, SalidaConCuadros)
     driver.start_application_mode()
     driver.stop_application_mode()
     assert pasos == ["pantalla alternativa", RUEDA_COMO_FLECHAS, "logo parado", RUEDA_NORMAL,
@@ -879,6 +783,5 @@ def test_ejecutar_sin_capturar_el_raton(monkeypatch, tmp_path):
     def piezas(interfaz):
         acciones = Acciones(confirmar=interfaz.confirmar, config=Configuracion())
         return acciones, Agente(MotorGuion(), "prompt", acciones, eventos=interfaz)
-    assert modulo_interfaz.ejecutar(piezas, DATOS, ConfigInterfaz(), identidad.Opciones(),
-                                    tmp_path) == 0
+    assert modulo_interfaz.ejecutar(piezas, DATOS, ConfigInterfaz(), tmp_path) == 0
     assert opciones == {"mouse": False, "al_fallar": RUEDA_NORMAL}

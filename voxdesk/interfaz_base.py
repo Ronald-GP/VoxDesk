@@ -1,5 +1,6 @@
-"""Lo que comparten la interfaz de `vox` (interfaz.py) y la de prueba (interfaz_prueba.py), fase 6b:
-la cabecera con el logo, la caja de entrada, la línea de estado y cómo se pintan las imágenes.
+"""La base de la interfaz de `vox` (interfaz.py), fase 6b: la cabecera con el logo, la caja de
+entrada, la línea de estado con su medidor de fluidez y cómo se pintan las imágenes. /logo cambia
+[interfaz] en caliente (`InterfazBase.cambiar_interfaz`).
 
 Cómo se pinta una imagen: Textual no sabe de Sixel, así que la cabecera deja libre el hueco del logo
 y la aplicación escribe ahí los fotogramas, ya preparados en `bytes`. Un hilo propio (`Compas`)
@@ -37,9 +38,16 @@ from textual.widgets import Input, Static
 from . import identidad
 from .config import ConfigInterfaz
 from .identidad import (CELDA, DURACION, FILAS, FONDO, FPS, NIVELES, Celda, Color, DatosTerminal,
-                        Opciones, Respuestas)
+                        Respuestas)
 
 TITULO = "VOX Desk  v4"
+
+# Medidor de la línea de estado ([interfaz] medir o /logo medir on).
+PRIMERA_MEDIDA = 0.5  # segundos que se dejan pasar al abrir antes de medir: el arranque no cuenta
+VENTANA_MEDIDAS = 2.0  # el contador cambia cada tantos segundos, con la media de ese tiempo
+# Ancho fijo, para que la línea de estado no cambie de versión cuando el número gana una cifra.
+ANCHO_MEDIDAS = len("30 fps · 100,0 % CPU")
+MIDIENDO = "midiendo…"
 
 # Si la aplicación cae sin cerrarse bien: fin de la salida sincronizada, ratón, foco y pegado
 # desactivados, teclado normal, pantalla principal y cursor visible.
@@ -74,6 +82,10 @@ def abreviar(carpeta: Path, casa: Path) -> str:
 
 def con_coma(numero: float) -> str:
     return f"{numero:.1f}".replace(".", ",")
+
+
+def texto_de_medidas(fps: float, procesador: float) -> str:
+    return f"{fps:.0f} fps · {con_coma(procesador)} % CPU"
 
 
 def ensamblar(sixel: str, filas: Sequence[int] = (1,)) -> bytes:
@@ -176,14 +188,22 @@ class Compas:
         self._fin = False
         self._hilo: threading.Thread | None = None
 
+    @property
+    def en_marcha(self) -> bool:
+        return self._hilo is not None and self._hilo.is_alive()
+
     def arrancar(self) -> None:
+        """Sin efecto si ya está en marcha; después de `parar`, vuelve a empezar."""
+        if self.en_marcha:
+            return
+        self._fin = False
         self._hilo = threading.Thread(target=self._bucle, name="logo", daemon=True)
         self._hilo.start()
 
     def parar(self) -> None:
         """Al volver, el hilo ya no escribirá nada más."""
         self._fin = True
-        if self._hilo is not None:
+        if self._hilo is not None and self._hilo is not threading.current_thread():
             self._hilo.join()
 
     def _bucle(self) -> None:
@@ -235,8 +255,9 @@ class HuecoLogo(Static):
 
 
 class InterfazBase(App[None]):
-    """La cabecera con el logo, la caja de entrada y la línea de estado. Cada interfaz añade su
-    transcripción y lo que va en su línea de estado."""
+    """La cabecera con el logo, la caja de entrada y la línea de estado con el medidor. La
+    interfaz añade su transcripción, lo que va a la derecha de la línea de estado y qué versión de
+    la línea de estado cabe."""
 
     ENABLE_COMMAND_PALETTE = False
     # Secuencias propias tras abrir la pantalla alternativa y justo antes de dejarla.
@@ -252,19 +273,22 @@ class InterfazBase(App[None]):
     #entrada { width: 1fr; }
     #estado { height: 1; color: ansi_bright_black; }
     #ayuda { width: 1fr; text-wrap: nowrap; }
-    """
+    #medidas { width: %d; margin-left: 2; text-align: right; text-wrap: nowrap; }
+    """ % ANCHO_MEDIDAS
 
     def __init__(self, datos: DatosInterfaz, terminal: DatosTerminal,
                  variables: Mapping[str, str], interfaz: ConfigInterfaz = ConfigInterfaz(),
-                 opciones: Opciones = Opciones(), respuestas: Respuestas = Respuestas(),
+                 respuestas: Respuestas = Respuestas(),
                  reloj: Callable[[], float] = time.perf_counter,
                  escribir: Callable[[bytes], None] | None = None):
         super().__init__()
         self.theme = "ansi-dark"  # los colores y el fondo de la propia terminal
         self.datos, self.terminal, self.variables = datos, terminal, variables
-        self.interfaz, self.opciones, self.respuestas = interfaz, opciones, respuestas
+        self.interfaz, self.respuestas = interfaz, respuestas
         self.tinta = identidad.elegir_tinta(interfaz.tinta, respuestas.fondo)
         self.reproductor = Reproductor(reloj)
+        self.medidor = Medidor(reloj, lambda: self.reproductor.mostrados)
+        self._medicion = None  # el temporizador del medidor, mientras se mide
         self.modo = self._detectar(terminal.columnas)
         self.modos_usados = [self.modo]
         self._ascii = identidad.solo_ascii(terminal.codificacion, interfaz.logo)
@@ -273,6 +297,7 @@ class InterfazBase(App[None]):
         self._candado = threading.RLock()
         self._compas = Compas(self._tic)
         self._listos: dict[str, tuple[bytes, ...]] = {}  # los fotogramas de cada estado
+        self._clave_listos: tuple | None = None  # con qué celda, colores, niveles y filas
         self._cursores = {estado: tuple(identidad.opacidad_del_cursor(estado, i / FPS) > 0.5
                                         for i in range(round(segundos * FPS) + 1))
                           for estado, segundos in DURACION.items()}
@@ -309,7 +334,7 @@ class InterfazBase(App[None]):
         raise NotImplementedError
 
     def componer_derecha(self) -> Widget:
-        """Lo que va a la derecha de la línea de estado."""
+        """Lo que va a la derecha de la línea de estado, tras el medidor."""
         raise NotImplementedError
 
     def compose(self) -> ComposeResult:
@@ -326,14 +351,16 @@ class InterfazBase(App[None]):
             yield Input(id="entrada", compact=True)
         with Horizontal(id="estado"):
             yield Static(id="ayuda", markup=False)
+            yield Static(MIDIENDO, id="medidas", markup=False)
             yield self.componer_derecha()
 
     def on_mount(self) -> None:
         self.query_one("#entrada", Input).focus()
         self._colocar_logo()
         self.al_montar()
-        if self.interfaz.animacion and self.modo != "ninguno":
-            self._compas.arrancar()
+        self._animar()
+        if self.interfaz.medir:  # al abrir, sin contar la preparación
+            self._medicion = self.set_timer(PRIMERA_MEDIDA, self._empezar_a_medir)
 
     def al_montar(self) -> None:
         """Lo que hace cada interfaz al abrir, con el logo ya colocado."""
@@ -360,17 +387,72 @@ class InterfazBase(App[None]):
         raise NotImplementedError
 
     def preparar(self) -> None:
-        """Calcula los fotogramas antes de abrir, para no hacerlo durante la animación. También
-        con la ventana estrecha: puede ensancharse después."""
-        if self._detectar(identidad.COLUMNAS_MINIMAS) == "imagen":
-            for estado in DURACION if self.interfaz.animacion else ("reposo",):
-                self._listos[estado] = cuadros(estado, self.respuestas.celda or CELDA, self.tinta,
-                                               self.respuestas.fondo or FONDO,
-                                               self.interfaz.niveles, self.interfaz.filas)
+        """Calcula los fotogramas de todos los estados antes de abrir, para no hacerlo durante la
+        animación. También con la ventana estrecha: puede ensancharse después. Solo se vuelven a
+        calcular si cambian la celda, los colores, los niveles o las filas."""
+        if self._detectar(identidad.COLUMNAS_MINIMAS) != "imagen":
+            return
+        clave = (self.respuestas.celda or CELDA, self.tinta, self.respuestas.fondo or FONDO,
+                 self.interfaz.niveles, self.interfaz.filas)
+        if clave != self._clave_listos:
+            self._clave_listos = clave
+            self._listos = {estado: cuadros(estado, *clave) for estado in DURACION}
 
     def _detectar(self, columnas: int) -> str:
         return identidad.detectar_modo(replace(self.terminal, columnas=columnas), self.variables,
-                                       self.interfaz.logo, self.opciones, self.respuestas)
+                                       self.interfaz.logo, self.respuestas)
+
+    # ------------------------------------------------------------ [interfaz] en caliente
+
+    def cambiar_interfaz(self, nueva: ConfigInterfaz) -> str:
+        """Aplica [interfaz] nueva durante la sesión y devuelve el modo en que se ve el logo. La
+        cabecera se recompone al momento; la animación sigue donde iba (no vuelve a «arranque»)."""
+        antes = self.interfaz
+        if nueva != antes:
+            with self._candado:
+                self.interfaz = nueva
+                self.tinta = identidad.elegir_tinta(nueva.tinta, self.respuestas.fondo)
+                self._ascii = identidad.solo_ascii(self.terminal.codificacion, nueva.logo)
+                self.query_one("#caja").set_class(self._ascii, "ascii")
+                self.modo = self._detectar(self.size.width)
+                if self.modo not in self.modos_usados:
+                    self.modos_usados.append(self.modo)
+                if not nueva.animacion:
+                    self._cursor = True  # el del fotograma final
+                self._colocar_logo()
+            self._animar()  # fuera del candado: parar espera al hilo del logo
+            if nueva.medir != antes.medir:
+                self.medir(nueva.medir)
+            self.escribir_estado(self.size.width)
+        return self.modo
+
+    def _animar(self) -> None:
+        """El hilo del logo, solo si hay algo que animar."""
+        if self.interfaz.animacion and self.modo != "ninguno":
+            self._compas.arrancar()
+        else:
+            self._compas.parar()
+
+    # ------------------------------------------------------------ medidor
+
+    def medir(self, si: bool) -> None:
+        """Empieza o deja de medir. Cada vez que empieza, la media es desde ese momento."""
+        if self._medicion is not None:
+            self._medicion.stop()
+            self._medicion = None
+        if si:
+            self._empezar_a_medir()
+
+    def _empezar_a_medir(self) -> None:
+        self.medidor = Medidor(self.reproductor.reloj, lambda: self.reproductor.mostrados)
+        self.medidor.medir()  # la primera solo marca el principio
+        self.query_one("#medidas", Static).update(MIDIENDO)
+        self._medicion = self.set_interval(VENTANA_MEDIDAS, self._medir)
+
+    def _medir(self) -> None:
+        medidas = self.medidor.medir()
+        if medidas is not None:  # el ancho es fijo: no hace falta recolocar nada
+            self.query_one("#medidas", Static).update(texto_de_medidas(*medidas), layout=False)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Si la terminal no contestó a tiempo, su respuesta puede llegar ahora como si fueran
@@ -467,14 +549,14 @@ def terminal_restaurada(ademas: str = "") -> Iterator[None]:
             raise
 
 
-def conocer_terminal(interactivo: bool, interfaz: ConfigInterfaz, opciones: Opciones,
+def conocer_terminal(interactivo: bool, interfaz: ConfigInterfaz,
                      carpeta_datos: Path) -> tuple[DatosTerminal, Respuestas, str | None]:
-    """Lo que se sabe de la terminal, lo que contesta (si el logo puede ser una imagen) y el aviso
-    de VS Code, si toca."""
+    """Lo que se sabe de la terminal, lo que contesta (si el logo puede llegar a ser una imagen) y
+    el aviso de VS Code, si toca."""
     terminal = DatosTerminal(tty=interactivo, codificacion=sys.stdout.encoding,
                              columnas=shutil.get_terminal_size().columns,
                              pillow=identidad.pillow_disponible())
-    if not identidad.conviene_consultar(terminal, os.environ, interfaz.logo, opciones):
+    if not identidad.conviene_consultar(terminal, os.environ):
         return terminal, Respuestas(), None
     respuestas = identidad.consultar_terminal()
     return terminal, respuestas, identidad.aviso_vscode(os.environ, interfaz.logo, respuestas,
@@ -482,7 +564,7 @@ def conocer_terminal(interactivo: bool, interfaz: ConfigInterfaz, opciones: Opci
 
 
 def captura_de_texto(app: InterfazBase, espera: float, tamano: tuple[int, int]) -> str:
-    """La pantalla como texto, sin terminal, a los `espera` segundos."""
+    """La pantalla como texto, sin terminal, a los `espera` segundos, con el logo en reposo."""
     lineas: list[str] = []
 
     async def capturar(piloto) -> None:

@@ -1,89 +1,43 @@
-"""Interfaz de prueba (vox --prueba-interfaz, fase 6b) con el modo sin cabeza de Textual: sin
-terminal, sin modelo y sin acciones."""
+"""La cabecera, el logo y la línea de estado de la interfaz de `vox` (interfaz_base.py), contra la
+interfaz real en el modo sin cabeza de Textual: disposición, versiones del logo, la imagen, cuándo
+se escribe cada fotograma (consumo), el reloj de la animación, el medidor de fluidez y la pantalla
+como texto. Sin terminal, sin red y sin modelo: el motor responde con un guion (interfaz_falsa.py).
+
+Hasta el bloque A2 de la fase 6 esto se probaba con la interfaz de prueba (vox --prueba-interfaz),
+que ya no existe; las comprobaciones son las mismas."""
 
 from __future__ import annotations
 
-import asyncio
+import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from interfaz_falsa import CON_SIXEL, Reloj, abrir, crear
 from textual._xterm_parser import XTermParser
 from textual.widgets import Input, Static
 
-from voxdesk import __main__ as modulo_main
-from voxdesk import interfaz_prueba as modulo_interfaz
+from voxdesk import interfaz as modulo_interfaz
+from voxdesk import interfaz_base as modulo_base
 from voxdesk.config import ConfigInterfaz
-from voxdesk.identidad import TINTA_OSCURA, DatosTerminal, Opciones, Respuestas, fotogramas
-from voxdesk.interfaz_prueba import (
-    AVISO_PRUEBA,
-    DatosInterfaz,
-    InterfazPrueba,
-    Compas,
-    Medidor,
-    Reproductor,
-    SalidaConCuadros,
-    abreviar,
-    cuadros,
-    ensamblar,
-    linea_de_estado,
-)
+from voxdesk.identidad import TINTA_OSCURA, Respuestas, fotogramas
+from voxdesk.interfaz_base import (ANCHO_MEDIDAS, MIDIENDO, Compas, Medidor, Reproductor,
+                                   SalidaConCuadros, abreviar, captura_de_texto, cuadros,
+                                   ensamblar, texto_de_medidas)
 
-DATOS = DatosInterfaz("modelo-x", "estandar", False, "~/proyecto", ("Aviso: sale del equipo.",))
 SIN_SIXEL = Respuestas(da1=(62, 22))
-CON_SIXEL = Respuestas(da1=(62, 4), celda=(10, 20), fondo=(12, 12, 12))
 
 
-def crear(respuestas=SIN_SIXEL, columnas=100, codificacion="utf-8", **otros) -> InterfazPrueba:
-    return InterfazPrueba(DATOS, DatosTerminal(True, columnas, codificacion), {},
-                          respuestas=respuestas, **otros)
-
-
-class Reloj:
-    ahora = 100.0
-
-    def __call__(self) -> float:
-        return self.ahora
-
-
-def en_interfaz(app: InterfazPrueba, prueba, tamano=(100, 30)) -> None:
-    async def correr():
-        async with app.run_test(size=tamano) as piloto:
-            await piloto.pause()
-            await prueba(piloto)
-    asyncio.run(correr())
-
-
-def texto(app: InterfazPrueba, id_: str) -> str:
+def texto(app, id_: str) -> str:
     return str(app.query_one(f"#{id_}", Static).render())
 
 
-def pantalla(app: InterfazPrueba) -> list[str]:
+def pantalla(app) -> list[str]:
     return [tira.text.rstrip() for tira in app.screen._compositor.render_strips()]
 
 
-def transcripcion(app: InterfazPrueba) -> list[str]:
-    return [str(s.render()) for s in app.query_one("#transcripcion").query(Static)]
-
-
 # ---------------------------------------------------------------- disposición
-
-def test_las_cuatro_zonas():
-    app = crear()
-
-    async def prueba(piloto):
-        zonas = [app.query_one(f"#{z}").region for z in ("cabecera", "transcripcion", "caja",
-                                                         "estado")]
-        assert [(z.y, z.height) for z in zonas] == [(0, 4), (4, 22), (26, 3), (29, 1)]
-        assert all(z.width == 100 for z in zonas)
-        assert app.query_one("#logo").region == (0, 0, 10, 4)
-        assert texto(app, "titulo") == "VOX Desk  v4"
-        assert texto(app, "motor") == "modelo-x · estandar · remoto"
-        assert texto(app, "carpeta") == "~/proyecto"
-        assert transcripcion(app) == ["Aviso: sale del equipo.", AVISO_PRUEBA]
-        assert isinstance(app.focused, Input)
-    en_interfaz(app, prueba)
-
 
 @pytest.mark.parametrize("otros, lineas", [
     ({}, ["╲    ╱    VOX Desk  v4", " ╲  ╱     modelo-x · estandar · remoto",
@@ -91,14 +45,14 @@ def test_las_cuatro_zonas():
     ({"codificacion": "cp1252"}, ["\\    /    VOX Desk  v4",
                                   " \\  /     modelo-x · estandar · remoto",
                                   "  \\ _     ~/proyecto"]),
-    ({"opciones": Opciones(silencioso=True)}, ["╲╱▮       VOX Desk  v4",
-                                               "          modelo-x · estandar · remoto",
-                                               "          ~/proyecto"]),
+    # logo = "linea": lo que antes hacía --silencioso.
+    ({"interfaz": ConfigInterfaz(logo="linea")}, ["╲╱▮       VOX Desk  v4",
+                                                  "          modelo-x · estandar · remoto",
+                                                  "          ~/proyecto"]),
     # Con la imagen, el hueco vacío: Textual no la conoce.
-    ({"respuestas": CON_SIXEL}, ["          VOX Desk  v4",
-                                 "          modelo-x · estandar · remoto",
-                                 "          ~/proyecto"]),
-    # Sin logo, solo el texto.
+    ({"respuestas": CON_SIXEL, "escribir": lambda datos: None},
+     ["          VOX Desk  v4", "          modelo-x · estandar · remoto", "          ~/proyecto"]),
+    # Sin logo (antes --sin-logo), solo el texto.
     ({"interfaz": ConfigInterfaz(logo="ninguno")}, ["VOX Desk  v4",
                                                     "modelo-x · estandar · remoto", "~/proyecto"]),
 ])
@@ -106,17 +60,17 @@ def test_el_texto_de_la_cabecera_empieza_en_la_columna_11(otros, lineas):
     app = crear(**otros)
 
     async def prueba(piloto):
-        await piloto.press("f1")  # con el cursor encendido
+        app._poner_logo("reposo")  # con el cursor encendido
         await piloto.pause(0.1)
         assert pantalla(app)[:3] == lineas
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 @pytest.mark.parametrize("filas, columna", [(4, 11), (5, 13), (6, 15)])
 def test_cabecera_segun_las_filas_de_la_imagen(filas, columna):
     escrito: list[bytes] = []
-    app = crear(CON_SIXEL, interfaz=ConfigInterfaz(animacion=False, niveles=16, filas=filas),
-                escribir=escrito.append)
+    app = crear(respuestas=CON_SIXEL, escribir=escrito.append,
+                interfaz=ConfigInterfaz(animacion=False, niveles=16, filas=filas))
 
     async def prueba(piloto):
         assert [linea.index(inicio) + 1 for linea, inicio in zip(
@@ -129,27 +83,27 @@ def test_cabecera_segun_las_filas_de_la_imagen(filas, columna):
                                                     (29, 1)]
         final = fotogramas("reposo", (10, 20), niveles=16, filas=filas)[0]
         assert set(escrito) == {ensamblar(final)}
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 @pytest.mark.parametrize("otros", [{}, {"codificacion": "cp1252"},
-                                   {"opciones": Opciones(silencioso=True)},
-                                   {"opciones": Opciones(sin_logo=True)}])
+                                   {"interfaz": ConfigInterfaz(logo="linea")},
+                                   {"interfaz": ConfigInterfaz(logo="ninguno")}])
 def test_las_filas_no_cambian_las_versiones_de_texto(otros):
     vistas = []
 
     async def prueba(piloto):
         vistas.append((pantalla(app), app.query_one("#transcripcion").region))
+    base = otros.pop("interfaz", ConfigInterfaz())
     for filas in (4, 6):
-        app = crear(interfaz=ConfigInterfaz(animacion=False, niveles=16, filas=filas), **otros)
-        en_interfaz(app, prueba)
-    # Sin la última fila: el contador.
-    assert vistas[0][0][:-1] == vistas[1][0][:-1] and vistas[0][1] == vistas[1][1]
+        app = crear(interfaz=replace(base, animacion=False, niveles=16, filas=filas), **otros)
+        abrir(app, prueba)
+    assert vistas[0] == vistas[1]
 
 
 def test_al_estrechar_y_ensanchar_la_cabecera_se_ajusta():
     """Con menos de 60 columnas el logo va en una línea, con la cabecera de siempre."""
-    app = crear(CON_SIXEL, interfaz=ConfigInterfaz(animacion=False, filas=6),
+    app = crear(respuestas=CON_SIXEL, interfaz=ConfigInterfaz(animacion=False, filas=6),
                 escribir=lambda datos: None)
 
     async def prueba(piloto):
@@ -159,82 +113,11 @@ def test_al_estrechar_y_ensanchar_la_cabecera_se_ajusta():
             assert app.modo == modo
             assert pantalla(app)[0].index("VOX Desk") + 1 == columna
             assert app.query_one("#transcripcion").region.y == alto
-    en_interfaz(app, prueba)
-
-
-# ---------------------------------------------------------------- línea de estado
-
-LARGA = ("perfil estandar · F1 reposo · F2 pensando · F3 esperando · F4 ejecutando · "
-         "F5 arranque · Esc salir")
-CORTA = "perfil estandar · F1–F5 estados · Esc salir"
-MINIMA = "F1–F5 · Esc"
-
-
-@pytest.mark.parametrize("ancho, ayuda, contador", [
-    (200, LARGA, True), (120, LARGA, True), (119, CORTA, True), (100, CORTA, True),
-    (65, CORTA, True), (64, MINIMA, True), (33, MINIMA, True), (32, MINIMA, False),
-])
-def test_version_de_la_linea_de_estado(ancho, ayuda, contador):
-    assert linea_de_estado(ancho, "estandar") == (ayuda, contador)
-
-
-def test_la_linea_de_estado_nunca_se_parte():
-    app = crear()
-
-    async def prueba(piloto):
-        for ancho in (140, 120, 119, 100, 70, 64, 40, 33, 25, 12):
-            await piloto.resize_terminal(ancho, 20)
-            app.query_one("#medidas", Static).update("30 fps · 100,0 % CPU")  # lo más ancho
-            await piloto.pause()
-            ayuda, contador = linea_de_estado(ancho, "estandar")
-            *_, caja, estado = pantalla(app)
-            assert caja.startswith("╰") and app.query_one("#estado").region.height == 1
-            assert estado.startswith(ayuda)
-            assert estado.endswith("30 fps · 100,0 % CPU") is contador
-    en_interfaz(app, prueba)
-
-
-def test_escribir_anade_la_orden_y_la_respuesta_de_prueba():
-    app = crear()
-
-    async def prueba(piloto):
-        await piloto.press(*"hola", "enter")
-        await piloto.pause()
-        assert transcripcion(app)[-2:] == ["tú: hola", "VOX: (prueba) recibí: hola"]
-        assert app.query_one(Input).value == ""
-        await piloto.press("enter")  # vacía: nada
-        app.query_one(Input).value = "abre [b]esto[/b]"  # sin interpretar como marcas
-        await piloto.press("enter")
-        await piloto.pause()
-        assert transcripcion(app)[-2] == "tú: abre [b]esto[/b]" and len(transcripcion(app)) == 6
-    en_interfaz(app, prueba)
-
-
-def test_las_teclas_cambian_el_estado_del_logo():
-    app = crear()
-
-    async def prueba(piloto):
-        assert app.reproductor.estado == "arranque"
-        for tecla, estado in (("f2", "pensando"), ("f3", "esperando"), ("f4", "ejecutando"),
-                              ("f1", "reposo"), ("f5", "arranque")):
-            await piloto.press(tecla)
-            assert app.reproductor.estado == estado
-    en_interfaz(app, prueba)
-
-
-@pytest.mark.parametrize("tecla", ["escape", "ctrl+c"])
-def test_salir(tecla):
-    app = crear()
-
-    async def prueba(piloto):
-        await piloto.press(tecla)
-        assert app._exit
-    en_interfaz(app, prueba)
-    assert app.resumen.startswith("Logo: texto · ") and "perdidos" in app.resumen
+    abrir(app, prueba)
 
 
 def test_redimensionar_pasa_a_una_linea_y_vuelve():
-    app = crear(CON_SIXEL, escribir=lambda datos: None)
+    app = crear(respuestas=CON_SIXEL, escribir=lambda datos: None)
 
     async def prueba(piloto):
         assert app.modo == "imagen"
@@ -246,13 +129,13 @@ def test_redimensionar_pasa_a_una_linea_y_vuelve():
         await piloto.pause()
         assert app.modo == "imagen" and texto(app, "logo") == ""
         assert app.query_one("#caja").region.width == 90
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
     assert app.modos_usados == ["imagen", "una_linea"]
 
 
 def test_resto_tardio_no_llega_a_la_caja():
     """La respuesta de la terminal llega con la interfaz abierta: Textual la entrega como teclas."""
-    app = crear(Respuestas())
+    app = crear()
     tardia = "\x1b[6;20;10t\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[?61;4;6c"
 
     async def prueba(piloto):
@@ -263,7 +146,7 @@ def test_resto_tardio_no_llega_a_la_caja():
                 await piloto.pause()
         await piloto.press(*"hola")
         assert app.query_one(Input).value == "hola"
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 # ---------------------------------------------------------------- logo en texto y en imagen
@@ -272,13 +155,13 @@ def test_logo_en_texto_solo_anima_el_cursor():
     app = crear()
 
     async def prueba(piloto):
-        await piloto.press("f1")
+        app._poner_logo("reposo")
         await piloto.pause(0.1)
         assert texto(app, "logo") == "╲    ╱\n ╲  ╱\n  ╲ ▮"
-        await piloto.press("f2")
+        app._poner_logo("pensando")
         await piloto.pause(0.1)
         assert texto(app, "logo") == "╲    ╱\n ╲  ╱\n  ╲  "
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 def test_logo_en_ascii():
@@ -287,47 +170,47 @@ def test_logo_en_ascii():
     async def prueba(piloto):
         assert app.modo == "ascii" and texto(app, "logo").startswith("\\    /\n \\  /")
         assert app.query_one("#caja").has_class("ascii")
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
-def test_sin_logo():
-    app = crear(CON_SIXEL, opciones=Opciones(sin_logo=True))
+def test_sin_logo_ni_hilo_del_logo():
+    app = crear(respuestas=CON_SIXEL, interfaz=ConfigInterfaz(logo="ninguno"))
 
     async def prueba(piloto):
         await piloto.pause(0.1)
         assert not app.query_one("#logo").display and app.reproductor.mostrados == 0
-    en_interfaz(app, prueba)
-    assert app.resumen.startswith("Logo: ninguno · sin animación · ")
+        assert not app._compas.en_marcha  # nada que animar: ni un tic
+    abrir(app, prueba)
 
 
 @pytest.mark.parametrize("logo, esperado", [
     ("auto", "texto"), ("imagen", "imagen"), ("texto", "texto"), ("ascii", "ascii"),
-    ("ninguno", "ninguno"),
+    ("linea", "una_linea"), ("ninguno", "ninguno"),
 ])
 def test_cada_valor_de_logo_da_su_modo(logo, esperado):
     """En una terminal que no anuncia Sixel."""
-    assert crear(interfaz=ConfigInterfaz(logo=logo)).modo == esperado
+    assert crear(respuestas=SIN_SIXEL, interfaz=ConfigInterfaz(logo=logo)).modo == esperado
 
 
-def test_sin_animacion_el_fotograma_final():
+def test_sin_animacion_el_fotograma_final_y_sin_hilo():
     escrito: list[bytes] = []
     quieta = ConfigInterfaz(animacion=False)
-    app = crear(CON_SIXEL, interfaz=quieta, escribir=escrito.append)
+    app = crear(respuestas=CON_SIXEL, interfaz=quieta, escribir=escrito.append)
     final = fotogramas("arranque", (10, 20))[-1]
 
     async def con_imagen(piloto):
-        await piloto.press("f2")  # los estados no mueven nada
+        app._poner_logo("pensando")  # los estados no mueven nada
         await piloto.pause(0.1)
         assert set(escrito) == {ensamblar(final)}
-        assert app.reproductor.mostrados == 0
-    en_interfaz(app, con_imagen)
+        assert app.reproductor.mostrados == 0 and not app._compas.en_marcha
+    abrir(app, con_imagen)
     en_texto = crear(interfaz=quieta)
 
     async def con_texto(piloto):
-        await piloto.press("f2")
+        en_texto._poner_logo("pensando")
         await piloto.pause(0.1)
         assert texto(en_texto, "logo") == "╲    ╱\n ╲  ╱\n  ╲ ▮"
-    en_interfaz(en_texto, con_texto)
+    abrir(en_texto, con_texto)
 
 
 @pytest.mark.parametrize("tinta, fondo, esperada", [
@@ -336,13 +219,13 @@ def test_sin_animacion_el_fotograma_final():
 ])
 def test_tinta_de_la_imagen(tinta, fondo, esperada):
     escrito: list[bytes] = []
-    app = crear(Respuestas((4,), (10, 20), fondo), escribir=escrito.append,
+    app = crear(respuestas=Respuestas((4,), (10, 20), fondo), escribir=escrito.append,
                 interfaz=ConfigInterfaz(animacion=False, tinta=tinta))
 
     async def prueba(piloto):
         imagen = fotogramas("reposo", (10, 20), esperada, fondo or (12, 12, 12))[0]
         assert escrito[-1] == ensamblar(imagen)
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 def test_fotogramas_listos_para_escribir():
@@ -355,13 +238,15 @@ def test_fotogramas_listos_para_escribir():
     assert cuadros(*argumentos) is listos
 
 
+# ---------------------------------------------------------------- consumo: cuándo se escribe
+
 def test_imagen_pintada_y_repetida_solo_si_textual_redibuja_su_hueco():
     escrito: list[bytes] = []
     reloj = Reloj()  # parado: el logo no cambia solo
-    app = crear(CON_SIXEL, escribir=escrito.append, reloj=reloj)
+    app = crear(respuestas=CON_SIXEL, escribir=escrito.append, reloj=reloj)
 
     async def prueba(piloto):
-        await piloto.press("f1")
+        app._poner_logo("reposo")
         reloj.ahora += 1 / 30
         await piloto.pause(0.1)
         assert escrito[-1] == ensamblar(fotogramas("reposo", (10, 20))[0])
@@ -372,7 +257,7 @@ def test_imagen_pintada_y_repetida_solo_si_textual_redibuja_su_hueco():
         app.query_one("#logo").refresh()
         await piloto.pause(0.1)
         assert len(escrito) == antes + 1 and escrito[-1] == escrito[-2]
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
     antes = len(escrito)
     app._hueco.tapado = True
     app.post_display_hook()  # ya cerrada: no se pinta nada en la pantalla principal
@@ -382,11 +267,11 @@ def test_imagen_pintada_y_repetida_solo_si_textual_redibuja_su_hueco():
 def test_un_tic_con_el_mismo_fotograma_no_escribe_nada():
     escrito: list[bytes] = []
     reloj = Reloj()
-    app = crear(CON_SIXEL, escribir=escrito.append, reloj=reloj)
+    app = crear(respuestas=CON_SIXEL, escribir=escrito.append, reloj=reloj)
     encendido, apagado = dict.fromkeys(fotogramas("reposo", (10, 20)))
 
     async def prueba(piloto):
-        await piloto.press("f1")
+        app._poner_logo("reposo")
         await piloto.pause(0.1)
         dibujos = []
         original = app._hueco.render_lines
@@ -403,7 +288,7 @@ def test_un_tic_con_el_mismo_fotograma_no_escribe_nada():
         assert len(escrito) <= 3
         await piloto.pause(0.1)
         assert dibujos == []  # y Textual no redibuja la cabecera
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 def test_en_cada_tic_se_ve_el_mismo_fotograma_que_sin_ahorrar_escrituras():
@@ -411,7 +296,8 @@ def test_en_cada_tic_se_ve_el_mismo_fotograma_que_sin_ahorrar_escrituras():
     el fotograma que toca."""
     pantalla_ = [b""]
     reloj = Reloj()
-    app = crear(CON_SIXEL, escribir=lambda datos: pantalla_.__setitem__(0, datos), reloj=reloj)
+    app = crear(respuestas=CON_SIXEL, escribir=lambda datos: pantalla_.__setitem__(0, datos),
+                reloj=reloj)
     plan = {70: "pensando", 130: "ejecutando", 190: "esperando", 230: "arranque"}
 
     async def prueba(piloto):
@@ -420,14 +306,15 @@ def test_en_cada_tic_se_ve_el_mismo_fotograma_que_sin_ahorrar_escrituras():
         testigo = Reproductor(reloj)
         for i in range(330):
             if i in plan:
-                app.action_estado(plan[i])
+                with app._candado:
+                    app.reproductor.cambiar(plan[i])
                 testigo.cambiar(plan[i])
             app._tic()
             indice = testigo.avanzar()
             assert pantalla_[0] == ensamblar(fotogramas(testigo.estado, (10, 20))[indice])
             reloj.ahora += 1 / 30
         assert testigo.estado == "reposo"
-    en_interfaz(app, prueba)
+    abrir(app, prueba)
 
 
 def test_salida_con_cuadros(monkeypatch):
@@ -444,7 +331,7 @@ def test_salida_con_cuadros(monkeypatch):
     def escribir(descriptor, datos):
         pasos.append((descriptor, datos))
         return min(len(datos), maximo[0])
-    monkeypatch.setattr(modulo_interfaz.os, "write", escribir)
+    monkeypatch.setattr(modulo_base.os, "write", escribir)
     salida = SalidaConCuadros(Archivo())
     salida.write("hola")
     salida.write(b"\x1bPimagen")
@@ -454,25 +341,6 @@ def test_salida_con_cuadros(monkeypatch):
     maximo[0] = 4  # el sistema no lo acepta entero
     salida.write(b"abcdefghij")
     assert pasos == ["volcar", (7, b"abcdefghij"), (7, b"efghij"), (7, b"ij")]
-
-
-def test_el_logo_se_para_antes_de_dejar_la_pantalla_alternativa(monkeypatch):
-    from textual.app import App
-    pasos = []
-
-    class DriverFalso:
-        def __init__(self, *args):
-            self._file = type("F", (), {"fileno": lambda s: 1, "flush": lambda s: None})()
-
-        def stop_application_mode(self):
-            pasos.append("pantalla principal")
-    monkeypatch.setattr(App, "get_driver_class", lambda self: DriverFalso)
-    app = crear()
-    monkeypatch.setattr(app._compas, "parar", lambda: pasos.append("logo parado"))
-    driver = app.driver_class()
-    assert isinstance(driver._file, SalidaConCuadros)
-    driver.stop_application_mode()
-    assert pasos == ["logo parado", "pantalla principal"]
 
 
 # ---------------------------------------------------------------- reproducción y medidas
@@ -515,39 +383,87 @@ def test_el_contador_da_la_media_desde_la_medida_anterior():
     reloj.ahora, mostrados[0], proceso[0] = 104.5, 120, 2.68
     assert medidor.medir() == pytest.approx((22.5, 12))
     assert medidor.procesador_medio() == pytest.approx(100 * 0.68 / 4.5)
+    assert texto_de_medidas(22.5, 12) == "22 fps · 12,0 % CPU"
+    assert len(texto_de_medidas(30, 100)) == ANCHO_MEDIDAS
 
 
-def test_compas_30_veces_por_segundo_y_para():
+def test_compas_30_veces_por_segundo_para_y_vuelve_a_empezar():
     instantes = []
     compas = Compas(lambda: instantes.append(time.perf_counter()))
     compas.arrancar()
+    compas.arrancar()  # ya en marcha: no hay un segundo hilo
     time.sleep(0.5)
     compas.parar()
     total = len(instantes)
     assert 10 <= total <= 17  # 15, con margen para un equipo cargado
     time.sleep(0.08)
-    assert len(instantes) == total and compas.error is None
+    assert len(instantes) == total and compas.error is None and not compas.en_marcha
+    compas.arrancar()  # /logo animacion on: otra vez en marcha
+    time.sleep(0.2)
+    compas.parar()
+    assert len(instantes) > total
 
 
-def test_un_fallo_en_el_hilo_del_logo_no_pasa_en_silencio():
+def test_un_fallo_en_el_hilo_del_logo_no_pasa_en_silencio(monkeypatch):
     def fallar():
         raise ValueError("fallo de prueba")
+    monkeypatch.setattr(modulo_interfaz, "VIGILANCIA", 0.2)
     app = crear()
     app._compas = Compas(fallar)
 
     async def prueba(piloto):
-        await piloto.pause(0.8)  # hasta la primera medida
+        await piloto.pause(0.8)
     with pytest.raises(ValueError, match="fallo de prueba"):
-        en_interfaz(app, prueba)
+        abrir(app, prueba)
 
 
-def test_antes_de_2_segundos_el_contador_no_da_cifras():
-    app = crear()
+# ---------------------------------------------------------------- el medidor en la línea de estado
+
+def test_con_medir_la_linea_de_estado_da_fps_y_procesador(monkeypatch):
+    monkeypatch.setattr(modulo_base, "PRIMERA_MEDIDA", 0.05)
+    monkeypatch.setattr(modulo_base, "VENTANA_MEDIDAS", 0.3)
+    app = crear(interfaz=ConfigInterfaz(medir=True))
 
     async def prueba(piloto):
-        await piloto.pause(0.6)
-        assert texto(app, "medidas") == "midiendo…"
-    en_interfaz(app, prueba)
+        assert app.query_one("#medidas").display and texto(app, "medidas") == MIDIENDO
+        await piloto.pause(0.2)  # ya empezó a medir, sin cifras todavía
+        assert texto(app, "medidas") == MIDIENDO
+        await piloto.pause(0.4)
+        assert re.fullmatch(r"\d+ fps · \d+,\d % CPU", texto(app, "medidas"))
+        assert app.query_one("#medidas").region.right == app.query_one("#directorio").region.x - 2
+    abrir(app, prueba)
+
+
+def test_la_linea_de_estado_nunca_se_parte():
+    app = crear(interfaz=ConfigInterfaz(medir=True))
+
+    async def prueba(piloto):
+        for ancho in (140, 100, 72, 71, 70, 66, 48, 46, 30, 26, 12):
+            await piloto.resize_terminal(ancho, 20)
+            app.query_one("#medidas", Static).update("30 fps · 100,0 % CPU")  # lo más ancho
+            await piloto.pause()
+            *_, caja, estado = pantalla(app)
+            ayuda = texto(app, "ayuda")
+            assert caja.startswith("╰") and app.query_one("#estado").region.height == 1
+            assert estado.startswith(ayuda)
+            con_medidor = app.query_one("#medidas").display
+            assert ("30 fps · 100,0 % CPU" in estado) is con_medidor
+            assert con_medidor is (len(ayuda) + 2 + ANCHO_MEDIDAS <= ancho)
+            if ancho >= 71:  # la versión larga y el medidor
+                assert ayuda == "perfil estandar · /comando · /exit · Esc cancelar"
+    abrir(app, prueba)
+
+
+# ---------------------------------------------------------------- la pantalla como texto
+
+def test_captura_de_texto_de_la_interfaz_real():
+    """Sin terminal, la pantalla como texto: la cabecera, los avisos y la línea de estado."""
+    lineas = captura_de_texto(crear(), 0.1, (100, 24)).splitlines()
+    assert lineas[:3] == ["╲    ╱    VOX Desk  v4", " ╲  ╱     modelo-x · estandar · remoto",
+                          "  ╲ ▮     ~/proyecto"]
+    assert lineas[3:5] == ["", "Aviso: sale del equipo."]  # la cabecera ocupa 4 filas
+    assert lineas[-1].startswith("perfil estandar · /comando · /exit · Esc cancelar")
+    assert lineas[-1].endswith("~/proyecto") and "│>" in lineas[-3]
 
 
 def test_abreviar(tmp_path):
@@ -574,51 +490,12 @@ def test_terminal_restaurada_si_algo_escapa(monkeypatch):
         write = staticmethod(pasos.append)
         flush = staticmethod(lambda: None)
     for nombre in ("modos_de_windows", "modos_de_posix"):
-        monkeypatch.setattr(modulo_interfaz.identidad, nombre, modos)
-    monkeypatch.setattr(modulo_interfaz.sys, "__stdout__", Salida)
-    with modulo_interfaz.terminal_restaurada():
+        monkeypatch.setattr(modulo_base.identidad, nombre, modos)
+    monkeypatch.setattr(modulo_base.sys, "__stdout__", Salida)
+    with modulo_base.terminal_restaurada():
         pass
     assert pasos == ["modos"]
-    with pytest.raises(KeyboardInterrupt), modulo_interfaz.terminal_restaurada():
+    with pytest.raises(KeyboardInterrupt), modulo_base.terminal_restaurada():
         raise KeyboardInterrupt
-    assert pasos[1:] == [modulo_interfaz.RESTAURAR, "modos"]
-    assert "\x1b[?1049l" in modulo_interfaz.RESTAURAR and "\x1b[?25h" in modulo_interfaz.RESTAURAR
-
-
-# ---------------------------------------------------------------- vox --prueba-interfaz
-
-def test_orden_sin_terminal_imprime_la_pantalla(monkeypatch, tmp_path, capsys):
-    """Ni modelo, ni acciones, ni preguntas del primer arranque, ni consultas a la terminal."""
-    def prohibido(*args, **kwargs):
-        raise AssertionError("la interfaz de prueba no usa esto")
-    for nombre in ("crear_agente", "crear_acciones", "comprobar_motor", "preparar_configuracion",
-                   "prueba_automatica", "Acciones"):
-        monkeypatch.setattr(modulo_main, nombre, prohibido)
-    monkeypatch.setattr(modulo_main, "DIR_APP", tmp_path)
-    monkeypatch.setattr(modulo_interfaz.identidad, "consultar_terminal", prohibido)
-    monkeypatch.setattr(modulo_interfaz, "ESPERA_CAPTURA", 0.1)  # sin esperar al contador
-    with pytest.raises(SystemExit) as salida:
-        modulo_main.main(["--prueba-interfaz"])
-    assert salida.value.code == 0
-    pantalla = capsys.readouterr().out
-    assert pantalla.startswith("╲    ╱    VOX Desk  v4\n ╲  ╱     ")
-    assert "estandar · remoto" in pantalla and AVISO_PRUEBA in pantalla
-    # El mismo aviso que el banner, partido en líneas por el ancho de la pantalla.
-    aviso = next(l for l in modulo_main.lineas_del_banner(
-        type("A", (), {"descripcion": "", "modelo": "m", "proveedor": "sdk", "local": False}),
-        modulo_main.Configuracion()) if "no está en este equipo" in l)
-    assert aviso in " ".join(pantalla.split())
-    assert "│>" in pantalla and pantalla.splitlines()[-1].startswith(CORTA)
-
-
-def test_sin_el_paquete_de_la_interfaz_se_explica(monkeypatch, capsys):
-    import builtins
-    real = builtins.__import__
-
-    def sin_textual(nombre, *args, **kwargs):
-        if nombre.endswith("interfaz_prueba"):
-            raise ModuleNotFoundError("No module named 'textual'", name="textual")
-        return real(nombre, *args, **kwargs)
-    monkeypatch.setattr(builtins, "__import__", sin_textual)
-    assert modulo_main.probar_interfaz(modulo_main.Configuracion(), False, False) == 2
-    assert "Falta el paquete textual" in capsys.readouterr().err
+    assert pasos[1:] == [modulo_base.RESTAURAR, "modos"]
+    assert "\x1b[?1049l" in modulo_base.RESTAURAR and "\x1b[?25h" in modulo_base.RESTAURAR

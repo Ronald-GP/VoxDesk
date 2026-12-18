@@ -15,7 +15,6 @@ from voxdesk.config import ConfigInterfaz, desde_datos, texto_toml
 from voxdesk.identidad import (
     CONSULTA,
     DatosTerminal,
-    Opciones,
     Punto,
     Respuestas,
     Segmento,
@@ -183,8 +182,8 @@ CON_SIXEL = Respuestas(da1=(62, 4, 22))
 SIN_SIXEL = Respuestas(da1=(62, 22))
 
 
-def modo(terminal=TERMINAL, variables=None, logo="auto", opciones=Opciones(), respuestas=CON_SIXEL):
-    return detectar_modo(terminal, variables or {}, logo, opciones, respuestas)
+def modo(terminal=TERMINAL, variables=None, logo="auto", respuestas=CON_SIXEL):
+    return detectar_modo(terminal, variables or {}, logo, respuestas)
 
 
 @pytest.mark.parametrize("cambios, esperado", [
@@ -211,28 +210,25 @@ def modo(terminal=TERMINAL, variables=None, logo="auto", opciones=Opciones(), re
     ({"terminal": DatosTerminal(True, 120, "cp1252")}, "imagen"),  # el Sixel es ASCII
     ({"terminal": DatosTerminal(tty=True, columnas=59)}, "una_linea"),
     ({"terminal": DatosTerminal(tty=True, columnas=60)}, "imagen"),
-    ({"opciones": Opciones(silencioso=True)}, "una_linea"),
-    ({"opciones": Opciones(sin_logo=True)}, "ninguno"),
-    ({"opciones": Opciones(silencioso=True, sin_logo=True)}, "ninguno"),
+    # "linea" (antes --silencioso) y "ninguno" (antes --sin-logo) ganan a todo lo demás.
+    ({"logo": "linea"}, "una_linea"),
+    ({"logo": "linea", "terminal": DatosTerminal(tty=False, columnas=120)}, "una_linea"),
+    ({"logo": "ninguno", "terminal": DatosTerminal(tty=True, columnas=40)}, "ninguno"),
 ])
 def test_detectar_modo(cambios, esperado):
     assert modo(**cambios) == esperado
 
 
 @pytest.mark.parametrize("cambios, esperado", [
-    ({}, True),
-    ({"logo": "imagen"}, True),  # para el tamaño de celda y el fondo
+    ({}, True),  # para saber si admite Sixel, el tamaño de celda y el fondo
     ({"terminal": DatosTerminal(tty=True, columnas=40)}, True),  # puede ensancharse después
     ({"terminal": DatosTerminal(tty=False, columnas=120)}, False),
     ({"terminal": DatosTerminal(tty=True, columnas=120, pillow=False)}, False),
     ({"variables": {"NO_COLOR": "1"}}, False),
-    ({"logo": "texto"}, False),
-    ({"opciones": Opciones(silencioso=True)}, False),
-    ({"opciones": Opciones(sin_logo=True)}, False),
 ])
 def test_conviene_consultar(cambios, esperado):
-    datos = {"terminal": TERMINAL, "variables": {}, "logo": "auto", "opciones": Opciones(),
-             **cambios}
+    """Sea cual sea [interfaz] logo: /logo puede pasar a la imagen durante la sesión."""
+    datos = {"terminal": TERMINAL, "variables": {}, **cambios}
     assert conviene_consultar(**datos) is esperado
 
 
@@ -394,13 +390,13 @@ def test_interfaz_por_defecto():
     for texto in (ejemplo, nuevo):
         seccion = tomllib.loads(texto)["interfaz"]
         assert seccion == {"logo": "auto", "animacion": True, "tinta": "auto", "niveles": 8,
-                           "filas": 4, "marca": 1, "modo": "completa"}
+                           "filas": 4, "marca": 1, "medir": False, "modo": "completa"}
         config = desde_datos({"interfaz": seccion})
         assert config.interfaz == ConfigInterfaz() and not config.avisos
 
 
 def test_interfaz_valores_validos():
-    for logo in ("auto", "imagen", "texto", "ascii", "ninguno"):
+    for logo in ("auto", "imagen", "texto", "ascii", "linea", "ninguno"):
         config = desde_datos({"interfaz": {"logo": logo, "animacion": False, "tinta": "#A0b1C2"}})
         assert config.interfaz == ConfigInterfaz(logo, False, "#A0b1C2") and not config.avisos
     for niveles in (8, 16):
@@ -413,6 +409,9 @@ def test_interfaz_valores_validos():
             config = desde_datos({"interfaz": {"marca": marca, "modo": modo}})
             assert config.interfaz == ConfigInterfaz(marca=marca, modo=modo)
             assert not config.avisos
+    for medir in (True, False):
+        config = desde_datos({"interfaz": {"medir": medir}})
+        assert config.interfaz == ConfigInterfaz(medir=medir) and not config.avisos
 
 
 @pytest.mark.parametrize("seccion, aviso", [
@@ -420,6 +419,8 @@ def test_interfaz_valores_validos():
     ({"logo": ["imagen"]}, "logo ['imagen'] no es válido"),
     ({"animacion": "no"}, "animacion debe ser true o false"),
     ({"animacion": 0}, "animacion debe ser true o false"),
+    ({"medir": "on"}, "medir debe ser true o false; se usa false."),
+    ({"medir": 1}, "medir debe ser true o false"),
     ({"tinta": "rojo"}, "tinta 'rojo' no es válida"),
     ({"tinta": "#fff"}, "tinta '#fff' no es válida"),
     ({"tinta": "#ff88001"}, "tinta '#ff88001' no es válida"),

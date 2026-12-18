@@ -7,7 +7,7 @@ a) Geometría y línea de tiempo: `primitivas(estado, t)` da los trazos y puntos
 b) Imagen: `rasterizar` (Pillow), `codificar_sixel` (codificador propio) y `fotogramas`, que
    precalcula todos los de un estado una sola vez.
 c) Detección: `detectar_modo` decide cómo se muestra el logo («imagen», «texto», «ascii»,
-   «una_linea» o «ninguno») con lo que responde la terminal (`consultar`).
+   «una_linea» o «ninguno») con [interfaz] logo y lo que responde la terminal (`consultar`).
 """
 
 from __future__ import annotations
@@ -419,14 +419,6 @@ class DatosTerminal:
 
 
 @dataclass(frozen=True)
-class Opciones:
-    """Opciones de la línea de órdenes."""
-
-    silencioso: bool = False
-    sin_logo: bool = False
-
-
-@dataclass(frozen=True)
 class Respuestas:
     """Lo que contestó la terminal; None es «sin respuesta»."""
 
@@ -439,26 +431,25 @@ def _sin_color(variables: Mapping[str, str]) -> bool:
     return bool(variables.get("NO_COLOR"))
 
 
-def conviene_consultar(terminal: DatosTerminal, variables: Mapping[str, str], logo: str,
-                       opciones: Opciones) -> bool:
-    """Solo se pregunta a la terminal si el logo puede acabar siendo una imagen."""
-    return (terminal.tty and terminal.pillow and not _sin_color(variables)
-            and logo in ("auto", "imagen") and not opciones.silencioso and not opciones.sin_logo)
+def conviene_consultar(terminal: DatosTerminal, variables: Mapping[str, str]) -> bool:
+    """Se pregunta a la terminal si el logo puede llegar a ser una imagen, sea cual sea [interfaz]
+    logo: /logo puede cambiarlo durante la sesión."""
+    return terminal.tty and terminal.pillow and not _sin_color(variables)
 
 
 def detectar_modo(terminal: DatosTerminal, variables: Mapping[str, str], logo: str,
-                  opciones: Opciones, respuestas: Respuestas = Respuestas()) -> str:
+                  respuestas: Respuestas = Respuestas()) -> str:
     """Cómo se muestra el logo: «imagen», «texto», «ascii», «una_linea» o «ninguno».
 
     `logo` es el campo de [interfaz]: "imagen" pide la imagen aunque la terminal no la anuncie;
-    "auto" la exige en DA1 (atributo 4); "texto" y "ascii" no dependen de la terminal. Sin terminal
-    o con NO_COLOR nunca hay imagen."""
-    if opciones.sin_logo or logo == "ninguno":
+    "auto" la exige en DA1 (atributo 4); "texto" y "ascii" no dependen de la terminal; "linea" lo
+    deja en una línea y "ninguno" lo quita. Sin terminal o con NO_COLOR nunca hay imagen."""
+    if logo == "ninguno":
         return "ninguno"
-    if opciones.silencioso or terminal.columnas < COLUMNAS_MINIMAS:
+    if logo == "linea" or terminal.columnas < COLUMNAS_MINIMAS:
         return "una_linea"
     texto = "ascii" if solo_ascii(terminal.codificacion, logo) else "texto"
-    if not conviene_consultar(terminal, variables, logo, opciones):
+    if logo not in ("auto", "imagen") or not conviene_consultar(terminal, variables):
         return texto
     if logo == "imagen" or 4 in (respuestas.da1 or ()):
         return "imagen"

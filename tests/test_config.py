@@ -307,7 +307,7 @@ def test_vox_con_toml_mal_formado_no_muestra_traceback(config_en, monkeypatch, c
 
     monkeypatch.setattr(modulo_main, "bucle", no_debe_arrancar)
     with pytest.raises(SystemExit) as salida:
-        modulo_main.main()
+        modulo_main.main([])
     assert salida.value.code == 2
     error = capsys.readouterr().err
     assert error.startswith("Error de configuración: ")
@@ -324,7 +324,7 @@ def test_vox_muestra_los_avisos_y_arranca(config_en, libre, monkeypatch, capsys)
         recibida.append(config)
 
     monkeypatch.setattr(modulo_main, "bucle", bucle)
-    modulo_main.main()
+    modulo_main.main([])
     assert recibida and recibida[0].raices == (libre,)
     assert configuracion_activa() is recibida[0]
     salida = capsys.readouterr().out
@@ -531,7 +531,7 @@ def test_vox_con_entrada_redirigida_no_pregunta_ni_escribe(config_en, monkeypatc
         recibida.append(config)
 
     monkeypatch.setattr(modulo_main, "bucle", bucle)
-    modulo_main.main()
+    modulo_main.main([])
     assert recibida == [Configuracion()]
     assert not config_en.exists()
 

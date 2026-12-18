@@ -82,15 +82,18 @@ nombres = []      # por ejemplo ["medico", "hacienda"]
 extensiones = []  # por ejemplo [".xlsx", ".psd"]
 rutas = []        # por ejemplo ["Familia", "Empresa"]
 
-# Interfaz a pantalla completa de vox (y de la prueba técnica, vox --prueba-interfaz).
+# Interfaz a pantalla completa de vox. Dentro de VOX Desk, /logo enseña estos valores y los cambia
+# todos salvo modo, sin reiniciar: /logo imagen niveles 16 filas 5. Con «guardar» al final
+# (/logo imagen guardar) escribe aquí lo que cambiaste, y el resto de este archivo queda igual.
 #
 # logo:
 #   "auto"     imagen si la terminal dice que admite Sixel; si no, texto
 #   "imagen"   imagen aunque la terminal no lo diga (nunca sin terminal ni con NO_COLOR)
 #   "texto"    tres líneas de texto
 #   "ascii"    lo mismo, solo con caracteres ASCII
-#   "ninguno"  sin logo (igual que --sin-logo)
-# Con menos de 60 columnas o con --silencioso, el logo va en una línea.
+#   "linea"    en una línea
+#   "ninguno"  sin logo
+# Con menos de 60 columnas, el logo va en una línea.
 #
 # animacion: false deja el logo quieto en su fotograma final.
 #
@@ -109,15 +112,20 @@ rutas = []        # por ejemplo ["Familia", "Empresa"]
 # empieza en la columna 4; con 2, en la 6 y con una línea en blanco debajo. Donde el logo va en texto,
 # la marca es «V▮» o «V_».
 #
+# medir: true enseña en la línea de estado los fotogramas por segundo del logo y el procesador que
+# usa VOX Desk (de un núcleo; sin el de la terminal), con la media de los últimos 2 s. Sirve para
+# comprobar la fluidez; con la ventana estrecha se oculta.
+#
 # modo: "clasica" conserva la consola de siempre (igual que vox --clasico). Si la entrada o la salida
 # no son una terminal, se usa siempre la clásica.
 [interfaz]
-logo = "auto"     # auto | imagen | texto | ascii | ninguno
+logo = "auto"     # auto | imagen | texto | ascii | linea | ninguno
 animacion = true  # true | false
 tinta = "auto"    # auto | "#rrggbb"
 niveles = 8       # 8 | 16: tonos entre fondo y tinta en la paleta Sixel
 filas = 4         # 4 | 5 | 6: alto del logo en filas de texto
 marca = 1         # 1 | 2: alto, en filas, del logo que marca cada orden
+medir = false     # true | false: fps y procesador en la línea de estado
 modo = "completa" # completa | clasica
 
 # Motor de lenguaje: el modelo que responde a tus órdenes. Sin esta sección, VOX Desk usa el

@@ -2,7 +2,8 @@
 
 Nada real: git y la API de GitHub se simulan por inyección (`GitSimulado` y una función), la
 Papelera es una carpeta de la prueba y las versiones instaladas, un diccionario. Los comandos se
-prueban sin terminal; la interfaz a pantalla completa, en test_interfaz.py."""
+prueban sin terminal; la interfaz a pantalla completa, en test_interfaz.py. /comando, /logo y /modelo
+(bloque A2), en test_fase6_bloque_a2.py."""
 
 from __future__ import annotations
 
@@ -24,8 +25,7 @@ from voxdesk.acciones import Acciones, AccionRechazada, _git, _version_instalada
 from voxdesk.agente import Agente, construir_system_prompt
 from voxdesk.carpetas import nombrada_en
 from voxdesk.catalogo import Puerta, perfil_para
-from voxdesk.comandos import (ADMIN_A_MANO, COMANDOS, DESCONOCIDO, PLAN_DESCARTADO, Comandos,
-                              es_comando)
+from voxdesk.comandos import ADMIN_A_MANO, DESCONOCIDO, PLAN_DESCARTADO, Comandos, es_comando
 from voxdesk.config import (DIR_APP, Configuracion, ErrorConfiguracion, con_perfil,
                             guardar_perfil)
 from voxdesk.dependencias import COMANDOS_DE_VERSION, MAXIMO_BYTES, analizar
@@ -774,26 +774,19 @@ def _comandos(tmp_path, perfil="estandar", respuesta="confirmo", config=CONFIG, 
 
 
 def test_es_comando():
-    assert es_comando("/ayuda") and es_comando("  /lo que sea") and es_comando("/")
-    assert not es_comando("abre /ayuda") and not es_comando("")
-
-
-def test_ayuda_lista_los_comandos_con_una_linea_cada_uno(tmp_path):
-    respuesta = _comandos(tmp_path).comandos.ejecutar("/ayuda")
-    lineas = respuesta.texto.splitlines()[1:]
-    assert len(lineas) == len(COMANDOS) == 5 and not respuesta.salir
-    assert all(linea.startswith(f"  {c} ") for c, linea in zip(COMANDOS, lineas))
+    assert es_comando("/comando") and es_comando("  /lo que sea") and es_comando("/")
+    assert not es_comando("abre /comando") and not es_comando("")
 
 
 def test_exit(tmp_path):
     assert _comandos(tmp_path).comandos.ejecutar("/exit").salir
 
 
-@pytest.mark.parametrize("linea", ["/borrar", "/", "/perfiles", "/ayudame", "/ perfil"])
+@pytest.mark.parametrize("linea", ["/borrar", "/", "/perfiles", "/ayuda", "/ayudame", "/ perfil"])
 def test_comando_desconocido(tmp_path, linea):
     todo = _comandos(tmp_path)
     assert todo.comandos.ejecutar(linea).texto == DESCONOCIDO == \
-        "Comando desconocido. Escribe /ayuda"
+        "Comando desconocido. Escribe /comando"
     assert todo.acciones.puerta.perfil == "estandar" and todo.acciones.registro.entradas() == []
 
 
@@ -1026,7 +1019,8 @@ def test_el_motor_sdk_se_reabre_con_la_misma_conversacion(tmp_path, monkeypatch)
 
 def test_comandos_en_la_consola_clasica(tmp_path, monkeypatch, capsys):
     """Las líneas con «/» no llegan al agente; subir pide «confirmo» por teclado y /exit sale."""
-    lineas = iter(["/ayuda", "/nada", "/perfil completo", "confirmo", "hola", "/exit", "no llega"])
+    lineas = iter(["/comando", "/nada", "/perfil completo", "confirmo", "hola", "/exit",
+                   "no llega"])
     monkeypatch.setattr(builtins, "input", lambda mensaje="": next(lineas))
     recibido, abierto = [], []
 

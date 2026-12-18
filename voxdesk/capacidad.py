@@ -1,10 +1,10 @@
 """Prueba de capacidad del modelo configurado: cuatro comprobaciones con la simulación del eval.
 
-    vox --probar-modelo
+    /modelo probar        (comando de la aplicación, en la interfaz o en la consola clásica)
 
 `vox` también la ejecuta sola la primera vez que se usa una combinación de proveedor, url_base y
 modelo, y guarda el resultado en .voxdesk/capacidad.json dentro de la carpeta personal: no se
-repite salvo que cambie el modelo o se pida con --probar-modelo.
+repite salvo que cambie el modelo o se pida con /modelo probar.
 
 Usa la simulación del eval (voxdesk/eval.py), sin tocar nada del equipo: ningún programa se abre y
 las carpetas conocidas son las simuladas en una carpeta temporal que se borra al terminar. Las
@@ -222,22 +222,24 @@ def tabla(resultado: dict[str, Any]) -> str:
 
 
 def probar_modelo(config: Configuracion, fabrica: FabricaAgente | None = None,
-                  dir_app: Path = DIR_APP,
-                  mostrar: Callable[[str], None] = print) -> dict[str, Any]:
+                  dir_app: Path = DIR_APP, mostrar: Callable[[str], None] = print,
+                  progreso: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Ejecuta la prueba, muestra la tabla y guarda el resultado si el motor respondió.
+    `progreso` recibe lo que se dice mientras corre (por defecto, `mostrar`).
 
     Si el motor no pudo responder (sin conexión, clave...), no se guarda: se repetirá la próxima
     vez que arranque `vox`.
     """
     ajustes = ajustes_del_motor(dir_app, config)
-    mostrar(f"Prueba de capacidad de {ajustes.modelo} (4 comprobaciones en simulación; no se abre "
-            "ningún programa)…")
-    resultado = ejecutar_prueba(config, fabrica, dir_app, progreso=mostrar)
+    progreso = progreso or mostrar
+    progreso(f"Prueba de capacidad de {ajustes.modelo} (4 comprobaciones en simulación; no se abre "
+             "ningún programa)…")
+    resultado = ejecutar_prueba(config, fabrica, dir_app, progreso=progreso)
     mostrar("")
     mostrar(tabla(resultado))
     if resultado["errores"]:
-        mostrar("No se guarda el resultado: el motor no pudo responder. Revisa el error y vuelve "
-                "a probar con vox --probar-modelo.")
+        mostrar("No se guarda el resultado: el motor no pudo responder. Revisa el error y repite "
+                "la prueba con /modelo probar.")
     else:
         guardar_resultado(ajustes, resultado)
     return resultado

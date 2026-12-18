@@ -19,9 +19,10 @@ añade: la base no se puede reducir, y cualquier otro campo de la sección se ig
 Perfil admin (fase 5): permite las acciones de nivel 4 (sfc y DISM, con la elevación de Windows).
 Solo se activa escribiendo `perfil = "admin"` a mano en este archivo.
 
-Sección [interfaz] (fase 6b): logo, animacion, tinta, niveles, filas, marca y modo de la
+Sección [interfaz] (fase 6b): logo, animacion, tinta, niveles, filas, marca, medir y modo de la
 interfaz a pantalla completa (ver voxdesk/interfaz.py y voxdesk/identidad.py). Un valor que no
-sirve se cambia por el de por defecto, con un aviso.
+sirve se cambia por el de por defecto, con un aviso. El comando /logo cambia todos salvo modo
+durante la sesión y, con «guardar», los escribe (`guardar_interfaz`, que solo cambia esas líneas).
 
 Sección [motor]: el motor de lenguaje (ver voxdesk/motor.py). Sin ella, el motor sdk de siempre.
 Un [motor] que no se puede usar (proveedor desconocido, sin url_base o sin modelo) lanza
@@ -74,13 +75,18 @@ PROFUNDIDAD_BUSQUEDA = 5
 PROFUNDIDAD_MAXIMA = 10
 
 # Sección [interfaz].
-CAMPOS_INTERFAZ = ("logo", "animacion", "tinta", "niveles", "filas", "marca", "modo")
-LOGOS = ("auto", "imagen", "texto", "ascii", "ninguno")
+CAMPOS_INTERFAZ = ("logo", "animacion", "tinta", "niveles", "filas", "marca", "medir", "modo")
+LOGOS = ("auto", "imagen", "texto", "ascii", "linea", "ninguno")
 NIVELES_LOGO = (8, 16)
 FILAS_LOGO = (4, 5, 6)
 FILAS_MARCA = (1, 2)
 MODOS = ("completa", "clasica")
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def es_color(texto: Any) -> bool:
+    """Un color "#rrggbb"."""
+    return isinstance(texto, str) and _COLOR.fullmatch(texto) is not None
 
 # Palabras que cierran VOX Desk, en la consola y en la interfaz.
 SALIR = frozenset({"salir", "exit", "quit", "adios", "adiós"})
@@ -124,6 +130,7 @@ class ConfigInterfaz:
     filas: int = 4  # uno de FILAS_LOGO: alto de la imagen, en filas de texto
     marca: int = 1  # uno de FILAS_MARCA: alto del logo que marca cada orden
     modo: str = "completa"  # uno de MODOS: pantalla completa o la consola clásica
+    medir: bool = False  # fotogramas por segundo y procesador en la línea de estado
 
 
 @dataclass(frozen=True)
@@ -312,12 +319,16 @@ def _interfaz(seccion: Any, avisos: list[str]) -> ConfigInterfaz:
         avisos.append(f'[interfaz] logo {logo!r} no es válido ({", ".join(LOGOS)}); se usa '
                       f'"{defecto.logo}".')
         logo = defecto.logo
-    animacion = seccion.get("animacion", defecto.animacion)
-    if not isinstance(animacion, bool):
-        avisos.append("[interfaz] animacion debe ser true o false; se usa true.")
-        animacion = defecto.animacion
+    si_no = {}
+    for campo in ("animacion", "medir"):
+        valor = seccion.get(campo, getattr(defecto, campo))
+        if not isinstance(valor, bool):
+            avisos.append(f"[interfaz] {campo} debe ser true o false; se usa "
+                          f"{str(getattr(defecto, campo)).lower()}.")
+            valor = getattr(defecto, campo)
+        si_no[campo] = valor
     tinta = seccion.get("tinta", defecto.tinta)
-    if tinta != "auto" and not (isinstance(tinta, str) and _COLOR.fullmatch(tinta)):
+    if tinta != "auto" and not es_color(tinta):
         avisos.append(f'[interfaz] tinta {tinta!r} no es válida ("auto" o un color "#rrggbb"); '
                       f'se usa "{defecto.tinta}".')
         tinta = defecto.tinta
@@ -335,7 +346,8 @@ def _interfaz(seccion: Any, avisos: list[str]) -> ConfigInterfaz:
         avisos.append(f'[interfaz] modo {modo!r} no es válido ({", ".join(MODOS)}); se usa '
                       f'"{defecto.modo}".')
         modo = defecto.modo
-    return ConfigInterfaz(logo, animacion, tinta, **numeros, modo=modo)
+    return ConfigInterfaz(logo, si_no["animacion"], tinta, **numeros, modo=modo,
+                          medir=si_no["medir"])
 
 
 def es_url_local(url_base: str) -> bool:
@@ -550,7 +562,7 @@ def configuracion_activa() -> Configuracion:
     return _activa if _activa is not None else cargar_configuracion()
 
 
-# ---------------------------------------------------------------- escritura del perfil
+# ---------------------------------------------------------------- escritura del perfil y de [interfaz]
 
 _PERFIL = re.compile(r"(?m)^([ \t]*(?:perfil|\"perfil\"|'perfil')[ \t]*=[ \t]*)"
                      r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*')")
@@ -581,10 +593,68 @@ def con_perfil(texto: str, perfil: str) -> str:
     return nuevo
 
 
-def guardar_perfil(archivo: Path, perfil: str) -> None:
-    """Escribe el perfil en config.toml. Solo lo llama el comando /perfil <nombre> guardar."""
-    if perfil not in PERFILES:
-        raise ValueError(f"Perfil desconocido: {perfil!r}")
+def valor_toml(valor: bool | int | str) -> str:
+    """Un valor de [interfaz] escrito en TOML."""
+    if isinstance(valor, bool):
+        return "true" if valor else "false"
+    return str(valor) if isinstance(valor, int) else _cadena(valor)
+
+
+# Una línea «clave = valor» de un valor simple (cadena, número o true/false), con lo que tenga
+# después (un comentario) fuera de la coincidencia.
+_VALOR = r"(?:\"(?:[^\"\\\r\n]|\\.)*\"|'[^'\r\n]*'|[^\s#\"',\[\]{}]+)"
+_INTERFAZ = re.compile(r"(?m)^[ \t]*\[[ \t]*interfaz[ \t]*\][ \t]*(?:#[^\r\n]*)?(?=\r?$)")
+
+
+def con_interfaz(texto: str, cambios: dict[str, bool | int | str]) -> str:
+    """El texto de config.toml con esos valores en [interfaz] y todo lo demás igual, letra a letra
+    (comentarios incluidos). Cambia el valor de las líneas que ya están; las que faltan, las añade al
+    final de la sección, y la sección, al final del archivo. Lanza `ErrorConfiguracion` si no
+    puede cambiar solo eso."""
+    salto = "\r\n" if "\r\n" in texto else "\n"
+    cabecera = _INTERFAZ.search(texto)
+    if cabecera is None:
+        separacion = "" if not texto or texto.endswith("\n") else salto
+        if texto.strip():
+            separacion += salto
+        cuerpo_nuevo = "".join(f"{campo} = {valor_toml(valor)}{salto}"
+                               for campo, valor in cambios.items())
+        nuevo = f"{texto}{separacion}[interfaz]{salto}{cuerpo_nuevo}"
+    else:
+        inicio = cabecera.end()
+        siguiente = _SECCION.search(texto, inicio)
+        final = siguiente.start() if siguiente else len(texto)
+        cuerpo = texto[inicio:final]
+        faltan = []
+        for campo, valor in cambios.items():
+            linea = re.compile(rf"(?m)^([ \t]*(?:{campo}|\"{campo}\"|'{campo}')[ \t]*=[ \t]*)"
+                               + _VALOR)
+            cuerpo, hechos = linea.subn(lambda m: m[1] + valor_toml(valor), cuerpo, count=1)
+            if not hechos:
+                faltan.append(f"{campo} = {valor_toml(valor)}")
+        if faltan:
+            # Tras la última línea con contenido de la sección, no tras las líneas en blanco.
+            corte = re.search(r"(?:\r?\n[ \t]*)*\Z", cuerpo).start()
+            cuerpo = (cuerpo[:corte] + "".join(salto + linea for linea in faltan)
+                      + cuerpo[corte:])
+        nuevo = texto[:inicio] + cuerpo + texto[final:]
+    try:
+        antes = tomllib.loads(texto)
+        seccion = antes.get("interfaz", {})
+        bien = isinstance(seccion, dict) and tomllib.loads(nuevo) == antes | {
+            "interfaz": seccion | cambios}
+    except tomllib.TOMLDecodeError:
+        bien = False
+    if not bien:
+        lineas = ", ".join(f"{campo} = {valor_toml(valor)}" for campo, valor in cambios.items())
+        raise ErrorConfiguracion(f"no pude cambiar [interfaz] sin tocar nada más. Edítalo a mano: "
+                                 f"{lineas}")
+    return nuevo
+
+
+def _reescribir(archivo: Path, cambiar) -> None:
+    """Lee config.toml, le aplica `cambiar` (texto → texto) y lo escribe si cambió, con la marca de
+    orden de bytes si la tenía."""
     if not Path(archivo).is_file():
         raise ErrorConfiguracion("no existe; copia config.ejemplo.toml para crearlo.")
     marca = b"\xef\xbb\xbf"
@@ -594,9 +664,31 @@ def guardar_perfil(archivo: Path, perfil: str) -> None:
         texto = contenido.removeprefix(marca).decode("utf-8")
     except UnicodeDecodeError:
         raise ErrorConfiguracion("no es un archivo UTF-8.") from None
-    nuevo = con_perfil(texto, perfil)
+    nuevo = cambiar(texto)
     if nuevo != texto:
         Path(archivo).write_bytes((marca if con_marca else b"") + nuevo.encode("utf-8"))
+
+
+def guardar_perfil(archivo: Path, perfil: str) -> None:
+    """Escribe el perfil en config.toml. Solo lo llama el comando /perfil <nombre> guardar."""
+    if perfil not in PERFILES:
+        raise ValueError(f"Perfil desconocido: {perfil!r}")
+    _reescribir(archivo, lambda texto: con_perfil(texto, perfil))
+
+
+def guardar_interfaz(archivo: Path, cambios: dict[str, bool | int | str]) -> None:
+    """Escribe esos valores en la sección [interfaz] de config.toml. Solo lo llama el comando
+    /logo … guardar, con valores ya validados (y nunca modo)."""
+    validos = {"logo": lambda v: v in LOGOS, "animacion": lambda v: isinstance(v, bool),
+               "medir": lambda v: isinstance(v, bool),
+               "tinta": lambda v: v == "auto" or es_color(v),
+               "niveles": lambda v: type(v) is int and v in NIVELES_LOGO,
+               "filas": lambda v: type(v) is int and v in FILAS_LOGO,
+               "marca": lambda v: type(v) is int and v in FILAS_MARCA}
+    for campo, valor in cambios.items():
+        if campo not in validos or not validos[campo](valor):
+            raise ValueError(f"[interfaz] {campo} = {valor!r} no se puede guardar")
+    _reescribir(archivo, lambda texto: con_interfaz(texto, cambios))
 
 
 # ---------------------------------------------------------------- escritura (primer arranque)
@@ -668,12 +760,13 @@ def texto_toml(nombre_usuario: str, raices: list[str], comando_editor: str,
         "",
         "# Interfaz a pantalla completa; config.ejemplo.toml explica cada campo.",
         "[interfaz]",
-        'logo = "auto"  # auto | imagen | texto | ascii | ninguno',
+        'logo = "auto"  # auto | imagen | texto | ascii | linea | ninguno',
         "animacion = true  # false: fotograma final sin animación",
         'tinta = "auto"  # auto | un color "#rrggbb"',
         "niveles = 8  # 8 | 16: tonos entre fondo y tinta en la paleta Sixel",
         "filas = 4  # 4 | 5 | 6: alto del logo en filas de texto",
         "marca = 1  # 1 | 2: alto, en filas, del logo que marca cada orden",
+        "medir = false  # true: fotogramas por segundo y procesador en la línea de estado",
         'modo = "completa"  # completa | clasica (la consola de siempre)',
         "",
         *motor,
