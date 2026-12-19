@@ -340,8 +340,9 @@ def test_un_plan_con_mas_pasos_vale_y_se_confirma_entero(equipo):
     assert (equipo.final / "node_modules").is_dir()
 
 
-def test_lo_que_el_plan_del_modelo_calla_lo_dice_el_de_la_aplicacion(equipo):
-    """El contenido de un archivo nuevo, o que una carpeta se abre en el editor."""
+def test_lo_que_el_plan_del_modelo_calla_lo_dice_el_de_la_aplicacion(equipo, espias):
+    """El contenido de un archivo nuevo, o que una carpeta se abre en el editor (simulado: no tiene
+    que estar instalado donde corren las pruebas)."""
     docs = equipo.docs.as_posix()
     [respuesta], _ = conversar(equipo, "crea nota.txt que diga hola mundo", pasos=(
         llama("crear_archivo_texto", ruta_padre=docs, nombre="nota.txt", contenido="hola mundo"),
@@ -354,6 +355,7 @@ def test_lo_que_el_plan_del_modelo_calla_lo_dice_el_de_la_aplicacion(equipo):
     [respuesta], _ = conversar(equipo, "abre Documentos", pasos=(
         llama("abrir_carpeta", ruta=docs), suyo))
     assert respuesta == suyo
+    assert espias["run"] == [] and espias["startfile"] == []  # nadie dijo «sí»
 
 
 @pytest.mark.parametrize("texto, queda", [
