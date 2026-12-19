@@ -139,6 +139,7 @@ from .catalogo import (
     ParametrosInvalidos,
     Preparada,
     Puerta,
+    Resolucion,
     accion_deshacer,
     accion_que_hice_hoy,
     detalle_para_el_modelo,
@@ -305,6 +306,10 @@ _NO_EXISTE = {2, 3, 1155}
 Confirmar = Callable[[str], Any]
 
 
+# Al modelo, tras un resultado con una lista que la aplicación ya enseña ella.
+YA_EN_PANTALLA = "(La aplicación ya enseña esa lista al usuario: no la repitas.)"
+
+
 @dataclass(frozen=True)
 class Resultado:
     texto: str
@@ -319,6 +324,8 @@ class Resultado:
     # la aplicación la ejecutó tras ese «sí» (`por_la_app`).
     plan_de_la_app: bool = False
     por_la_app: bool = False
+    # Lo que la aplicación enseña siempre al usuario, lo repita el modelo o no.
+    pantalla: str = ""
 
 
 # ---------------------------------------------------------------- raíces y programas
@@ -866,6 +873,7 @@ class Acciones:
                  instalados: RegistroInstalados | None = None,
                  winget: EjecutarWinget | None = None, instalador: Any = None):
         self._historial: list[tuple[str, str]] = []
+        self._del_turno: list[tuple[str, Resolucion]] = []  # lo que resolvió la puerta
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
         self.config = config if config is not None else configuracion_activa()
@@ -928,7 +936,22 @@ class Acciones:
     def nuevo_turno(self, texto: str, respuesta_anterior: str | None = None) -> None:
         """Mensaje del usuario (lo llama el agente antes de cada petición al modelo)."""
         self._turnos_usuario.append(str(texto))
+        self._del_turno = []
         self.puerta.nuevo_turno(texto, respuesta_anterior)
+
+    # ---------- lo que enseña la aplicación, sin depender del modelo ----------
+
+    def resultados_del_turno(self) -> list[str]:
+        """El resultado de cada acción de nivel 1 o más de este turno, tal como lo dio la
+        aplicación, para cuando el modelo no llega a contarlo. No están las consultas ni los textos
+        que solo sirven al modelo (una llamada que corregir, una en espera del «sí»...)."""
+        return [resolucion.texto for accion, resolucion in self._del_turno
+                if not resolucion.para_el_modelo and accion in self.catalogo
+                and (accion == "deshacer" or self.catalogo.obtener(accion).nivel >= 1)]
+
+    def pantalla_del_turno(self) -> list[str]:
+        """Lo que se enseña siempre de las acciones de este turno: los scripts de npm."""
+        return [r.pantalla.strip() for _, r in self._del_turno if r.pantalla.strip()]
 
     # ---------- catálogo ----------
 
@@ -1129,8 +1152,12 @@ class Acciones:
             return Resultado("no se ejecutó: los parámetros no son un objeto válido.", True), \
                 parametros
         resolucion = self.puerta.ejecutar(accion, parametros)
-        return Resultado(resolucion.texto, resolucion.es_error,
-                         plan_de_la_app=resolucion.plan_de_la_app), parametros
+        self._del_turno.append((str(accion), resolucion))
+        texto = resolucion.texto
+        if resolucion.pantalla:
+            texto += f"\n{YA_EN_PANTALLA}"
+        return Resultado(texto, resolucion.es_error, plan_de_la_app=resolucion.plan_de_la_app,
+                         pantalla=resolucion.pantalla), parametros
 
     def _ejecutar_accion(self, argumentos: Any) -> tuple[str | None, Resultado]:
         """ejecutar_accion(accion, parametros). También acepta «id» en lugar de «accion» (el
@@ -2875,10 +2902,10 @@ class Acciones:
                                     "instalar_paquetes")
             if fallo:
                 return Resultado(f"falló: {fallo}. {self._retirar_paquetes(nuevas)[0]}", True)
+            scripts = paquetes.texto_de_scripts(plan)
             return Resultado(f"hecho: instalados los paquetes de «{carpeta.name}» con {gestor} en "
-                             f'"{destino}". No se ejecutó nada del repositorio.'
-                             + paquetes.texto_de_scripts(plan),
-                             inverso=self._inverso_paquetes(plan))
+                             f'"{destino}". No se ejecutó nada del repositorio.{scripts}',
+                             inverso=self._inverso_paquetes(plan), pantalla=scripts)
         rutas = self._alternativas(args["ruta"], carpeta)
         return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
                          vista_previa=paquetes.vista_previa(plan, existe, ordenes),

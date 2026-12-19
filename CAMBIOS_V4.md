@@ -1528,13 +1528,27 @@ deshacer (con la Papelera simulada); y el tiempo agotado, que termina también l
 jq 1.8.2 y desinstalarlo con «desinstala lo que instalaste hoy»; clonar un repositorio, instalar sus
 paquetes con pip y ejecutar el programa; otro con npm; y deshacerlo todo, también la negativa cuando hay un
 archivo nuevo en el clon. Con `estandar`, un programa que ya estaba, uno que no instaló VOX Desk y una
-dirección, no instala ni desinstala nada. Dos cosas que se vieron:
+dirección, no instala ni desinstala nada. Tres cosas que se vieron:
 
-- **La lista de scripts de npm no llega a la pantalla** (tres de tres veces): la aplicación la da en el
-  resultado y queda en el registro, pero el modelo contesta solo «hecho», que es el formato que pide el
-  prompt.
+- **La lista de scripts de npm no llegaba a la pantalla** (tres de tres veces): la aplicación la daba en el
+  resultado, pero el modelo contestaba solo «hecho», que es el formato que pide el prompt. Corregido: ahora
+  se muestra siempre (abajo).
+- **«deshaz lo último» enseñaba dos Planes** (seis de seis veces): el del modelo y el de la aplicación.
+  Corregido también.
 - **`winget` deja en el PATH del usuario la carpeta de un programa portátil que desinstala**, si al
   instalarlo no pudo crear su enlace («Preserving unverified portable PATH entries», en su registro). La
   carpeta ya no existe, así que no tiene efecto.
+
+**Corregido tras esa prueba:** lo que hizo la aplicación ya no depende de que el modelo lo cuente.
+
+| Cambio | Detalle |
+| --- | --- |
+| **El resultado se ve aunque falle el proveedor** | Si el modelo no llega a responder después de una acción (error, filtros, límite de tokens o respuesta vacía), se muestra «Resultado:» con lo que dio la aplicación y, detrás, el error. También lo que no se hizo tras tu «sí» |
+| **Tamaño real en el error 413** | Los tokens del prompt y los de la petición entera, calculados con lo que se envió (antes, una cifra fija de la V3) |
+| **La lista de scripts de npm se muestra siempre** | La imprime la aplicación con el resultado de `instalar_paquetes`, la repita el modelo o no; también si cancelas con Esc mientras se instala |
+| **Un solo Plan** | Si el del modelo ya dice lo mismo que el de la aplicación (la misma acción, la ruta completa y lo demás que haga), se queda el suyo y tu «sí» vale; si no, se cambia por el de la aplicación |
+
+Nada de lo que añade la aplicación cuenta como un Plan: un script que se llame «¿Confirmas?» no se puede
+confirmar con un «sí». Pruebas en `tests/test_fase6_lo_que_se_ve.py`.
 
 **Pendiente:** un programa cuyo instalador pida permiso de administrador.

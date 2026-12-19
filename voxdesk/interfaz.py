@@ -40,7 +40,7 @@ from textual.widgets import Input, Static
 from . import identidad
 from .acciones import Resultado
 from .agente import Eventos, en_hilo, espera_respuesta
-from .catalogo import PALABRA_CONFIRMO, tiene_plan
+from .catalogo import PALABRA_CONFIRMO
 from .comandos import Comandos
 from .config import SALIR, ConfigInterfaz
 from .identidad import CELDA, FONDO
@@ -397,7 +397,7 @@ class Interfaz(InterfazBase, Eventos):
         if self._freno.cancelado:
             respuesta = await self._rematar_cancelacion(orden, desde)
         else:
-            self._plan = tiene_plan(respuesta)
+            self._plan = self.agente.hay_plan()
             if not self.acciones.tomar_historial():
                 anotar_sin_accion(self.acciones, respuesta)
         self.transcripcion.esperar(None)
@@ -483,7 +483,8 @@ class Interfaz(InterfazBase, Eventos):
         if not historial:
             anotar_sin_accion(self.acciones, CANCELADO)
         self._poner_logo("reposo")
-        return "\n".join([CANCELADO, *(f"Se hizo: {h}" for h in hechas)])
+        return "\n".join([CANCELADO, *(f"Se hizo: {h}" for h in hechas),
+                          *self.acciones.pantalla_del_turno()])
 
     def _descartar_plan(self) -> None:
         """Esc con un Plan en pantalla: un «sí» posterior ya no lo confirma."""

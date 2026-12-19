@@ -156,6 +156,48 @@ def tiene_plan(texto: str | None) -> bool:
     return bool(texto and _PLAN.search(texto))
 
 
+# Un Plan escrito por el modelo: su cabecera, sus pasos y la pregunta final.
+_CABECERA_DE_PLAN = re.compile(r"^\W*plan\b[^:\n]{0,60}:\W*", re.IGNORECASE)
+_PASO = re.compile(r"^\s*(?:\d+\s*[.)]|[-*•])\s+")
+_PREGUNTA = re.compile(r"¿\s*confirmas", re.IGNORECASE)
+
+
+def _leer_planes(texto: str) -> tuple[list[str], list[list[str]], int]:
+    """Las líneas de `texto` que no son de ningún Plan, los pasos de cada Plan y cuántas veces
+    pregunta «¿Confirmas?»."""
+    resto: list[str] = []
+    planes: list[list[str]] = []
+    preguntas, dentro = 0, False
+    for linea in texto.splitlines():
+        cabecera = _CABECERA_DE_PLAN.match(linea)
+        if cabecera:
+            en_la_misma = _PASO.sub("", linea[cabecera.end():]).strip()
+            planes.append([en_la_misma] if en_la_misma else [])
+            dentro = True
+        elif _PREGUNTA.search(linea):
+            preguntas += 1
+            dentro = False
+        elif dentro and _PASO.match(linea):
+            planes[-1].append(_PASO.sub("", linea).strip())
+        elif dentro and linea[:1].isspace() and linea.strip() and planes[-1]:
+            planes[-1][-1] += f" {linea.strip()}"  # un paso que sigue en otra línea
+        else:
+            resto.append(linea)
+    return resto, planes, preguntas
+
+
+def sin_plan(texto: str) -> str:
+    """`texto` sin los Planes que tenga ni su «¿Confirmas?»."""
+    resto, _, _ = _leer_planes(texto)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(resto)).strip()
+
+
+def _verbo(texto: str) -> str:
+    """La raíz de la primera palabra: «Deshacer» y «Deshace» son la misma acción."""
+    palabras = normalizar_respuesta(re.sub(r"[*_`]", " ", texto)).split()
+    return re.sub(r"(?:[aei]r|[aeo])$", "", palabras[0]) if palabras else ""
+
+
 def _forma_de_ruta(texto: str) -> str:
     return re.sub(r"/+", "/", str(texto).replace("\\", "/")).rstrip("/").casefold()
 
@@ -168,6 +210,14 @@ def aparece_en(valor: str, texto: str) -> bool:
     if not buscado:
         return False
     patron = r"(?<![\w.\-])" + re.escape(buscado) + r"(?![\w\-]|\.[\w\-])"
+    return re.search(patron, _forma_de_ruta(texto)) is not None
+
+
+def _termina_en(valor: str, texto: str) -> bool:
+    """Como `aparece_en`, pero lo que nombra `texto` es eso y no algo de dentro: "C:/a/web" no
+    vale en "C:/a/web/.venv"."""
+    patron = (r"(?<![\w.\-])" + re.escape(_forma_de_ruta(valor))
+              + r"/?(?![\w\-/]|\.[\w\-])")
     return re.search(patron, _forma_de_ruta(texto)) is not None
 
 
@@ -428,6 +478,23 @@ class Pendiente:
     parametros: dict[str, str]
     linea: str  # la línea del Plan generado (sin el número)
     clave: tuple[Any, ...]
+    # Para saber si un Plan del modelo dice lo mismo que esa línea: la descripción, los destinos,
+    # los demás valores y los grupos de los que la puerta exige uno (`Preparada.objetivos`).
+    descripcion: str = ""
+    destinos: tuple[str, ...] = ()
+    valores: tuple[str, ...] = ()
+    grupos: tuple[tuple[str, ...], ...] = ()
+
+    def esta_en(self, paso: str) -> bool:
+        """El paso de un Plan del modelo hace lo mismo y enseña lo mismo que la línea propia. Dos
+        acciones abren carpetas: si es en el editor, los dos tienen que decirlo."""
+        normal = normalizar_respuesta(paso)
+        en_el_editor = ["editor" in normalizar_respuesta(t).split()
+                        for t in (paso, self.descripcion)]
+        return (_verbo(paso) == _verbo(self.descripcion) and en_el_editor[0] == en_el_editor[1]
+                and all(_termina_en(d, paso) for d in self.destinos)
+                and all(any(aparece_en(v, paso) for v in g if v) for g in self.grupos)
+                and all(normalizar_respuesta(v) in normal for v in self.valores))
 
 
 @dataclass
@@ -462,6 +529,10 @@ class Resolucion:
     ejecutada: bool = False
     # Fase 5, A1: la llamada quedó en espera con un Plan generado por la aplicación.
     plan_de_la_app: bool = False
+    # El texto solo sirve al modelo (corregir la llamada, preguntar...): el usuario no lo ve.
+    para_el_modelo: bool = False
+    # Lo que la aplicación enseña siempre, lo repita el modelo o no (los scripts de npm).
+    pantalla: str = ""
 
 
 class Puerta:
@@ -531,8 +602,10 @@ class Puerta:
         if es_afirmacion(texto) and tiene_plan(respuesta_anterior):
             self._permiso = Permiso(texto, respuesta_anterior or "", self.reloj())
             self.confirmacion = texto
-            # Las llamadas en espera solo se ejecutan si el usuario vio su Plan generado.
-            if en_espera and CABECERA_PLAN_DE_LA_APP in (respuesta_anterior or ""):
+            # Las llamadas en espera solo se ejecutan si el usuario vio su Plan: el generado o uno
+            # del modelo que dice lo mismo.
+            if en_espera and (CABECERA_PLAN_DE_LA_APP in (respuesta_anterior or "")
+                              or self._las_muestra(en_espera, respuesta_anterior or "")):
                 self._confirmados = en_espera
         else:
             self._permiso = None
@@ -549,6 +622,24 @@ class Puerta:
         lineas = [CABECERA_PLAN_DE_LA_APP]
         lineas += [f"{i}. {p.linea}" for i, p in enumerate(self._pendientes, 1)]
         return "\n".join(lineas) + "\n\n" + PIE_PLAN
+
+    def plan_del_modelo_vale(self, respuesta: str) -> bool:
+        """La respuesta del modelo ya tiene un Plan, uno solo, con cada llamada en espera en un
+        paso que dice lo mismo que la línea que generaría la aplicación. Si no, vale el generado."""
+        return self._las_muestra(self._pendientes, respuesta)
+
+    @staticmethod
+    def _las_muestra(pendientes: list[Pendiente], respuesta: str) -> bool:
+        _, planes, preguntas = _leer_planes(respuesta)
+        if len(planes) != 1 or preguntas != 1:
+            return False
+        pasos = list(planes[0])
+        for pendiente in pendientes:
+            suyo = next((n for n, paso in enumerate(pasos) if pendiente.esta_en(paso)), None)
+            if suyo is None:
+                return False
+            del pasos[suyo]
+        return True
 
     def hay_pendientes(self) -> bool:
         return bool(self._pendientes)
@@ -568,12 +659,14 @@ class Puerta:
         confirmados, self._confirmados = self._confirmados, []
         return [(p.accion, dict(p.parametros)) for p in confirmados]
 
-    def _linea_del_plan(self, accion: Accion, args: dict[str, str], preparada: Preparada) -> str:
-        """La acción en una línea: su descripción, el destino con las rutas completas y los demás
-        parámetros."""
+    def _pendiente(self, accion: Accion, args: dict[str, str], preparada: Preparada,
+                   clave: tuple[Any, ...]) -> Pendiente:
+        """La llamada en espera, con su línea del Plan: la descripción de la acción, el destino con
+        las rutas completas y los demás parámetros."""
         destinos: list[str] = []
-        grupos = ((preparada.objetivos,) if preparada.objetivos else ()) + \
+        exigidos = ((preparada.objetivos,) if preparada.objetivos else ()) + \
             tuple(preparada.objetivos_todos)
+        grupos = exigidos
         if not accion.destinos and accion.id != "deshacer":
             # Sin parámetros de destino: las palabras que tiene que nombrar el Plan de vaciar la
             # Papelera, apagar... ya están en la descripción de la acción. Lo que deshace
@@ -591,29 +684,29 @@ class Puerta:
         linea = accion.descripcion.rstrip(".")
         if destinos:
             linea += " → " + " → ".join(destinos)
-        otros = []
+        otros, valores = [], []
         for nombre, valor in args.items():
             if nombre in accion.destinos and destinos:
                 continue
             texto = " ".join(str(valor).split())
+            valores.append(texto)
             if len(texto) > MAXIMO_EN_EL_PLAN:
                 texto = texto[:MAXIMO_EN_EL_PLAN - 1] + "…"
             otros.append(f"{nombre}: {texto}")
         if otros:
             linea += f" ({'; '.join(otros)})"
-        return linea
+        return Pendiente(accion.id, dict(args), linea, clave, accion.descripcion, tuple(destinos),
+                         tuple(valores), tuple(tuple(str(v) for v in g) for g in exigidos))
 
     def _en_espera(self, accion: Accion, args: dict[str, str], preparada: Preparada,
                    nivel: int) -> Resolucion:
         """La llamada sin «sí» queda en espera del Plan generado (una vez por acción y destino)."""
         clave = _clave_de_uso(accion.id, preparada)
         if all(p.clave != clave for p in self._pendientes):
-            self._pendientes.append(Pendiente(accion.id, dict(args),
-                                              self._linea_del_plan(accion, args, preparada),
-                                              clave))
+            self._pendientes.append(self._pendiente(accion, args, preparada, clave))
         plan = self.plan_generado() or ""
         resolucion = self._fin(accion.id, args, nivel, f"{EN_ESPERA}\n{plan}", False)
-        resolucion.plan_de_la_app = True
+        resolucion.plan_de_la_app = resolucion.para_el_modelo = True
         return resolucion
 
     # ---------- ejecución ----------
@@ -636,7 +729,9 @@ class Puerta:
         except ParametrosInvalidos as error:  # un valor fuera de su lista (página, tema...)
             return self._fallo_de_parametros(accion.id, args, error)
         except FaltaDato as pregunta:
-            return self._fin(accion.id, args, accion.nivel, PREGUNTAR.format(pregunta), False)
+            resolucion = self._fin(accion.id, args, accion.nivel, PREGUNTAR.format(pregunta), False)
+            resolucion.para_el_modelo = True
+            return resolucion
         except AccionRechazada as error:
             return self._fin(accion.id, args, accion.nivel, f"no se ejecutó: {error}", True)
         self._comando = preparada.comando
@@ -646,7 +741,9 @@ class Puerta:
         if nivel >= 1:
             hecho = self._hechos_tras_el_si.get(_clave_de_uso(accion.id, preparada))
             if hecho is not None and self._permiso is not None:
-                return self._fin(accion.id, args, nivel, YA_EJECUTADA.format(hecho), False)
+                resolucion = self._fin(accion.id, args, nivel, YA_EJECUTADA.format(hecho), False)
+                resolucion.para_el_modelo = True
+                return resolucion
             motivo = self._sin_permiso(accion.id, preparada)
             if motivo == SIN_SI:
                 return self._en_espera(accion, args, preparada, nivel)
@@ -681,6 +778,7 @@ class Puerta:
                                        como_deshacer, inverso, nivel_confirmacion=nivel))
         resolucion = self._fin(accion.id, args, nivel, texto, es_error, ejecutada=ejecutada,
                                como_deshacer=como_deshacer)
+        resolucion.pantalla = getattr(resultado, "pantalla", "")
         if ejecutada and nivel >= 1 and accion.id != "deshacer" and deshacer is not None:
             # Lo que guarda la pila de deshacer, para el Plan de «deshaz lo último» (no va al
             # registro, que ya lo guarda en su campo deshacer).
@@ -712,7 +810,9 @@ class Puerta:
             estado["fallos"] = 2
             texto += (f" Ya se reintentó {id_} en esta orden: no lo repitas; explica al usuario "
                       "qué falló.")
-        return self._fin(id_, parametros, None, texto, True)
+        resolucion = self._fin(id_, parametros, None, texto, True)
+        resolucion.para_el_modelo = True
+        return resolucion
 
     def _motivo_del_reintento(self, accion: Accion, args: dict[str, str]) -> str | None:
         """Si la acción falló por sus parámetros en este turno, esta llamada es su reintento:

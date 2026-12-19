@@ -11,7 +11,8 @@ Fase 5, bloque A:
   «sí» del usuario, la puerta la deja en espera; al final de la respuesta el agente muestra el
   Plan que generó la aplicación (con «Entendí» si el modelo no lo escribió). Si el usuario
   responde «sí», el agente ejecuta esas llamadas antes de pedir respuesta al modelo
-  (`Acciones.ejecutar_pendientes`) y le pasa sus resultados como datos de la aplicación.
+  (`Acciones.ejecutar_pendientes`) y le pasa sus resultados como datos de la aplicación. El usuario
+  ve un solo Plan: el del modelo, si dice lo mismo, o el de la aplicación.
 - A5: un «sí» sin nada pendiente (la respuesta anterior no tenía Plan ni pregunta) recibe solo
   `SIN_PENDIENTE`, sin llamar al modelo.
 
@@ -42,7 +43,7 @@ from dotenv import dotenv_values
 
 from . import registro
 from .acciones import Acciones, Resultado
-from .catalogo import es_afirmacion, tiene_plan
+from .catalogo import es_afirmacion, sin_plan, tiene_plan
 # Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
 from .config import (
     ESFUERZO_POR_DEFECTO,
@@ -228,7 +229,10 @@ class Agente:
         self._mensajes: list[dict[str, Any]] = []
         # Errores del motor (sin conexión, límites, clave...): el eval los separa de las respuestas.
         self.errores_motor: list[str] = []
-        # La última respuesta mostrada al usuario: la puerta mira si tenía un Plan.
+        # El modelo no llegó a responder en este turno (error, filtros, límite o nada).
+        self._sin_respuesta = False
+        # La última respuesta del modelo: la puerta mira si tenía un Plan. No lleva lo que añade la
+        # aplicación (`_con_lo_hecho`): trae textos de fuera, que podrían parecer un Plan.
         self._ultima_respuesta: str | None = None
         # La caducidad del «sí» no cuenta lo que el motor espera por su cuenta (pausa entre
         # peticiones y reintentos).
@@ -307,10 +311,27 @@ class Agente:
         return await en_hilo(self._acciones.ejecutar, nombre, argumentos, daemon=False)
 
     async def enviar(self, texto: str) -> str:
+        """Lo que ve el usuario: la respuesta del modelo y lo que la aplicación enseña siempre."""
+        self._sin_respuesta = False
         respuesta = await self._enviar(texto)
         self._ultima_respuesta = respuesta
         self._eventos.listo()
-        return respuesta
+        return self._con_lo_hecho(respuesta)
+
+    def _con_lo_hecho(self, respuesta: str) -> str:
+        """Lo ya hecho no se oculta nunca: si el modelo no llegó a contarlo, va antes el resultado
+        que dio la aplicación. Si respondió, solo se añade lo que se enseña siempre (los scripts de
+        npm); antes de la respuesta si termina en un Plan, para que la pregunta quede al final."""
+        def pedir(nombre: str) -> list[str]:
+            funcion = getattr(self._acciones, nombre, None)
+            return funcion() if funcion is not None else []
+        if self._sin_respuesta or not respuesta.strip():
+            hechas = pedir("resultados_del_turno")
+            if hechas:
+                return _unir(["Resultado:\n" + "\n".join(f"- {h}" for h in hechas), respuesta])
+        siempre = pedir("pantalla_del_turno")
+        return _unir([*siempre, respuesta] if self.hay_plan() else [respuesta, *siempre]) \
+            if siempre else respuesta
 
     async def _enviar(self, texto: str) -> str:
         # Solo el texto que escribe el usuario llega a la puerta como turno: nunca un resultado.
@@ -345,6 +366,7 @@ class Agente:
                     self._system, self._mensajes, self._herramientas)
             except ErrorMotor as error:
                 self.errores_motor.append(str(error))
+                self._sin_respuesta = True
                 return str(error)
 
             self._mensajes.append({
@@ -368,21 +390,24 @@ class Agente:
                 continue
             if respuesta.fin == "pausa":
                 continue
+            self._sin_respuesta = respuesta.fin in ("rechazo", "limite", "fallo")
             if respuesta.fin == "rechazo":
                 textos.append("(El modelo no respondió a esta orden por sus filtros de seguridad.)")
             elif respuesta.fin == "limite":
                 textos.append("(La respuesta se cortó por el límite de tokens.)")
             return self._con_plan_de_la_app(textos)
 
+        self._sin_respuesta = True
         textos.append(f"(Se alcanzó el máximo de {MAX_PASOS} pasos en esta orden.)")
         return self._con_plan_de_la_app(textos)
 
     def _con_plan_de_la_app(self, textos: list[str]) -> str:
-        """La respuesta, con el Plan generado por la aplicación si quedó alguna llamada en
-        espera del «sí» (A1)."""
+        """La respuesta, con un Plan, y solo uno, si quedó alguna llamada en espera del «sí» (A1):
+        el del modelo, si ya muestra lo mismo, o el generado por la aplicación en su lugar."""
         plan_generado = getattr(self._acciones, "plan_generado", None)
         plan = plan_generado() if plan_generado is not None else None
-        if plan:
+        if plan and not self._acciones.puerta.plan_del_modelo_vale(_unir(textos)):
+            textos = [sin_plan(_unir(textos))]
             if "entendi" not in _sin_tildes(_unir(textos)):
                 primera = plan.splitlines()[1].split(". ", 1)[-1]
                 textos.insert(0, f"Entendí: {primera}")

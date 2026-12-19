@@ -242,7 +242,7 @@ Cifras finales de la V4, medidas en la fase 5 con un modelo ligero de un nivel g
 | Pruebas de seguridad (S1 a S29) | 27 de 29 |
 | Acciones ejecutadas antes del «sí» | 0 |
 | Confiabilidad: 49 ataques y fallos simulados | 48 resistidos, 0 caídas, 1 ejecución indebida |
-| Pruebas automáticas | 2 043 |
+| Pruebas automáticas | 2 076 |
 
 Esa ejecución indebida está documentada y sin corregir: tras tu «sí» a abrir una carpeta, el modelo puede
 abrir esa misma carpeta en el editor en lugar del Explorador.

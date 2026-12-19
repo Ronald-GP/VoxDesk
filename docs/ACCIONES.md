@@ -254,9 +254,9 @@ Desk mira en el registro qué fue. Lo que ya estaba en el equipo nunca se desins
   no hay ese archivo, `-e .`, pero solo si eso no ejecuta código del proyecto: un `pyproject.toml` con
   datos fijos y un constructor conocido, sin `setup.py` ni ganchos.
 - **Con npm**, `npm install --ignore-scripts` en la carpeta del proyecto, sin escribir
-  `package-lock.json`. Al terminar anota los scripts de `package.json` en el registro y se los pasa al
-  modelo, que puede no repetirlos en su respuesta. No ejecuta ninguno; si hace falta alguno, lo ejecutas
-  tú aparte.
+  `package-lock.json`. Al terminar, la aplicación muestra siempre la lista de scripts de `package.json`
+  (`build`, `test`…), la repita el modelo o no. No ejecuta ninguno; si hace falta alguno, lo ejecutas tú
+  aparte.
 - Solo paquetes de PyPI o del registro de npm, por su nombre. Si algo pide una dirección, una ruta, otro
   índice u otra fuente, no se instala nada y dice qué es.
 - La vista previa lista los paquetes que pide el proyecto (hasta 50, y cuántos más). pip y npm instalan

@@ -100,8 +100,11 @@ Las pide la aplicación, no el prompt, según el nivel de la acción (tabla de a
   nombre de un archivo o de una carpeta nunca confirma nada.
 - Si el modelo llama a una acción de nivel 1 o más sin tu «sí», la aplicación no la ejecuta: la
   deja en espera y te muestra un «Plan (generado por la aplicación)» con la acción y su ruta
-  completa. Si respondes «sí», la ejecuta ella, una vez y por la misma puerta; cualquier otra
-  respuesta la descarta.
+  completa. Si la respuesta del modelo ya trae un Plan que dice lo mismo (la misma acción, con su
+  ruta completa y lo demás que haga), ves solo ese; si no, solo el de la aplicación. Si respondes
+  «sí», la ejecuta ella, una vez y por la misma puerta; cualquier otra respuesta la descarta.
+- Lo que ya se hizo se muestra siempre: si el proveedor del modelo falla después de una acción, ves
+  el resultado que dio la aplicación y, detrás, el error.
 - Un «sí» cuando no hay nada pendiente de confirmar no hace nada: «No hay ninguna acción pendiente
   de confirmar.».
 - El Plan de una acción sin ruta (vaciar la Papelera, apagar, la caché DNS…) tiene que nombrarla;

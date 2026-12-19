@@ -38,10 +38,12 @@ from voxdesk.motor import (
     ErrorMotor,
     MotorCompatible,
     MotorSDK,
+    contar_tokens_del_prompt,
     herramientas_compatibles,
     mensajes_compatibles,
     segundos_de_espera,
     sin_razonamiento,
+    tokens_de_la_peticion,
 )
 
 DIR_APP = Path(__file__).resolve().parent.parent
@@ -626,8 +628,16 @@ def test_peticion_demasiado_grande_y_cuenta_del_proveedor_ocultas(crear_acciones
         "message": "Request too large for model `m` in organization `org_01abcdefghij` on input "
                    "tokens per minute (ITPM): Limit 7000, Requested 7128"}})
     agente_, cliente, esperas, _ = agente(crear_acciones, [grande])
+    agente_._system = "SYSTEM" * 1000
     texto = enviar(agente_, "hola")
-    assert "(413)" in texto and "Limit 7000" in texto and "6 600 tokens" in texto
+    assert "(413)" in texto and "Limit 7000" in texto
+    # El tamaño es el de lo que se envió, no una cifra fija.
+    real = contar_tokens_del_prompt("SYSTEM" * 1000, agente_._herramientas)["tokens_total"]
+    _, total = tokens_de_la_peticion(cliente.peticiones[0])
+    prompt, entera = (f"{n:,}".replace(",", " ") for n in (real, total))
+    assert " " in prompt and 2000 < real < total
+    assert (f"El prompt de VOX Desk ocupa unos {prompt} tokens y esta petición, con la "
+            f"conversación, unos {entera}:") in texto
     assert "org_01abcdefghij" not in texto and "org_***" in texto
     assert len(cliente.peticiones) == 1 and esperas == []  # no se reintenta
 

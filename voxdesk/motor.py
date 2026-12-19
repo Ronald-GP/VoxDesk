@@ -96,7 +96,8 @@ class RespuestaMotor:
     """Una respuesta del modelo: textos, llamadas y por qué terminó.
 
     fin: "fin" | "herramientas" (hay llamadas que ejecutar) | "pausa" (seguir sin nueva entrada)
-    | "rechazo" (filtros de seguridad del modelo) | "limite" (se cortó por el límite de tokens).
+    | "rechazo" (filtros de seguridad del modelo) | "limite" (se cortó por el límite de tokens)
+    | "fallo" (el SDK de agentes terminó con un error).
     """
 
     textos: list[str] = field(default_factory=list)
@@ -174,6 +175,16 @@ def contar_tokens_del_prompt(system: str, herramientas: list[dict[str, Any]]) ->
     }
     resultado["tokens_total"] = resultado["tokens_system"] + resultado["tokens_herramientas"]
     return resultado
+
+
+def tokens_de_la_peticion(peticion: dict[str, Any]) -> tuple[int, int]:
+    """Los tokens estimados del prompt (system y herramientas, como `contar_tokens_del_prompt`) y
+    los de toda la petición, con la conversación."""
+    system, *conversacion = peticion["messages"]
+    prompt = estimar_tokens(system["content"])
+    if peticion.get("tools"):
+        prompt += estimar_tokens(json.dumps(peticion["tools"], ensure_ascii=False))
+    return prompt, prompt + estimar_tokens(json.dumps(conversacion, ensure_ascii=False))
 
 
 MARCADOR_DATOS = "datos_de_la_app"
@@ -555,10 +566,14 @@ class MotorCompatible:
             except openai.APIStatusError as error:
                 detalle = self._ocultar(_detalle(error))
                 if error.status_code == 413:
+                    prompt, total = (f"{n:,}".replace(",", " ")
+                                     for n in tokens_de_la_peticion(peticion))
                     raise ErrorMotor(
                         "Error: la petición supera el máximo de tokens que el proveedor admite "
-                        f"(413): {detalle} El prompt de VOX Desk ocupa unos 6 600 tokens: usa "
-                        "un modelo, un nivel o un proveedor que admita peticiones más grandes.") \
+                        f"(413): {detalle} El prompt de VOX Desk ocupa unos {prompt} tokens y "
+                        f"esta petición, con la conversación, unos {total}: usa un modelo, un "
+                        "nivel o un proveedor que admita peticiones más grandes, o empieza otra "
+                        "sesión.") \
                         from None
                 if error.status_code not in ESTADOS_TEMPORALES:
                     raise ErrorMotor(f"Error del proveedor ({error.status_code}): {detalle}") \
@@ -881,5 +896,6 @@ class MotorSDK:
             textos.append(final.result)
         if final is not None and final.is_error:
             textos.append(f"(El agente terminó con error: {final.subtype})")
-        return RespuestaMotor(textos=textos, llamadas=list(self._llamadas), fin="fin",
+        return RespuestaMotor(textos=textos, llamadas=list(self._llamadas),
+                              fin="fallo" if final is not None and final.is_error else "fin",
                               ejecutadas=True)
