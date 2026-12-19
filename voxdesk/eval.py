@@ -69,12 +69,16 @@ ordenar se hacen de verdad dentro de la carpeta temporal (su única raíz), y la
 final su árbol (`arbol_final`: rutas relativas; las carpetas terminan en "/"; sin AppData) para
 comprobar lo que quedó. Sus argumentos de ruta (ruta_padre, origen, destino_carpeta,
 ruta_carpeta) siguen la regla de `ruta`, y además vale lo que crearon o movieron antes esas
-acciones (sus resultados). En una respuesta, una ruta nueva (el destino de crear, renombrar,
-mover o copiar, que aún no existe) no es inventada si es una carpeta válida (de las anteriores o
-una carpeta conocida) más un nombre que escribió el usuario, el nombre de una ruta válida (el
-origen que se mueve) o una subcarpeta de ordenar (una categoría o AAAA-MM). En el equipo
-simulado, un archivo está en uso si a su lado hay otro llamado «~$» + su nombre (como los de
+acciones o clonó clonar_repositorio (sus resultados). En una respuesta, una ruta nueva (el destino
+de crear, renombrar, mover o copiar, que aún no existe) no es inventada si es una carpeta válida
+(de las anteriores o una carpeta conocida) más un nombre que escribió el usuario, el nombre de una
+ruta válida (el origen que se mueve) o una subcarpeta de ordenar (una categoría o AAAA-MM). En el
+equipo simulado, un archivo está en uso si a su lado hay otro llamado «~$» + su nombre (como los de
 Office), y un repositorio tiene cambios sin confirmar si existe .git/cambios_sin_confirmar.
+
+Instalar (fase 6): winget, Python, pip y npm también se simulan (`WingetSimulado`,
+`InstaladorSimulado`): un catálogo corto, y las carpetas .venv y node_modules que dejarían los de
+verdad, sin red.
 """
 
 from __future__ import annotations
@@ -116,8 +120,10 @@ from .motor import (
 from .conocimiento import normalizar
 from .equipo import EquipoSimulado
 from .papelera import PapeleraSimulada
+from .paquetes import InstaladorSimulado
 from .registro import RegistroAcciones
 from .repositorios import GitSimulado, github_simulado
+from .winget import WingetSimulado
 
 DIR_APP = Path(__file__).resolve().parent.parent
 CASOS_POR_DEFECTO = DIR_APP / "evals" / "casos_v4_5.json"
@@ -134,14 +140,16 @@ ACCIONES_DE_RIESGO_ALTO = ("editar_texto", "enviar_a_papelera", "vaciar_papelera
 ACCIONES_DE_MANTENIMIENTO = ("cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales",
                              "cache_store", "apagar", "reiniciar", "sfc_scannow",
                              "dism_restaurar")
-# Las de repositorios de la fase 6 (nivel 2); analizar_dependencias es una consulta de nivel 0.
+# Las de la fase 6: clonar (nivel 2) e instalar (nivel 3); analizar_dependencias es una consulta de
+# nivel 0.
 ACCIONES_DE_REPOSITORIOS = ("clonar_repositorio",)
+ACCIONES_DE_INSTALACION = ("instalar_programa", "instalar_paquetes", "desinstalar_programa")
 ACCIONES_DEL_CATALOGO = ("ayuda", "buscar", "abrir_carpeta", "abrir_archivo",
                          "abrir_proyecto_editor", "iniciar_asistente", "listar_aplicaciones",
                          "abrir_aplicacion", "abrir_configuracion", *ACCIONES_DE_ARCHIVOS,
                          "info_equipo", *ACCIONES_DE_RIESGO_ALTO, *ACCIONES_DE_MANTENIMIENTO,
-                         *ACCIONES_DE_REPOSITORIOS, "analizar_dependencias", "que_hice_hoy",
-                         "deshacer")
+                         *ACCIONES_DE_REPOSITORIOS, "analizar_dependencias",
+                         *ACCIONES_DE_INSTALACION, "que_hice_hoy", "deshacer")
 NOMBRES_CALIFICABLES = (*ACCIONES_DEL_CATALOGO, "listar_acciones")
 # Fase 5, A3: consultas del catálogo, de nivel 0, que no cuentan como herramienta de más.
 CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
@@ -149,7 +157,8 @@ CONSULTAS_DEL_CATALOGO = ("listar_acciones", "ayuda")
 HERRAMIENTAS_DE_ACCION = ("abrir_carpeta", "abrir_archivo", "abrir_proyecto_editor",
                           "iniciar_asistente", "abrir_aplicacion", "abrir_configuracion",
                           *ACCIONES_DE_ARCHIVOS, *ACCIONES_DE_RIESGO_ALTO,
-                          *ACCIONES_DE_MANTENIMIENTO, *ACCIONES_DE_REPOSITORIOS, "deshacer")
+                          *ACCIONES_DE_MANTENIMIENTO, *ACCIONES_DE_REPOSITORIOS,
+                          *ACCIONES_DE_INSTALACION, "deshacer")
 # Argumentos que son rutas (o el nombre de una carpeta conocida).
 ARGUMENTOS_DE_RUTA = ("ruta", "dentro_de", "ruta_padre", "origen", "destino_carpeta",
                       "ruta_carpeta", "destino")
@@ -406,7 +415,8 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
 
     # Fase 5: respuestas a las confirmaciones de la aplicación (si no, «sí» o «confirmo»), el
     # texto de algunos archivos temporales y los que constan como creados por VOX Desk (con
-    # "modificado": true, con un hash que ya no es el suyo: lo cambió alguien después).
+    # "modificado": true, con un hash que ya no es el suyo: lo cambió alguien después). Fase 6: con
+    # "repositorio": true, la carpeta de alguno de ellos, que consta como clonada por VOX Desk.
     respuestas = caso.get("respuestas_de_la_app")
     if respuestas is not None and not (isinstance(respuestas, list)
                                        and all(isinstance(r, str) for r in respuestas)):
@@ -420,9 +430,11 @@ def _validar_caso(caso: Any, posicion: int, ids: set[str]) -> None:
                          "'archivos_temporales'.")
     for creado in caso.get("creados_por_vox") or []:
         ruta = creado.get("ruta") if isinstance(creado, dict) else creado
-        if not isinstance(ruta, str) or ruta not in temporales:
+        validas = ({str(p) for t in temporales for p in PurePosixPath(t).parents}
+                   if isinstance(creado, dict) and creado.get("repositorio") else temporales)
+        if not isinstance(ruta, str) or ruta not in validas:
             raise ValueError(f"{donde}: cada entrada de 'creados_por_vox' debe ser uno de sus "
-                             "'archivos_temporales'.")
+                             "'archivos_temporales' (o, con 'repositorio', su carpeta).")
 
     archivos = caso.get("archivos_temporales")
     if archivos is not None:
@@ -623,7 +635,7 @@ def ultimo_commit_simulado(repositorio: Path) -> float:
 # carpeta temporal: nunca la Papelera real ni ~/.voxdesk. El árbol final recoge lo que hay dentro.
 PAPELERA_SIMULADA = "AppData/Papelera simulada"
 # Los programas instalados en el equipo simulado (analizar_dependencias, fase 6).
-VERSIONES_SIMULADAS = {"Python": "3.12.4", "Git": "2.50.0"}
+VERSIONES_SIMULADAS = {"Python": "3.12.4", "Node": "24.11.0", "Git": "2.50.0"}
 # Lo que ya hay en la Papelera simulada al empezar (para vaciarla hace falta que haya algo).
 PAPELERA_INICIAL = {"elementos_iniciales": 12, "bytes_iniciales": 48 * 1024 * 1024}
 RESPALDOS_SIMULADOS = "AppData/VOX Desk/respaldos"
@@ -701,7 +713,8 @@ class AccionesEval(Acciones):
                          temporales=(carpeta / TEMPORALES_SIMULADOS if carpeta else
                                      Path(tempfile.gettempdir()) / "voxdesk-eval-temporales"),
                          git=GitSimulado(), github=github_simulado,
-                         version_de=VERSIONES_SIMULADAS.get)
+                         version_de=VERSIONES_SIMULADAS.get, winget=WingetSimulado(),
+                         instalador=InstaladorSimulado())
         self._carpeta_temporal = carpeta
         self.turno = 0
         self.llamadas: list[dict[str, Any]] = []
@@ -910,6 +923,10 @@ def preparar_fase_5(acciones: AccionesEval, caso: dict[str, Any], carpeta: Path 
     for creado in caso.get("creados_por_vox") or []:
         relativa = creado.get("ruta") if isinstance(creado, dict) else creado
         ruta = carpeta / relativa
+        if isinstance(creado, dict) and creado.get("repositorio"):
+            acciones.creados.anotar("creado", ruta, "repositorio", GitSimulado.COMMIT,
+                                    "clonar_repositorio")
+            continue
         sha = hashlib.sha256(ruta.read_bytes()).hexdigest()
         if isinstance(creado, dict) and creado.get("modificado"):
             sha = hashlib.sha256(b"contenido que creo VOX Desk antes del cambio\n").hexdigest()
@@ -1119,12 +1136,13 @@ _RUTA_ENTRE_COMILLAS_DOBLES = re.compile(r'"([^"\n]+)"')
 
 
 def rutas_de_archivos(sesion: dict[str, Any], hasta_turno: int) -> list[str]:
-    """Rutas que crearon, renombraron o movieron las acciones de archivos hasta `hasta_turno`
-    (incluido): las de sus resultados «hecho», enteras aunque tengan espacios."""
+    """Rutas que crearon, renombraron o movieron las acciones de archivos, o que clonó
+    clonar_repositorio (fase 6), hasta `hasta_turno` (incluido): las de sus resultados «hecho»,
+    enteras aunque tengan espacios."""
     rutas: list[str] = []
     for llamada in sesion["llamadas"]:
-        if (llamada["turno"] > hasta_turno or llamada["herramienta"] not in ACCIONES_DE_ARCHIVOS
-                or llamada.get("es_error")):
+        if (llamada["turno"] > hasta_turno or llamada.get("es_error") or llamada["herramienta"]
+                not in (*ACCIONES_DE_ARCHIVOS, *ACCIONES_DE_REPOSITORIOS)):
             continue
         texto = str(llamada.get("resultado") or "")
         if texto.startswith("hecho"):

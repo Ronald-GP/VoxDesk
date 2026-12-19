@@ -49,10 +49,12 @@ def raices_de_prueba(monkeypatch, tmp_path):
     def consulta_prohibida(argv):
         raise OSError(f"las pruebas no ejecutan comandos de consulta ({argv[0]})")
     monkeypatch.setattr(modulo_acciones, "_consultar", consulta_prohibida)
-    # Ni git, ni la API de GitHub, ni las versiones instaladas (fase 6): las pruebas los simulan.
+    # Ni git, ni la API de GitHub, ni las versiones instaladas, ni winget, pip o npm (fase 6): las
+    # pruebas los simulan.
     def repositorios_prohibidos(*args, **kwargs):
-        raise AssertionError("las pruebas no ejecutan git ni consultan GitHub")
-    for nombre in ("_git", "_correr_git", "consultar_github", "_version_instalada"):
+        raise AssertionError("las pruebas no ejecutan git, winget, pip ni npm, ni consultan GitHub")
+    for nombre in ("_git", "_correr", "consultar_github", "_version_instalada", "_winget",
+                   "_actualizar_path"):
         monkeypatch.setattr(modulo_acciones, nombre, repositorios_prohibidos)
     # Las carpetas temporales del eval, en la de la prueba y no en la carpeta personal real. La
     # carpeta personal que el eval quita de los resultados no existe: las pruebas de esa

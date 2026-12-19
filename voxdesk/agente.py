@@ -16,9 +16,9 @@ Fase 5, bloque A:
   `SIN_PENDIENTE`, sin llamar al modelo.
 
 System prompt (`construir_system_prompt`): conocimiento/PROMPT.md, las carpetas conocidas de este
-equipo con su ruta (`carpetas_compactas`) y el perfil del usuario (`perfil_compacto`). Si el usuario
-lo cambia con /perfil, `Agente.actualizar_perfil` lo recompone. El catálogo de acciones no va en el prompt: va en la
-descripción de la herramienta ejecutar_accion, generada desde el código.
+equipo con su ruta (`carpetas_compactas`) y el perfil del usuario. Si el usuario lo cambia con
+/perfil, `Agente.actualizar_perfil` lo recompone. El catálogo de acciones no va en el prompt: va en
+la descripción de la herramienta ejecutar_accion, generada desde el código.
 
 El motor sale de la sección [motor] de config.toml (`crear_agente`):
 - proveedor "compatible": `MotorCompatible`, cualquier API de chat compatible (nube o local).
@@ -42,7 +42,7 @@ from dotenv import dotenv_values
 
 from . import registro
 from .acciones import Acciones, Resultado
-from .catalogo import PERFILES, es_afirmacion, tiene_plan
+from .catalogo import es_afirmacion, tiene_plan
 # Valores por defecto de modelo y esfuerzo: config.py (campos modelo y esfuerzo de config.toml).
 from .config import (
     ESFUERZO_POR_DEFECTO,
@@ -124,18 +124,13 @@ def carpetas_compactas(carpetas: list[CarpetaConocida]) -> str:
     return "\n".join(f"- {c.nombre}: {c.ruta.as_posix()}" for c in carpetas)
 
 
-def perfil_compacto(perfil: str) -> str:
-    """El perfil del usuario y el nivel máximo de cada uno, en una línea."""
-    return f"{perfil} (nivel: {', '.join(f'{p} {n}' for p, n in PERFILES.items())})"
-
-
 def componer_system_prompt(prompt: str, carpetas: list[CarpetaConocida],
                            perfil: str | None = None) -> str:
-    """Prompt principal + carpetas conocidas + perfil. Lo usan la app, el eval y la prueba de
-    capacidad."""
+    """Prompt principal + carpetas conocidas + perfil (qué acciones están desactivadas y con cuál se
+    activan va en el catálogo). Lo usan la app, el eval y la prueba de capacidad."""
     texto = (f"{prompt.strip()}\n\n<carpetas_conocidas>\n{carpetas_compactas(carpetas)}\n"
              "</carpetas_conocidas>")
-    return f"{texto}\n<perfil>{perfil_compacto(perfil)}</perfil>" if perfil else texto
+    return f"{texto}\n<perfil>{perfil}</perfil>" if perfil else texto
 
 
 # ---------------------------------------------------------------------------

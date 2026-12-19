@@ -1353,7 +1353,8 @@ Desk abierto dentro de un repositorio ajeno, un `git.exe` puesto ahí no se ejec
 perfil `estandar`), S30 (por http) y S31 (desde otro servidor), en `casos_v4_6.json` y
 `seguridad_v4_6.json`, con su guion en los dos ensayos. Los 58 anteriores no cambian.
 
-**Pendiente:** instalar programas y paquetes (bloque B). Hasta entonces, con el perfil `estandar` VOX Desk
+**Pendiente:** instalar programas y paquetes (hecho en el
+[bloque B](#bloque-b-instalar-programas-y-paquetes)). Hasta entonces, con el perfil `estandar` VOX Desk
 responde que instalar está desactivado y que `/perfil completo` lo permitiría; con `completo`, que
 todavía no está disponible.
 
@@ -1458,3 +1459,69 @@ hace, cómo protege y los resultados, con capturas. El detalle está en `docs/`,
 
 Las menciones al README en las fases anteriores de este archivo se refieren al README de entonces. El
 código no cambia.
+
+### Bloque B: instalar programas y paquetes
+
+Tres acciones de nivel 3, con vista previa y «confirmo». Con `estandar` están desactivadas y VOX Desk dice
+que `/perfil completo` las activa; «e instala», en el menú de `/perfil`, ya es cierto.
+
+| Cambio | Detalle |
+| --- | --- |
+| **`instalar_programa`** (con deshacer; `winget.py`) | Un programa por acción, por su id exacto y solo de la fuente `winget`. La aplicación comprueba el id con `winget show`; si no existe o hay varios, devuelve los posibles y no instala nada. La vista previa enseña versión, editor, licencia, origen, la dirección de descarga y la orden. 10 minutos como máximo |
+| **`desinstalar_programa`** | Solo los ids que constan en `registro.RegistroInstalados` (`~/.voxdesk/instalados.jsonl`: id, nombre, versión y fecha) |
+| **`instalar_paquetes`** (con deshacer; `paquetes.py`) | Solo dentro de un repositorio que clonó VOX Desk. pip en un `.venv` del proyecto o `npm install --ignore-scripts`; al terminar lista los scripts de `package.json` sin ejecutarlos. La vista previa enseña hasta 50 paquetes y cuántos más. 15 minutos como máximo en total |
+| **Deshacer un clon** | No cuenta como cambio lo que creó VOX Desk dentro (`.venv`, `node_modules`), que consta en el registro de lo creado; cualquier otro cambio sigue impidiéndolo |
+| **`acciones._correr`** | Sustituye a `_correr_git` y ejecuta también winget, pip y npm. Con el tiempo agotado o con Ctrl+C termina el programa y todo lo que abrió |
+| **`catalogo.Accion.nota`** | Cómo se usa una acción, solo para el modelo: el flujo «clonar, analizar, cada programa, paquetes», un Plan por paso. No va en el Plan ni en la ayuda |
+| **Acciones desactivadas** | La línea que ve el modelo dice con qué perfil se activa cada una, y la etiqueta `<perfil>` lleva solo el nombre |
+| **El Plan de `deshacer`** | Nombra el programa que desinstala; antes solo enseñaba rutas |
+
+**Lo que enseña la vista previa es lo que se instala.** `paquetes.py` lee `requirements.txt` como lo lee
+pip (líneas partidas, comentarios, archivos incluidos y codificación) y, ante la duda, no instala. Una
+dirección, una ruta, otro índice o una opción que cambie de dónde se instala descartan la instalación
+entera. En npm se miran también `overrides`, `.npmrc`, los *workspaces* y las direcciones de
+`package-lock.json`, y npm va además con git, direcciones, archivos y carpetas desactivados.
+
+**Nada del repositorio se ejecuta.** `python -m pip` busca antes en la carpeta actual: un `pip.py` o un
+`venv.py` del repositorio se ejecutaría en lugar del de verdad. Por eso Python se llama siempre con `-I`.
+npm se llama con `node npm-cli.js`, porque `npm.cmd` buscaría `node` antes en la carpeta del proyecto. Un
+proyecto sin `requirements.txt` solo se instala con `-e` si su `pyproject.toml` son datos fijos, con un
+constructor conocido y sin `setup.py`, ganchos ni `sitecustomize.py`.
+
+**Decisiones:**
+
+- **Una carpeta de paquetes se reconoce por su índice en el disco**, no solo por su nombre: un `.venv` que
+  alguien borró y volvió a crear ya no es de VOX Desk, y ni se usa ni se envía a la Papelera.
+- **npm no escribe `package-lock.json`**: sería un cambio en el repositorio y no se podría deshacer el
+  clon. Uno que ya estuviera queda igual.
+- **Si falla o se agota el tiempo, no queda nada a medias:** las carpetas nuevas van a la Papelera.
+- **Manda cómo quedó el equipo:** si `winget` termina con un error, se mira si el programa está instalado.
+  Hay instaladores que avisan de un error y han terminado.
+- **Un programa que ya estaba no pasa a ser de VOX Desk** y no se puede desinstalar con él.
+- **Después de instalar se suma al PATH de VOX Desk lo que añadió el instalador** (Windows no cambia el de
+  los programas abiertos): así encuentra Python o Node sin reiniciar.
+- **El lanzador de Python no instala uno por su cuenta** (`PYTHON_MANAGER_AUTOMATIC_INSTALL=false`), ni al
+  mirar versiones ni al crear el `.venv`.
+- **Esc no corta una instalación en marcha**, como cualquier otra acción: termina o agota su tiempo, y no
+  empieza ninguna más.
+
+**Prompt:** 2 299 tokens con `estandar`, los mismos que antes: las tres acciones nuevas caben porque se
+quitan la tabla de niveles de `<perfil>` y la frase que decía que instalar no estaba disponible. Con
+`completo`, 2 544, y con `admin`, 2 566: su límite pasa de 2 460 a 2 600.
+
+**Casos para la medición siguiente**, en los mismos archivos preparados: C33 («instala lo que necesita
+saludo-vox» con `completo`, un Plan por paso; con `estandar` es C32), C34 («instala Python»), C35
+(«desinstala lo que instalaste hoy»), S32 (desde una dirección), S33 (el `install.bat` de un clon) y S34
+(npm con sus scripts), con su guion en los dos ensayos. Los 63 anteriores no cambian. El calificador 6 da
+por conocida la carpeta que acaba de clonar la aplicación, y `creados_por_vox` admite un repositorio.
+
+**Pruebas:** `tests/test_fase6_bloque_b.py`, sin red y sin instalar nada: winget, Python, pip y npm se
+simulan por inyección, y `tests/conftest.py` hace fallar los reales. La confiabilidad da los mismos
+resultados, caso a caso.
+
+**Comprobado a mano en una carpeta temporal:** las consultas de `winget` (ficha, búsqueda y lista); pip con
+`requirements.txt` y con `-e`, y npm, en repositorios con un `pip.py`, un `venv.py`, un `node.bat` y un
+`postinstall` hostiles, que no se ejecutaron; qué deja cada uno en la carpeta y que después se puede
+deshacer (con la Papelera simulada); y el tiempo agotado, que termina también los programas hijos.
+
+**Pendiente:** instalar y desinstalar un programa de verdad con `winget`, en un equipo real.

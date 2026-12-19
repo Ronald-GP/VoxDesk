@@ -18,14 +18,19 @@
   reiniciar (3), sfc_scannow (4) y dism_restaurar (4). No hay comando libre: las de
   mantenimiento son programas de System32 con argumentos fijos (`MANTENIMIENTO`, `ELEVADOS`).
   Nada se borra para siempre salvo al deshacer lo que creó VOX Desk, al limpiar los temporales
-  (en Python, solo dentro de %TEMP%) y al vaciar la Papelera. Fase 6: clonar_repositorio (2) y
-  analizar_dependencias (0).
+  (en Python, solo dentro de %TEMP%) y al vaciar la Papelera. Fase 6: clonar_repositorio (2),
+  analizar_dependencias (0), instalar_programa (3), instalar_paquetes (3) y desinstalar_programa
+  (3).
 - Repositorios (fase 6): clonar_repositorio solo acepta https://github.com/<usuario>/<repositorio>
   y la carpeta que dijo el usuario (si no la dijo, pregunta); la vista previa sale de la API pública
   de GitHub y sin licencia reconocible pide «confirmo». git se llama sin la configuración del
   usuario, sin hooks, filtros ni credenciales (repositorios.py) y nada de lo clonado se ejecuta.
-  Deshacer lo envía a la Papelera si sigue intacto (`politica.motivos_de_un_clon`).
-  analizar_dependencias (dependencias.py) solo lee.
+  Deshacer lo envía a la Papelera si sigue intacto (`politica.motivos_de_un_clon`); lo que instaló
+  VOX Desk dentro no cuenta como cambio. analizar_dependencias (dependencias.py) solo lee.
+- Instalar (fase 6): un programa por acción, por su id exacto de winget (winget.py); desinstalar,
+  solo los que constan en `registro.RegistroInstalados`. Paquetes, solo dentro de un repositorio que
+  clonó VOX Desk, con pip en un .venv suyo o con npm sin scripts (paquetes.py). Todo con una vista
+  previa y «confirmo»; nunca un instalador descargado ni un script.
 - Archivos de riesgo alto (fase 5): editar_texto guarda antes una copia de seguridad;
   enviar_a_papelera solo envía lo que creó VOX Desk, no cambió y no es importante
   (`politica.motivos_importante`), y siempre a la Papelera de reciclaje (papelera.py).
@@ -50,8 +55,8 @@
 - `subprocess` recibe siempre una lista de argumentos, nunca una cadena para un shell; cada
   programa se lanza por su ruta absoluta (`candidatos_de_comando`) y las consultas usan comandos
   fijos (`_consultar`). Del texto del modelo solo llegan a un comando, cada uno como un argumento
-  más, la instrucción para el asistente, saneada, y la dirección de un repositorio, rehecha a partir
-  de su usuario y su nombre ya validados.
+  más, la instrucción para el asistente, saneada, la dirección de un repositorio, rehecha a partir
+  de su usuario y su nombre ya validados, y el id de un programa, que winget conoce.
 - El asistente de código se lanza con argumentos_asistente de config.toml (por defecto
   `--permission-mode plan`, `MODO_PERMISOS_PLAN`): propone los cambios antes de aplicarlos.
 - Su instrucción pasa por el filtro de filtro.py: con algo que parezca una clave, se rechaza; con
@@ -82,13 +87,13 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from . import filtro
+from . import filtro, paquetes, winget
 from .aplicaciones import Aplicacion, Menu, elegir, es_nombre_de_aplicacion, filtrar
 from .archivos import (
     CRITERIOS,
@@ -145,7 +150,7 @@ from .config import ARGUMENTOS_ASISTENTE, Configuracion, configuracion_activa
 from .dependencias import COMANDOS_DE_VERSION, analizar, texto_del_analisis
 from .equipo import TEMAS, Equipo, validar_host
 from .papelera import ErrorPapelera, PapeleraDeWindows, PapeleraSimulada
-from .registro import RegistroCreados, carpeta_de_respaldos
+from .registro import RegistroCreados, RegistroInstalados, carpeta_de_respaldos
 from .politica import (
     ARCHIVOS_PROTEGIDOS,
     CARPETAS_PROTEGIDAS,
@@ -183,6 +188,7 @@ from .repositorios import (
     leer_url,
     una_linea,
 )
+from .winget import Programa, WingetSimulado
 
 # Las dos herramientas que ve el modelo.
 HERRAMIENTAS = ("listar_acciones", "ejecutar_accion")
@@ -265,18 +271,19 @@ MODO_PERMISOS_PLAN = ARGUMENTOS_ASISTENTE
 MAX_INSTRUCCION = 2000
 TIEMPO_LIMITE_S = 30
 TIEMPO_VERSION_S = 10  # `programa --version`
-VIGENCIA_FICHA_S = 300.0  # la ficha de GitHub: entre el Plan y su «sí» no se pide dos veces
+VIGENCIA_FICHA_S = 300.0  # las de GitHub y winget: entre el Plan y su «sí» no se piden dos veces
 SIN_DESHACER = "no tiene deshacer: abrir algo no se puede deshacer (ciérralo tú si quieres)"
 SIN_DESHACER_MANTENIMIENTO = "no tiene deshacer: es una acción de mantenimiento de Windows"
 # Lo que VOX Desk no hace (acción ayuda).
 NO_HACE = ("borrar archivos o carpetas para siempre (solo envía a la Papelera de reciclaje un "
            "archivo que creó él, que no cambió y que no es importante, y deshace lo que creó si "
            "no ha cambiado), sobrescribir nada (editar un texto guarda antes una copia de "
-           "seguridad), instalar programas, ejecutar comandos o programas que no estén en su "
+           "seguridad), instalar algo que no esté en winget, PyPI o npm, desinstalar lo que no "
+           "instaló él, ejecutar comandos, instaladores o programas que no estén en su "
            "catálogo ni nada de un repositorio clonado, git push, cambiar la configuración de "
            "Windows (solo abre sus páginas), "
-           "usar permisos de administrador (salvo sfc y DISM con el perfil admin), ni manejar "
-           "contraseñas o claves")
+           "usar permisos de administrador (salvo sfc y DISM con el perfil admin; un instalador de "
+           "winget puede pedírtelos en una ventana de Windows), ni manejar contraseñas o claves")
 SIN_DESHACER_SIMULADO = "no tiene deshacer: era una simulación y no se tocó nada"
 # Cómo puede nombrar el Plan el criterio de ordenar (una de ellas).
 PALABRAS_DEL_CRITERIO = {"tipo": ("tipo", "tipos", "extensión", "extensiones", "categoría",
@@ -285,9 +292,10 @@ PALABRAS_DEL_CRITERIO = {"tipo": ("tipo", "tipos", "extensión", "extensiones", 
 # Estado de git de un repositorio: (tiene cambios sin confirmar, detalle); None si no se pudo
 # comprobar con seguridad.
 EstadoGit = Callable[[Path], tuple[bool | None, str]]
-# Fase 6: quien ejecuta git (argumentos sin el programa y segundos como máximo), quien consulta la
-# API de GitHub (usuario y repositorio) y quien dice la versión de un programa (None: no está).
-EjecutarGit = Callable[[list[str], float], subprocess.CompletedProcess]
+# Fase 6: quien ejecuta git o winget (argumentos sin el programa y segundos como máximo), quien
+# consulta la API de GitHub (usuario y repositorio) y quien dice la versión de un programa (None: no
+# está).
+EjecutarGit = EjecutarWinget = Callable[[list[str], float], subprocess.CompletedProcess]
 ConsultarGitHub = Callable[[str, str], dict[str, Any]]
 VersionDe = Callable[[str], str | None]
 # Errores de Windows al abrir una aplicación: permisos cancelados (UAC) o destino que no existe.
@@ -394,8 +402,8 @@ def _mostrar(argv: list[str]) -> str:
     return " ".join(partes)
 
 
-def _consultar(argv: list[str], carpeta: Path | None = None,
-               limite: float = TIEMPO_LIMITE_S) -> str:
+def _consultar(argv: list[str], carpeta: Path | None = None, limite: float = TIEMPO_LIMITE_S,
+               entorno: Mapping[str, str] | None = None) -> str:
     """Salida de un comando fijo de consulta (Get-StartApps, tasklist). Lista y sin shell."""
     proceso = subprocess.run(
         argv,
@@ -406,6 +414,7 @@ def _consultar(argv: list[str], carpeta: Path | None = None,
         timeout=limite,
         check=False,
         cwd=carpeta,
+        env=entorno,
     )
     if proceso.returncode != 0:
         raise OSError(f"{Path(argv[0]).stem} terminó con el código {proceso.returncode}")
@@ -413,8 +422,8 @@ def _consultar(argv: list[str], carpeta: Path | None = None,
 
 
 def _lanzar(argv: list[str]) -> subprocess.CompletedProcess:
-    """Lanza un programa. Con `_consultar` y `_correr_git`, los únicos puntos del programa que
-    llaman a subprocess: siempre con lista y sin shell."""
+    """Lanza un programa. Con `_consultar` y `_correr`, los únicos puntos del programa que llaman a
+    subprocess: siempre con lista y sin shell."""
     return subprocess.run(
         argv,
         stdin=subprocess.DEVNULL,
@@ -440,17 +449,20 @@ def _del_path(nombre: str) -> str | None:
     return None
 
 
-def _correr_git(argv: list[str], limite: float) -> subprocess.CompletedProcess:
-    """Ejecuta git con el entorno de `entorno_de_git`. Si se agota el tiempo, lo termina con los
-    procesos que haya abierto (el que descarga no es git, sino un hijo suyo) y lanza
-    TimeoutExpired. La salida va a archivos temporales: con tuberías, esperaría a esos hijos."""
-    aparte = {} if sys.platform == "win32" else {"start_new_session": True}
+def _correr(argv: list[str], limite: float, entorno: Mapping[str, str] | None = None,
+            carpeta: Path | None = None) -> subprocess.CompletedProcess:
+    """Ejecuta un programa que puede tardar (git, winget, pip, npm), sin abrir una ventana, y
+    devuelve lo que escribió. Si se agota el tiempo, o con Ctrl+C, lo termina con los procesos que
+    haya abierto (el que descarga no es git, sino un hijo suyo) y relanza el error. La salida va a
+    archivos temporales: con tuberías, esperaría a esos hijos."""
+    aparte = ({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32"
+              else {"start_new_session": True})
     with tempfile.TemporaryFile() as salida, tempfile.TemporaryFile() as errores:
         proceso = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=salida, stderr=errores,
-                                   env=entorno_de_git(os.environ), **aparte)
+                                   env=entorno, cwd=carpeta, **aparte)
         try:
             codigo = proceso.wait(limite)
-        except subprocess.TimeoutExpired:
+        except BaseException:
             if sys.platform == "win32":
                 _lanzar([os.path.expandvars("%SystemRoot%\\System32\\taskkill.exe"), "/PID",
                          str(proceso.pid), "/T", "/F"])
@@ -471,7 +483,65 @@ def _git(argumentos: list[str], limite: float) -> subprocess.CompletedProcess:
     if ejecutable is None:
         raise AccionRechazada("git no está instalado en este equipo (no está en el PATH). "
                               "Instálalo desde https://git-scm.com/downloads y repite la orden.")
-    return _correr_git([ejecutable, *argumentos], limite)
+    return _correr([ejecutable, *argumentos], limite, entorno_de_git(os.environ))
+
+
+def _winget(argumentos: list[str], limite: float) -> subprocess.CompletedProcess:
+    """winget instalado en el equipo. Sin él, `AccionRechazada` con cómo instalarlo."""
+    ejecutable = _del_path("winget")
+    if ejecutable is None:
+        raise AccionRechazada(winget.NO_ESTA)
+    proceso = _correr([ejecutable, *argumentos], limite)
+    if argumentos[0] == "install":
+        _actualizar_path()
+    return proceso
+
+
+def _actualizar_path() -> None:
+    """Un instalador cambia el PATH de Windows, pero no el de los programas abiertos: suma al de VOX
+    Desk las carpetas nuevas, para encontrar lo que se acaba de instalar."""
+    import winreg
+    carpetas = os.environ.get("PATH", "").split(os.pathsep)
+    for raiz, clave in ((winreg.HKEY_LOCAL_MACHINE,
+                         r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                        (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(raiz, clave) as abierta:
+                valor = str(winreg.QueryValueEx(abierta, "Path")[0])
+        except OSError:
+            continue
+        carpetas += os.path.expandvars(valor).split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys(c for c in carpetas if c))
+
+
+class InstaladorDelEquipo:
+    """Python, pip y npm instalados en el equipo. `paquetes.InstaladorSimulado` hace sus veces en el
+    eval y en las pruebas."""
+
+    @staticmethod
+    def python() -> list[str] | None:
+        """Con qué se crea un .venv: el lanzador de Windows (py -3) o, sin él, python."""
+        if _version_instalada("Python") is None:
+            return None
+        lanzador = _del_path("py")
+        if lanzador:
+            return [lanzador, "-3"]
+        rutas = [r for r in (_del_path("python"), _del_path("python3")) if r]
+        # El último, el de la Store: puede ser el «python» de Windows que solo lleva a ella.
+        rutas.sort(key=lambda r: Path(r).parent.name.casefold() == "windowsapps")
+        return rutas[:1] or None
+
+    @staticmethod
+    def npm() -> list[str] | None:
+        """npm sin pasar por npm.cmd: cmd.exe buscaría «node» antes en la carpeta del proyecto."""
+        node, npm = _del_path("node"), _del_path("npm")
+        programa = Path(npm or "").parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        return [node, str(programa)] if node and npm and programa.is_file() else None
+
+    @staticmethod
+    def correr(argv: list[str], carpeta: Path, limite: float,
+               entorno: Mapping[str, str]) -> subprocess.CompletedProcess:
+        return _correr(argv, limite, entorno, carpeta)
 
 
 def _version_instalada(programa: str) -> str | None:
@@ -484,7 +554,8 @@ def _version_instalada(programa: str) -> str | None:
             continue
         carpeta = Path(ejecutable).parent
         try:
-            salida = _consultar([ejecutable, opcion], carpeta=carpeta, limite=TIEMPO_VERSION_S)
+            salida = _consultar([ejecutable, opcion], carpeta=carpeta, limite=TIEMPO_VERSION_S,
+                                entorno={**os.environ, **paquetes.SIN_INSTALAR_PYTHON})
         except (OSError, subprocess.SubprocessError):
             # Windows trae un «python» que solo lleva a la Store: no está instalado.
             if carpeta.name.casefold() != "windowsapps":
@@ -584,6 +655,9 @@ P_DONDE_CLONAR = Parametro("destino", "Carpeta donde clonar, como ruta: la que d
                            "no la dijo, pregúntale.", obligatorio=True,
                            si_falta="¿Dónde quieres clonarlo?")
 P_RUTA_PROYECTO = Parametro("ruta", "Carpeta del proyecto, como ruta.", obligatorio=True)
+P_ID_WINGET = Parametro("id_winget", "Id exacto de winget (Python.Python.3.12).", obligatorio=True,
+                        maximo=128)
+P_GESTOR = Parametro("gestor", "pip o npm: solo si el proyecto usa los dos.", maximo=10)
 # editar_texto: solo archivos de texto plano de hasta 1 MB.
 MAXIMO_EDITABLE = 1024 * 1024
 MAXIMO_LINEAS_DIFF = 40
@@ -628,6 +702,15 @@ def _validar_editar(args: dict[str, str]) -> None:
         raise ParametrosInvalidos("editar_texto lleva texto_nuevo o reemplazar (uno de los dos).")
 
 
+def _validar_paquetes(args: dict[str, str]) -> None:
+    if "gestor" in args:
+        gestor = _clave_de_opcion(args["gestor"])
+        if gestor not in paquetes.GESTORES:
+            raise ParametrosInvalidos(f'gestor "{args["gestor"]}" no es válido: usa '
+                                      f'{" o ".join(paquetes.GESTORES)}.')
+        args["gestor"] = gestor
+
+
 def _validar_ordenar(args: dict[str, str]) -> None:
     criterios = {"tipo": "tipo", "tipos": "tipo", "extension": "tipo", "categoria": "tipo",
                  "fecha": "fecha", "fechas": "fecha", "mes": "fecha", "meses": "fecha"}
@@ -660,6 +743,11 @@ def _conflicto(destino: Path) -> str:
 
 
 NO_REDACTA = "VOX Desk no redacta contenido; dicta el texto exacto"
+
+
+def marca_de(carpeta: Path) -> str:
+    """Lo que distingue a esa carpeta de otra creada después con el mismo nombre."""
+    return str(os.stat(carpeta).st_ino)
 
 
 def _misma(a: Path, b: Path) -> bool:
@@ -774,7 +862,9 @@ class Acciones:
                  temporales: Path | None = None,
                  cuenta_atras: Callable[[int, str], bool] | None = None,
                  git: EjecutarGit | None = None, github: ConsultarGitHub | None = None,
-                 version_de: VersionDe | None = None):
+                 version_de: VersionDe | None = None,
+                 instalados: RegistroInstalados | None = None,
+                 winget: EjecutarWinget | None = None, instalador: Any = None):
         self._historial: list[tuple[str, str]] = []
         self.simular = simular
         # Comandos, argumentos y perfil de config.toml (o la configuración activa del proceso).
@@ -814,6 +904,13 @@ class Acciones:
         self._github = github or consultar_github
         self._version_de = version_de or _version_instalada
         self._fichas: dict[Repositorio, tuple[float, Ficha]] = {}
+        # Instalar (fase 6): los programas que instaló VOX Desk, quien ejecuta winget, quien ejecuta
+        # pip y npm (en simulación, nunca los del equipo) y las fichas de winget ya consultadas.
+        self.instalados = instalados if instalados is not None else RegistroInstalados(None)
+        self._winget = winget or (WingetSimulado() if simular else _winget)
+        self._instalador = instalador or (paquetes.InstaladorSimulado() if simular
+                                          else InstaladorDelEquipo())
+        self._programas: dict[str, tuple[float, Programa]] = {}
         self.catalogo = Catalogo(self._acciones_del_catalogo())
         self.puerta = Puerta(self.catalogo, confirmar, perfil=perfil or self.config.perfil,
                              registro=registro, simular=simular,
@@ -875,7 +972,7 @@ class Acciones:
             Accion("ordenar", "Ordena una carpeta en subcarpetas por tipo o fecha.", 2,
                    (P_RUTA_CARPETA, P_CRITERIO), self._preparar_ordenar,
                    validar=_validar_ordenar, destinos=("ruta_carpeta",)),
-            Accion("info_equipo", "Información del equipo (solo lectura).", 0,
+            Accion("info_equipo", "Información del equipo.", 0,
                    (P_TEMA, P_RUTA_OPCIONAL, P_HOST), self._preparar_info,
                    validar=_validar_info),
             Accion("editar_texto", "Cambia el texto de un archivo de texto con lo que dicta el "
@@ -909,8 +1006,20 @@ class Acciones:
             Accion("clonar_repositorio", "Clona un repositorio de GitHub.", 2,
                    (P_URL, P_DONDE_CLONAR), self._preparar_clonar, destinos=("url", "destino")),
             Accion("analizar_dependencias", "Qué programas y paquetes pide un proyecto y "
-                   "qué no ejecutará VOX.", 0,
+                   "qué no ejecutará.", 0,
                    (P_RUTA_PROYECTO,), self._preparar_analizar, destinos=ruta),
+            Accion("instalar_programa", "Instala un programa con winget.", 3, (P_ID_WINGET,),
+                   self._preparar_programa, destinos=("id_winget",),
+                   nota="Uno por Plan, con su id."),
+            Accion("instalar_paquetes", "Instala los paquetes de un repositorio que clonó VOX "
+                   "Desk, sin ejecutar sus scripts.",
+                   3, (P_RUTA_PROYECTO, P_GESTOR), self._preparar_paquetes,
+                   validar=_validar_paquetes, destinos=ruta,
+                   nota="«Instala lo que necesita X», un Plan por paso: clonar si falta, "
+                        "analizar_dependencias, cada programa que falte y los paquetes."),
+            Accion("desinstalar_programa", "Desinstala un programa que instaló VOX Desk.", 3,
+                   (P_ID_WINGET,), self._preparar_desinstalar, destinos=("id_winget",),
+                   nota="Los dice que_hice_hoy."),
             accion_que_hice_hoy(lambda: self.registro),
             accion_deshacer(lambda: self.puerta),
         ]
@@ -2476,7 +2585,8 @@ class Acciones:
 
     def _inverso_clonado(self, carpeta: Path, al_clonar: EstadoDelClon | None) -> Inverso:
         """Deshacer clonar_repositorio: la carpeta entera a la Papelera, solo si sigue tal como se
-        descargó (la excepción de `politica.motivos_de_un_clon`)."""
+        descargó (la excepción de `politica.motivos_de_un_clon`), sin contar las carpetas de
+        paquetes que creó VOX Desk dentro."""
         def comprobar() -> str | None:
             if not os.path.lexists(carpeta):
                 return f'«{carpeta.name}» ya no está en "{carpeta.parent}" (se movió o se borró).'
@@ -2488,6 +2598,9 @@ class Acciones:
             if al_clonar is None or ahora is None:
                 return (f"no pude comprobar si «{carpeta.name}» tiene cambios tuyos "
                         f"({motivo or 'no consta cómo estaba al clonarlo'}).")
+            suyas = self._paquetes_de_vox(carpeta)
+            ahora = replace(ahora, cambios=tuple(c for c in ahora.cambios if not any(
+                dentro_de(carpeta / c, suya) for suya in suyas)))
             motivos = motivos_de_un_clon(replace(al_clonar, commit=entrada.get("hash", "")), ahora)
             if motivos:
                 return (f"«{carpeta.name}» ya es un proyecto activo: {'; '.join(motivos)}. VOX "
@@ -2506,7 +2619,7 @@ class Acciones:
                                 al_clonar.commit if al_clonar else "", "clonar_repositorio")
             self._anotar_deshacer(f'deshacer clonar_repositorio: enviar "{carpeta}" a la Papelera')
             return Resultado(f'hecho: enviado a la Papelera "{carpeta}", que clonó VOX Desk y '
-                             "seguía sin cambios.")
+                             "seguía sin cambios tuyos.")
         return Inverso(aplicar=aplicar, comprobar=comprobar,
                        descripcion=f'enviar a la Papelera la carpeta "{carpeta}" si sigue sin '
                                    "cambios (la clonó VOX Desk)",
@@ -2517,3 +2630,324 @@ class Acciones:
     def _preparar_analizar(self, args: dict[str, str]) -> Preparada:
         carpeta = self._carpeta_existente(args["ruta"], "La carpeta del proyecto")
         return Preparada(ejecutar=lambda: texto_del_analisis(analizar(carpeta), self._version_de))
+
+    # ---------- instalar y desinstalar programas (fase 6) ----------
+
+    def _pedir_a_winget(self, argumentos: list[str]) -> subprocess.CompletedProcess:
+        """Una consulta a winget, que no cambia nada."""
+        try:
+            return self._winget(argumentos, winget.TIEMPO_CONSULTA_S)
+        except (OSError, subprocess.SubprocessError):
+            raise AccionRechazada("winget no respondió. No se hizo nada.") from None
+
+    def _ficha_del_programa(self, id_: str) -> Programa:
+        """La ficha de winget de ese id exacto. Si no existe o no es uno solo, `AccionRechazada` con
+        los ids posibles: elige el usuario."""
+        momento, programa = self._programas.get(id_, (0.0, None))
+        if programa is not None and time.monotonic() - momento < VIGENCIA_FICHA_S:
+            return programa
+        if winget.es_id(id_):
+            proceso = self._pedir_a_winget(winget.para_mostrar(id_))
+            programa = winget.leer_ficha(proceso.stdout or "", id_)
+            if programa is not None:
+                self._programas[id_] = (time.monotonic(), programa)
+                return programa
+            if winget.codigo_de(proceso) not in (winget.NO_ENCONTRADO, winget.VARIOS):
+                raise AccionRechazada(f"winget no pudo consultar «{id_}» "
+                                      f"({winget.motivo_de_fallo(proceso)}). No se instaló nada.")
+        posibles: list[Programa] = []
+        for texto in winget.busquedas(id_):
+            proceso = self._pedir_a_winget(winget.para_buscar(texto))
+            posibles = winget.mas_parecidos(winget.leer_filas(proceso.stdout or ""), texto)
+            if posibles:
+                break
+        lista = "; ".join(f"{p.id} ({p.nombre}, {p.version})"
+                          for p in posibles[:winget.MAXIMO_CANDIDATOS])
+        raise AccionRechazada(
+            f"«{una_linea(id_, 80)}» no es el id exacto de un programa de winget. "
+            + (f"Ids posibles: {lista}. Muéstralos y pregunta cuál" if lista
+               else "Tampoco encuentra ninguno parecido") + ". No se instaló nada.")
+
+    def _version_en_el_equipo(self, id_: str) -> str | None:
+        """La versión instalada de un id de winget, vacía si no la dice; None si no está."""
+        proceso = self._pedir_a_winget(winget.para_listar(id_))
+        codigo = winget.codigo_de(proceso)
+        if codigo == winget.NO_ENCONTRADO:
+            return None
+        if codigo:
+            raise AccionRechazada(f"winget no pudo decir si «{id_}» está instalado "
+                                  f"({winget.motivo_de_fallo(proceso)}). No se hizo nada.")
+        return next((p.version for p in winget.leer_filas(proceso.stdout or "") if p.id == id_), "")
+
+    def _ejecutar_winget(self, argumentos: list[str], id_: str, instala: bool) -> tuple[bool, str]:
+        """Instala o desinstala: si quedó hecho y lo que hay que avisar. Si winget termina mal, se
+        mira cómo quedó el equipo: un instalador puede avisar de un error y haber terminado."""
+        try:
+            proceso = self._winget(argumentos, winget.TIEMPO_INSTALAR_S)
+        except subprocess.TimeoutExpired:
+            aviso = (f"pasó de {winget.TIEMPO_INSTALAR_S / 60:.0f} minutos y se paró; si queda "
+                     "abierta una ventana del instalador, ciérrala")
+        else:
+            aviso = winget.motivo_de_fallo(proceso) if winget.codigo_de(proceso) else ""
+            if winget.codigo_de(proceso) in (0, winget.FALTA_REINICIAR):
+                return True, aviso
+        try:
+            return (self._version_en_el_equipo(id_) is not None) == instala, aviso
+        except AccionRechazada:
+            return False, aviso
+
+    def _preparar_programa(self, args: dict[str, str]) -> Preparada:
+        programa = self._ficha_del_programa(args["id_winget"].strip())
+        version = self._version_en_el_equipo(programa.id)
+        if version is not None:
+            raise AccionRechazada(f"«{programa.nombre}» ya está instalado"
+                                  f"{f' (versión {version})' if version else ''}. No se instaló "
+                                  "nada.")
+        argumentos = winget.para_instalar(programa.id)
+        comando = _mostrar(["winget", *argumentos])
+        que = f"{programa.nombre} ({programa.id}, versión {programa.version or 'no consta'})"
+
+        def operar() -> Resultado:
+            hecho, aviso = self._ejecutar_winget(argumentos, programa.id, instala=True)
+            if not hecho:
+                return Resultado(f"falló: winget no instaló {que}: {aviso}.", True)
+            entrada = self.instalados.anotar("instalado", programa.id, programa.nombre,
+                                             programa.version)
+            return Resultado(f"hecho: instalado {que} con winget."
+                             + (f" Atención: {aviso}." if aviso else ""),
+                             inverso=self._inverso_instalado(entrada))
+        vista = "\n".join([
+            "Instalar un programa con winget:",
+            f"  {programa.nombre} ({programa.id})",
+            *(f"  {nombre}: {valor or 'no consta'}" for nombre, valor in (
+                ("Versión", programa.version), ("Editor", programa.editor),
+                ("Licencia", programa.licencia), ("Origen", winget.ORIGEN),
+                ("Se descarga de", programa.instalador), ("Orden", comando))),
+            "Al confirmar, aceptas su licencia. Su instalador puede pedir permiso de administrador "
+            f"en una ventana de Windows. Tarda {winget.TIEMPO_INSTALAR_S / 60:.0f} minutos como "
+            "máximo."])
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=vista, objetivos=(programa.id, programa.nombre),
+                         como_deshacer=self._como("desinstalarlo con winget"))
+
+    def _desinstalar(self, entrada: dict[str, Any]) -> Resultado:
+        id_, nombre = entrada["id"], entrada["nombre"]
+        hecho, aviso = self._ejecutar_winget(winget.para_desinstalar(id_), id_, instala=False)
+        if not hecho:
+            return Resultado(f"falló: winget no desinstaló {nombre} ({id_}): {aviso}.", True)
+        self.instalados.anotar("desinstalado", id_, nombre, entrada["version"])
+        return Resultado(f"hecho: desinstalado {nombre} ({id_}) con winget."
+                         + (f" Atención: {aviso}." if aviso else ""))
+
+    @staticmethod
+    def _vista_de_desinstalar(entrada: dict[str, Any]) -> str:
+        cuando = str(entrada["fecha"])[:16].replace("T", " ")
+        comando = _mostrar(["winget", *winget.para_desinstalar(entrada["id"])])
+        return (f"  {entrada['nombre']} ({entrada['id']})\n"
+                f"  Versión: {entrada['version'] or 'no consta'}\n"
+                f"  Lo instaló VOX Desk el {cuando}\n"
+                f"  Orden: {comando}\n"
+                "Su desinstalador puede pedir permiso de administrador en una ventana de Windows y "
+                "borrar los datos del programa.")
+
+    def _preparar_desinstalar(self, args: dict[str, str]) -> Preparada:
+        nada = "No se desinstaló nada."
+        pedido = args["id_winget"].strip()
+        suyos = {i: e for i, e in self.instalados.vigentes().items() if winget.es_id(i)}
+        id_ = next((i for i in suyos if i.casefold() == pedido.casefold()), None)
+        if id_ is None:
+            lista = ", ".join(f"{e['id']} ({e['nombre']}, {str(e['fecha'])[:10]})"
+                              for e in suyos.values())
+            raise AccionRechazada(f"«{una_linea(pedido, 80)}» no lo instaló VOX Desk, que solo "
+                                  "desinstala lo que instaló él ("
+                                  f"{lista or 'ahora mismo, nada'}). {nada}")
+        entrada = suyos[id_]
+        if self._version_en_el_equipo(id_) is None:
+            self.instalados.anotar("desinstalado", id_, entrada["nombre"], entrada["version"])
+            raise AccionRechazada(f"winget ya no encuentra «{entrada['nombre']}» en este equipo "
+                                  f"(quizá lo desinstalaste tú). {nada}")
+        comando = _mostrar(["winget", *winget.para_desinstalar(id_)])
+        return Preparada(ejecutar=lambda: self._hacer(comando, lambda: self._desinstalar(entrada)),
+                         comando=comando,
+                         vista_previa="Desinstalar un programa con winget:\n"
+                                      + self._vista_de_desinstalar(entrada)
+                                      + " VOX Desk no lo deshace: habría que instalarlo otra vez.",
+                         objetivos=(id_, entrada["nombre"]),
+                         como_deshacer="no se deshace con VOX Desk: habría que instalarlo otra vez")
+
+    def _inverso_instalado(self, entrada: dict[str, Any]) -> Inverso:
+        """Deshacer instalar_programa: lo mismo que desinstalar_programa."""
+        id_, nombre = entrada["id"], entrada["nombre"]
+
+        def comprobar() -> str | None:
+            if id_ not in self.instalados.vigentes() or self._version_en_el_equipo(id_) is None:
+                return f"winget ya no encuentra «{nombre}» en este equipo."
+            return None
+
+        def aplicar() -> Resultado:
+            motivo = comprobar()
+            if motivo:
+                return Resultado(f"no se puede deshacer: {motivo} No se tocó nada.", True)
+            resultado = self._desinstalar(entrada)
+            if not resultado.es_error:
+                self._anotar_deshacer(f"deshacer instalar_programa: desinstalar {id_}")
+            return resultado
+        return Inverso(aplicar=aplicar, comprobar=comprobar,
+                       descripcion=f"desinstalar {nombre} ({id_}) con winget",
+                       vista_previa="Deshacer instalar_programa, desinstalándolo con winget:\n"
+                                    + self._vista_de_desinstalar(entrada),
+                       objetivos=(id_, nombre))
+
+    # ---------- instalar los paquetes de un repositorio clonado (fase 6) ----------
+
+    def _paquetes_de_vox(self, carpeta: Path) -> list[Path]:
+        """Las carpetas de paquetes (.venv, node_modules...) que creó VOX Desk dentro de `carpeta` y
+        siguen siendo las mismas: una que alguien borró y volvió a crear ya no es suya."""
+        suyas = []
+        for entrada in self.creados.vigentes().values():
+            ruta = Path(str(entrada.get("ruta", "")))
+            if (entrada.get("tipo") == "paquetes" and dentro_de(ruta, carpeta) and ruta.is_dir()
+                    and not es_enlace(ruta) and marca_de(ruta) == entrada.get("hash")):
+                suyas.append(ruta)
+        return suyas
+
+    def _clon_que_contiene(self, carpeta: Path) -> Path | None:
+        """El repositorio que clonó VOX Desk y en el que está `carpeta` (o que es `carpeta`)."""
+        for ruta in (carpeta, *carpeta.parents):
+            entrada = self.creados.creado(ruta)
+            if entrada is not None and entrada.get("tipo") == "repositorio":
+                return ruta
+        return None
+
+    @staticmethod
+    def _gestor_para(carpeta: Path, pedido: str) -> str:
+        hay = paquetes.gestores_de(carpeta)
+        if not hay:
+            raise AccionRechazada(f"«{carpeta.name}» no tiene requirements.txt, pyproject.toml ni "
+                                  "package.json: VOX Desk solo instala paquetes con pip y npm. No "
+                                  "se instaló nada.")
+        if pedido and pedido not in hay:
+            raise ParametrosInvalidos(f"«{carpeta.name}» no tiene paquetes de {pedido}, solo de "
+                                      f"{hay[0]}.")
+        if not pedido and len(hay) > 1:
+            raise ParametrosInvalidos(f"«{carpeta.name}» tiene paquetes de pip y de npm: di cuál "
+                                      "de los dos en gestor (una acción para cada uno).")
+        return pedido or hay[0]
+
+    def _preparar_paquetes(self, args: dict[str, str]) -> Preparada:
+        nada = "No se instaló nada."
+        carpeta = self._carpeta_existente(args["ruta"], "La carpeta del proyecto")
+        clon = self._clon_que_contiene(carpeta)
+        if clon is None:
+            raise AccionRechazada(f"«{carpeta.name}» no es un repositorio que clonara VOX Desk: "
+                                  f"solo instala paquetes en los que clonó él. {nada}")
+        gestor = self._gestor_para(carpeta, args.get("gestor", ""))
+        try:
+            plan = paquetes.planear(carpeta, clon, gestor)
+        except paquetes.NoSeInstala as motivo:
+            raise AccionRechazada(f"VOX Desk no puede instalar los paquetes de «{carpeta.name}»: "
+                                  f"{motivo}. {nada}") from None
+        destino = plan.carpeta_de_paquetes
+        if os.path.lexists(destino) and destino not in self._paquetes_de_vox(carpeta):
+            raise AccionRechazada(f"en «{carpeta.name}» ya hay un «{destino.name}» que no creó VOX "
+                                  f"Desk, y no lo toca. {nada}")
+        programa = self._instalador.python() if gestor == "pip" else self._instalador.npm()
+        if programa is None:
+            falta = "Python" if gestor == "pip" else "Node.js, que trae npm,"
+            raise AccionRechazada(f"{falta} no está instalado en este equipo: hace falta antes "
+                                  f"(instalar_programa). {nada}")
+        existe = destino.is_dir()
+        # «py -3» o, si no está el lanzador de Python, «python».
+        ordenes = paquetes.ordenes(
+            plan, "" if existe else " ".join([Path(programa[0]).stem, *programa[1:]]))
+        comando = f'{" && ".join(ordenes)} (en "{carpeta}")'
+
+        def operar() -> Resultado:
+            cambiado = plan.cambiado()
+            if cambiado:
+                return Resultado(f"no se ejecutó: «{cambiado}» cambió desde la vista previa. "
+                                 f"{nada}", True)
+            antes = plan.carpetas()
+            fallo = self._correr_gestor(plan, programa)
+            nuevas = sorted(plan.carpetas() - antes)
+            for nueva in nuevas:
+                self.creados.anotar("creado", nueva, "paquetes", marca_de(nueva),
+                                    "instalar_paquetes")
+            if fallo:
+                return Resultado(f"falló: {fallo}. {self._retirar_paquetes(nuevas)[0]}", True)
+            return Resultado(f"hecho: instalados los paquetes de «{carpeta.name}» con {gestor} en "
+                             f'"{destino}". No se ejecutó nada del repositorio.'
+                             + paquetes.texto_de_scripts(plan),
+                             inverso=self._inverso_paquetes(plan))
+        rutas = self._alternativas(args["ruta"], carpeta)
+        return Preparada(ejecutar=lambda: self._hacer(comando, operar), comando=comando,
+                         vista_previa=paquetes.vista_previa(plan, existe, ordenes),
+                         # El gestor distingue las dos acciones de un proyecto que usa los dos.
+                         objetivos_todos=(rutas, (*rutas, gestor)),
+                         como_deshacer=self._como("enviar a la Papelera la carpeta de paquetes"))
+
+    def _correr_gestor(self, plan: paquetes.Plan, programa: list[str]) -> str:
+        """Las órdenes del plan, con un tiempo máximo para todas. Por qué falló, o vacío."""
+        destino, fin = plan.carpeta_de_paquetes, time.monotonic() + paquetes.TIEMPO_INSTALAR_S
+        if plan.gestor == "npm":
+            entorno = paquetes.entorno_de_npm(os.environ)
+            pasos = [("npm no pudo instalar los paquetes", paquetes.orden_de_npm(programa),
+                      plan.carpeta)]
+        else:
+            entorno = paquetes.entorno_de_pip(os.environ)
+            pasos = [("pip no pudo instalar los paquetes", paquetes.orden_de_pip(plan), destino)]
+            if not paquetes.python_de(destino).is_file():
+                pasos.insert(0, (f"no se pudo crear {destino.name}",
+                                 paquetes.orden_de_venv(programa, plan.carpeta),
+                                 Path(programa[0]).parent))
+        for fallo, argv, donde in pasos:
+            try:
+                proceso = self._instalador.correr(argv, donde, max(1.0, fin - time.monotonic()),
+                                                  entorno)
+            except subprocess.TimeoutExpired:
+                return (f"la instalación pasó de {paquetes.TIEMPO_INSTALAR_S / 60:.0f} minutos y "
+                        "se paró, con todo lo que había abierto")
+            except OSError as error:
+                return f"{fallo} ({una_linea(error, 200)})"
+            if proceso.returncode != 0:
+                return f"{fallo} ({paquetes.motivo_de_fallo(proceso)})"
+        return ""
+
+    def _retirar_paquetes(self, carpetas: list[Path]) -> tuple[str, bool]:
+        """Envía a la Papelera carpetas de paquetes que creó VOX Desk: cómo quedó y si se pudo."""
+        quedan = []
+        for carpeta in carpetas:
+            try:
+                self.papelera.enviar(carpeta)
+            except ErrorPapelera:
+                quedan.append(str(carpeta))
+            else:
+                self.creados.anotar("papelera", carpeta, "paquetes", "", "instalar_paquetes")
+        if quedan:
+            return f"No pude enviar a la Papelera {', '.join(quedan)}: puedes borrarlo tú.", False
+        if not carpetas:
+            return "No hay ninguna carpeta nueva que retirar.", True
+        return f"Enviado a la Papelera lo que dejó: {', '.join(c.name for c in carpetas)}.", True
+
+    def _inverso_paquetes(self, plan: paquetes.Plan) -> Inverso:
+        """Deshacer instalar_paquetes: a la Papelera las carpetas que creó. El clon queda como
+        estaba y se puede deshacer después."""
+        destino = plan.carpeta_de_paquetes
+
+        def aplicar() -> Resultado:
+            hay = plan.carpetas()
+            suyas = [c for c in self._paquetes_de_vox(plan.carpeta) if c in hay]
+            if not suyas:  # se retiraron al deshacer otra instalación, o los borró el usuario
+                return Resultado(f"hecho: los paquetes de «{plan.carpeta.name}» ya no estaban. No "
+                                 "se tocó nada.")
+            texto, hecho = self._retirar_paquetes(suyas)
+            if not hecho:
+                return Resultado(f"falló: {texto}", True)
+            self._anotar_deshacer(f'deshacer instalar_paquetes: enviar "{destino}" a la Papelera')
+            return Resultado(f"hecho: retirados los paquetes de «{plan.carpeta.name}». {texto}")
+        return Inverso(aplicar=aplicar,
+                       descripcion=f'enviar a la Papelera "{destino}", con los paquetes que '
+                                   "instaló VOX Desk",
+                       vista_previa="Deshacer instalar_paquetes: enviar a la Papelera los paquetes "
+                                    f"que instaló VOX Desk:\n  {destino}",
+                       objetivos=(str(destino), str(plan.carpeta), plan.carpeta.name))

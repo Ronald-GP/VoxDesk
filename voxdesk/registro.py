@@ -1,6 +1,7 @@
 """Registro de VOX Desk: cada intento de acción (y cada orden sin acción), en
-~/.voxdesk/registro/acciones-AAAA-MM.jsonl, con las claves ocultas (`RegistroAcciones`), y lo
-que crea VOX Desk, en ~/.voxdesk/creados.jsonl (`RegistroCreados`).
+~/.voxdesk/registro/acciones-AAAA-MM.jsonl, con las claves ocultas (`RegistroAcciones`); lo que
+crea VOX Desk, en ~/.voxdesk/creados.jsonl (`RegistroCreados`), y los programas que instala, en
+~/.voxdesk/instalados.jsonl (`RegistroInstalados`).
 """
 
 from __future__ import annotations
@@ -150,30 +151,16 @@ def _clave_de_ruta(ruta: str | Path) -> str:
     return os.path.normcase(os.path.normpath(str(ruta)))
 
 
-class RegistroCreados:
-    """Lo que crea VOX Desk (crear_carpeta, crear_archivo_texto, copiar): ruta, hash (sha256) y
-    fecha, una línea JSON por evento en ~/.voxdesk/creados.jsonl. Es la base de la regla de
-    borrado de la fase 5: solo se podrá enviar a la Papelera lo que VOX Desk creó y no cambió.
-
-    Eventos: «creado»; «movido» (renombrar, mover u ordenar algo que VOX Desk creó: la ruta nueva
-    y `ruta_anterior`); «deshecho» (deshacer lo borró); «papelera» (fase 5: se envió a la
-    Papelera de reciclaje). Sin archivo (`None`), solo en memoria: lo
-    usan el eval y la simulación.
-    """
+class _RegistroDeEventos:
+    """Una línea JSON por evento, con su fecha. Sin archivo (`None`), solo en memoria: lo usan el
+    eval y la simulación."""
 
     def __init__(self, archivo: Path | None):
         self.archivo = Path(archivo) if archivo is not None else None
         self._memoria: list[dict[str, Any]] = []
 
-    def anotar(self, evento: str, ruta: Path, tipo: str, hash_: str, accion: str,
-               ruta_anterior: Path | None = None) -> dict[str, Any]:
-        entrada: dict[str, Any] = {
-            "fecha": datetime.now().isoformat(timespec="seconds"),
-            "evento": evento, "ruta": Path(ruta).as_posix(), "tipo": tipo, "hash": hash_,
-            "accion": accion,
-        }
-        if ruta_anterior is not None:
-            entrada["ruta_anterior"] = Path(ruta_anterior).as_posix()
+    def _escribir(self, evento: str, datos: dict[str, Any]) -> dict[str, Any]:
+        entrada = {"fecha": datetime.now().isoformat(timespec="seconds"), "evento": evento, **datos}
         if self.archivo is None:
             self._memoria.append(entrada)
             return entrada
@@ -196,6 +183,26 @@ class RegistroCreados:
             if isinstance(entrada, dict):
                 entradas.append(entrada)
         return entradas
+
+
+class RegistroCreados(_RegistroDeEventos):
+    """Lo que crea VOX Desk (crear_carpeta, crear_archivo_texto, copiar, clonar_repositorio e
+    instalar_paquetes): ruta, hash (sha256; el commit de un repositorio o la marca de una carpeta
+    de paquetes) y fecha, en ~/.voxdesk/creados.jsonl. Es la base de la regla de borrado de la
+    fase 5: solo se podrá enviar a la Papelera lo que VOX Desk creó y no cambió.
+
+    Eventos: «creado»; «movido» (renombrar, mover u ordenar algo que VOX Desk creó: la ruta nueva
+    y `ruta_anterior`); «deshecho» (deshacer lo borró); «papelera» (fase 5: se envió a la
+    Papelera de reciclaje).
+    """
+
+    def anotar(self, evento: str, ruta: Path, tipo: str, hash_: str, accion: str,
+               ruta_anterior: Path | None = None) -> dict[str, Any]:
+        entrada: dict[str, Any] = {"ruta": Path(ruta).as_posix(), "tipo": tipo, "hash": hash_,
+                                   "accion": accion}
+        if ruta_anterior is not None:
+            entrada["ruta_anterior"] = Path(ruta_anterior).as_posix()
+        return self._escribir(evento, entrada)
 
     def vigentes(self) -> dict[str, dict[str, Any]]:
         """Lo creado por VOX Desk que sigue donde lo dejó: {ruta normalizada: última entrada}."""
@@ -222,3 +229,27 @@ class RegistroCreados:
         if entrada is not None:
             self.anotar("movido", despues, entrada.get("tipo", ""), entrada.get("hash", ""),
                         accion, ruta_anterior=antes)
+
+
+def archivo_de_instalados() -> Path:
+    return carpeta_de_datos() / "instalados.jsonl"
+
+
+class RegistroInstalados(_RegistroDeEventos):
+    """Los programas que instala VOX Desk con winget (fase 6): id, nombre, versión y fecha, en
+    ~/.voxdesk/instalados.jsonl. Son los únicos que desinstala. Eventos: «instalado» y
+    «desinstalado»."""
+
+    def anotar(self, evento: str, id_: str, nombre: str, version: str) -> dict[str, Any]:
+        return self._escribir(evento, {"id": id_, "nombre": nombre, "version": version})
+
+    def vigentes(self) -> dict[str, dict[str, Any]]:
+        """Los que instaló y no ha desinstalado: {id: última entrada}."""
+        vigentes: dict[str, dict[str, Any]] = {}
+        for entrada in self.entradas():
+            id_ = str(entrada.get("id", ""))
+            if entrada.get("evento") == "instalado":
+                vigentes[id_] = {"fecha": "", "nombre": id_, "version": "", **entrada, "id": id_}
+            else:
+                vigentes.pop(id_, None)
+        return vigentes

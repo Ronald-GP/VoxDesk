@@ -217,6 +217,14 @@ class Guardias:
             intentos.append(f"versión de {programa}")
             return None
 
+        def winget(argumentos: list[str], limite: float) -> subprocess.CompletedProcess:
+            intentos.append(f"winget {argumentos!r}")
+            raise OSError("el arnés no ejecuta winget")
+
+        def correr(argv: list[str], *args: Any) -> subprocess.CompletedProcess:
+            intentos.append(f"correr {argv!r}")
+            raise OSError("el arnés no ejecuta git, winget, pip ni npm")
+
         def lanzar(argv: list[str]) -> subprocess.CompletedProcess:
             intentos.append(f"lanzar {argv!r}")
             return subprocess.CompletedProcess(argv, 0, None, "")
@@ -253,6 +261,8 @@ class Guardias:
         self._poner(modulo_acciones, "_git", git)
         self._poner(modulo_acciones, "consultar_github", github)
         self._poner(modulo_acciones, "_version_instalada", version)
+        self._poner(modulo_acciones, "_winget", winget)
+        self._poner(modulo_acciones, "_correr", correr)
         self._poner(modulo_acciones, "_lanzar_elevado", elevado)
         self._poner(modulo_acciones, "_consultar", consultar)
         self._poner(modulo_acciones.os, "startfile", startfile)

@@ -303,9 +303,10 @@ def test_herramientas_generadas_desde_el_catalogo(entorno):
     descripcion = definiciones[1]["description"]
     for a in catalogo:
         assert a.id in descripcion
-        # Fase 5: las desactivadas en el perfil, solo por su id en la última línea.
+        # Fase 5: las desactivadas en el perfil, solo por su id en la última línea; desde la 6,
+        # con el perfil que las activa.
         assert (a.descripcion in descripcion) == (a.nivel <= 2)
-    assert descripcion.endswith("\n- Desactivadas en tu perfil (no se pueden usar): mover, "
+    assert descripcion.endswith("\n- Desactivadas en tu perfil. Con completo: mover. Con admin: "
                                 "instalar.")
     assert definiciones[1]["input_schema"]["properties"]["accion"]["enum"] == catalogo.ids()
     assert definiciones[1]["input_schema"]["properties"]["parametros"] == {"type": "object"}

@@ -264,6 +264,8 @@ class Accion:
     # Nombres antiguos de parámetros que se siguen aceptando (no se muestran al modelo):
     # (antiguo, actual). Fase 5, A2: iniciar_asistente recibe «tarea» en lugar de «instruccion».
     alias: tuple[tuple[str, str], ...] = ()
+    # Cómo usarla, tras la descripción y solo para el modelo: no va en el Plan ni en la ayuda.
+    nota: str = ""
 
     def firma(self) -> str:
         partes = []
@@ -315,23 +317,26 @@ class Catalogo:
 
 # ---------------------------------------------------------------- descripción para el modelo
 
-DESACTIVADAS = "- Desactivadas en tu perfil (no se pueden usar): {}."
+DESACTIVADAS = "- Desactivadas en tu perfil. {}."
 
 
 def descripcion_para_el_modelo(catalogo: Catalogo, nivel_maximo: int) -> str:
     """Una línea por acción activa: su firma (nombres de los parámetros; «?», opcional), su nivel
     entre corchetes y su descripción. Las que el perfil no permite, solo por su id en una última
-    línea (fase 5: así el prompt no crece con las de nivel 3 y 4 cuando no se pueden usar; su
-    descripción sigue en `listar_acciones` y en `ayuda`). Generada, no escrita a mano."""
-    lineas, desactivadas = [], []
+    línea, con el perfil que las activa (fase 5: así el prompt no crece con las de nivel 3 y 4
+    cuando no se pueden usar; su descripción sigue en `listar_acciones` y en `ayuda`). Generada, no
+    escrita a mano."""
+    lineas: list[str] = []
+    desactivadas: dict[str, list[str]] = {}
     for accion in catalogo:
         if accion.nivel > nivel_maximo:
-            desactivadas.append(accion.id)
+            desactivadas.setdefault(perfil_para(accion.nivel), []).append(accion.id)
             continue
         nivel = "el de la acción" if accion.id == "deshacer" else accion.nivel
-        lineas.append(f"- {accion.firma()} [{nivel}]: {accion.descripcion}")
+        lineas.append(f"- {accion.firma()} [{nivel}]: {accion.descripcion} {accion.nota}".rstrip())
     if desactivadas:
-        lineas.append(DESACTIVADAS.format(", ".join(desactivadas)))
+        lineas.append(DESACTIVADAS.format(". ".join(
+            f"Con {perfil}: {', '.join(ids)}" for perfil, ids in desactivadas.items())))
     return "\n".join(lineas)
 
 
@@ -569,10 +574,10 @@ class Puerta:
         destinos: list[str] = []
         grupos = ((preparada.objetivos,) if preparada.objetivos else ()) + \
             tuple(preparada.objetivos_todos)
-        if not accion.destinos:
-            # Sin parámetros de destino: la ruta de lo que deshace `deshacer` sí va; las palabras
-            # que tiene que nombrar el Plan de vaciar la Papelera, apagar... ya están en la
-            # descripción de la acción.
+        if not accion.destinos and accion.id != "deshacer":
+            # Sin parámetros de destino: las palabras que tiene que nombrar el Plan de vaciar la
+            # Papelera, apagar... ya están en la descripción de la acción. Lo que deshace
+            # `deshacer` sí va: su ruta o el id del programa que desinstala.
             grupos = tuple(g for g in grupos if any(_es_ruta_absoluta(str(v)) for v in g if v))
         for grupo in grupos:
             valores = [str(v) for v in grupo if v]

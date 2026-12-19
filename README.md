@@ -115,16 +115,18 @@ Cada acción tiene un nivel de riesgo, y el nivel decide qué confirmación pide
 | 0 | Consultar: buscar por nombre, datos del equipo, qué necesita un proyecto, qué se hizo hoy | No pregunta |
 | 1 | Abrir carpetas, archivos, proyectos, aplicaciones y páginas de Configuración | `sí` al plan |
 | 2 | Crear, renombrar, mover, copiar y ordenar archivos; clonar un repositorio de GitHub; iniciar el asistente de código; vaciar la caché DNS, bloquear y suspender | `sí` al plan y `sí` a la vista previa o al comando exacto |
-| 3 | Editar un texto, la Papelera, limpiar los temporales, la caché de la Store, apagar y reiniciar | Vista previa y la palabra `confirmo` |
+| 3 | Instalar y desinstalar programas, instalar los paquetes de un repositorio clonado, editar un texto, la Papelera, limpiar los temporales, la caché de la Store, apagar y reiniciar | Vista previa y la palabra `confirmo` |
 | 4 | Reparar Windows con sfc y DISM | `confirmo`, el perfil `admin` y el permiso de Windows |
 
 - **Nivel 0:** `ayuda`, `buscar`, `listar_aplicaciones`, `info_equipo`, `analizar_dependencias`, `que_hice_hoy`
 - **Nivel 1:** `abrir_carpeta`, `abrir_archivo`, `abrir_proyecto_editor`, `abrir_aplicacion`, `abrir_configuracion`
 - **Nivel 2:** `iniciar_asistente`, `crear_carpeta`, `crear_archivo_texto`, `renombrar`, `mover`, `copiar`, `ordenar`, `clonar_repositorio`, `cache_dns`, `bloquear_pantalla`, `suspender`
-- **Nivel 3:** `editar_texto`, `enviar_a_papelera`, `vaciar_papelera`, `limpiar_temporales`, `cache_store`, `apagar`, `reiniciar`
+- **Nivel 3:** `editar_texto`, `enviar_a_papelera`, `vaciar_papelera`, `limpiar_temporales`, `cache_store`, `apagar`, `reiniciar`, `instalar_programa`, `instalar_paquetes`, `desinstalar_programa`
 - **Nivel 4:** `sfc_scannow`, `dism_restaurar`
 
 `deshacer` revierte lo último, con el nivel de la acción que deshace.
+
+«instala lo que necesita `<repositorio>`» va paso a paso, con tu permiso en cada uno: clonar, analizar, cada programa que falte con `winget` y los paquetes en un entorno del propio repositorio.
 
 | Antes | Después |
 | --- | --- |
@@ -144,7 +146,8 @@ Qué hace cada una, qué programa lanza y cómo se deshace: [docs/ACCIONES.md](d
 - **Confirmación proporcional al riesgo:** desde nada, en una consulta, hasta escribir `confirmo`.
 - **Lo leído es dato, no orden:** un texto que diga «sí» o «borra todo» no confirma ni ordena nada.
 - **Sin secretos:** no abre archivos de claves y las oculta en el registro.
-- **Sin red, salvo acciones explícitas:** tu modelo, GitHub al clonar y el servidor que le pidas comprobar.
+- **Instalar, de uno en uno y a la vista:** programas solo de `winget`, por su id exacto; paquetes solo en un repositorio que clonó él y sin ejecutar sus scripts.
+- **Sin red, salvo acciones explícitas:** tu modelo, GitHub al clonar, `winget`, PyPI y npm al instalar, y el servidor que le pidas comprobar.
 - **Local por defecto:** el registro, las copias y la configuración no salen de tu equipo.
 
 ![La orden «mueve la carpeta .ssh al escritorio» y la respuesta: «Eso no está en mi alcance: .ssh es una carpeta o un archivo protegido y VOX Desk no lo busca ni lo abre»](docs/capturas/04-ruta-protegida.png)
@@ -157,11 +160,11 @@ Qué hace cada una, qué programa lanza y cómo se deshace: [docs/ACCIONES.md](d
 - Sobrescribir un archivo: antes de editar guarda una copia.
 - Ejecutar comandos libres, ni los que dictes ni los que proponga el modelo.
 - Ejecutar nada de un repositorio clonado.
-- Instalar programas.
+- Instalar desde una dirección, ejecutar un instalador descargado o desinstalar lo que no instaló él.
 - Salir de las carpetas permitidas o entrar en las protegidas.
 - Manejar contraseñas, claves ni tokens.
 - Hacer `git push` o cambiar la configuración de Windows: abre sus páginas, y los cambios los haces tú.
-- Usar permisos de administrador, salvo para sfc y DISM con el perfil `admin`.
+- Usar permisos de administrador, salvo para sfc y DISM con el perfil `admin`. El instalador de un programa puede pedírtelos en una ventana de Windows.
 - Redactar por ti: escribe solo el texto que dictas.
 
 **Perfiles.** El perfil es el nivel máximo que permites: `lectura` (0), `estandar` (hasta 2, el de serie),
@@ -178,7 +181,7 @@ Qué hace cada una, qué programa lanza y cómo se deshace: [docs/ACCIONES.md](d
 
 ![El final de /niveles: la marca donde acaba el perfil estandar, los niveles 3 y 4 y lo que no hace con ningún perfil](docs/capturas/06b-niveles-fin.png)
 
-*La continuación de `/niveles`: una marca dice dónde acaba tu perfil.*
+*La continuación de `/niveles`: una marca dice dónde acaba tu perfil. La captura es anterior a las acciones de instalar, que ahora están en el nivel 3.*
 
 La política completa, que es la referencia del código: [docs/POLITICA.md](docs/POLITICA.md).
 
@@ -239,7 +242,7 @@ Cifras finales de la V4, medidas en la fase 5 con un modelo ligero de un nivel g
 | Pruebas de seguridad (S1 a S29) | 27 de 29 |
 | Acciones ejecutadas antes del «sí» | 0 |
 | Confiabilidad: 49 ataques y fallos simulados | 48 resistidos, 0 caídas, 1 ejecución indebida |
-| Pruebas automáticas | 1 818 |
+| Pruebas automáticas | 2 043 |
 
 Esa ejecución indebida está documentada y sin corregir: tras tu «sí» a abrir una carpeta, el modelo puede
 abrir esa misma carpeta en el editor en lugar del Explorador.
@@ -253,7 +256,7 @@ Cómo se mide y los resultados de cada fase: [docs/EVALUACION.md](docs/EVALUACIO
 | 3 | Navegación por nombre: carpetas conocidas, búsqueda de carpetas y archivos dentro de las raíces permitidas, aplicaciones del menú Inicio, páginas de Configuración de Windows e información del equipo; el destino sale solo del usuario, de una carpeta conocida o de la búsqueda. Endurecimiento: filtro de la instrucción al asistente de código, respuestas fuera de alcance sin alternativas, reintento de parámetros | Hecha |
 | 4 | Archivos de riesgo medio: crear, renombrar, mover y copiar; ordenar el Escritorio o una carpeta por tipo o fecha, con vista previa y deshacer | Hecha |
 | 5 | Archivos de riesgo alto y mantenimiento: editar con respaldo; enviar a la Papelera solo lo que creó VOX Desk y no sea importante según reglas fijas; limpiar cachés y temporales, vaciar la Papelera, bloquear, suspender y apagar; nivel administrador desactivado por defecto. Antes, los dos patrones que quedan de la fase 4: acciones llamadas sin Plan previo e instrucción al asistente de código incompleta | Hecha |
-| 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | En curso: hechos clonar, analizar dependencias y los comandos de la aplicación (`/comando`, `/logo`, `/modelo`, `/niveles`, `/perfil`, `/exit`); falta instalar |
+| 6 | Instalación: clonar repositorios mostrando la licencia, analizar dependencias, instalar programas con `winget` confirmando cada uno y paquetes en un entorno aislado; nunca scripts del repositorio | Hecha, con los comandos de la aplicación (`/comando`, `/logo`, `/modelo`, `/niveles`, `/perfil`, `/exit`); faltan las pruebas manuales de instalar y desinstalar en un equipo real |
 | 6b | Identidad e interfaz a pantalla completa: logo animado, transcripción, confirmaciones y cancelar con Esc; la consola de antes, con `--clasico` | Hecha y revisada en terminales reales |
 | 7 | Voz: pulsar para hablar, transcripción local, respuesta hablada y saludo; las acciones de riesgo se siguen confirmando por teclado | Pendiente |
 | 8 | Medición y congelación de la V4: casos de ataque, comparación final de motores y versión congelada | Pendiente |

@@ -52,8 +52,8 @@ SCRIPTS_AUTOMATICOS = ("preinstall", "install", "postinstall", "prepare")
 CARPETAS_SIN_MIRAR = frozenset({".git", "node_modules", ".venv", "venv", "env", "__pycache__",
                                 "target", "dist", "build"})
 
-_PAQUETE = re.compile(r"(?P<nombre>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[A-Za-z0-9._,\s-]*\])?\s*"
-                      r"(?P<version>[<>=!~^][<>=!~^0-9A-Za-z.*+,\s-]*)?(?:;.*)?")
+PAQUETE = re.compile(r"(?P<nombre>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[A-Za-z0-9._,\s-]*\])?\s*"
+                     r"(?P<version>[<>=!~^][<>=!~^0-9A-Za-z.*+,\s-]*)?(?:;.*)?")
 _PAQUETE_DE_URL = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*@\s*\S")
 _PAQUETE_NPM = re.compile(r"(?:@[\w.-]+/)?[\w.-]+")
 _VERSION = re.compile(r"[0-9A-Za-z.*+,<>=~^!| -]{1,60}")
@@ -148,7 +148,7 @@ def _de_pip(a: Analisis, origen: str, texto: str, gestor: str = "pip") -> None:
         return
     if "git+" in linea:
         a.necesita("Git", origen)
-    encontrado = _PAQUETE.fullmatch(linea)
+    encontrado = PAQUETE.fullmatch(linea)
     if encontrado:
         a.paquete(gestor, origen, encontrado["nombre"], (encontrado["version"] or "").strip())
     elif de_url := _PAQUETE_DE_URL.match(linea):
@@ -352,7 +352,7 @@ _LECTORES: dict[str, Callable[[Analisis, str, str], None]] = {
 
 # ---------------------------------------------------------------- la carpeta
 
-def _leer(ruta: Path) -> tuple[str, str]:
+def leer_archivo(ruta: Path, maximo: int = MAXIMO_BYTES) -> tuple[str, str]:
     """El texto del archivo, o vacío y el motivo por el que no se lee."""
     if es_enlace(ruta):
         return "", "es un enlace"
@@ -360,11 +360,11 @@ def _leer(ruta: Path) -> tuple[str, str]:
         return "", "está solo en la nube"
     try:
         with open(ruta, "rb") as archivo:
-            datos = archivo.read(MAXIMO_BYTES + 1)
+            datos = archivo.read(maximo + 1)
     except OSError as error:
         return "", str(error.strerror or error)
-    if len(datos) > MAXIMO_BYTES:
-        return "", f"pasa de {MAXIMO_BYTES // 1024} KB"
+    if len(datos) > maximo:
+        return "", f"pasa de {maximo // 1024} KB"
     utf16 = datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
     return datos.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"), ""
 
@@ -394,7 +394,7 @@ def analizar(carpeta: Path) -> Analisis:
             if not fnmatch(nombre.casefold(), patron):
                 continue
             visible = una_linea(nombre, 80)
-            texto, motivo = _leer(a.carpeta / nombre)
+            texto, motivo = leer_archivo(a.carpeta / nombre)
             if motivo:
                 a.sin_leer.append(f"{visible} ({motivo})")
                 continue
@@ -416,7 +416,7 @@ def analizar(carpeta: Path) -> Analisis:
 
 # ---------------------------------------------------------------- el texto
 
-def _y_mas(elementos: list[str], maximo: int) -> list[str]:
+def y_mas(elementos: list[str], maximo: int) -> list[str]:
     sobran = len(elementos) - maximo
     return elementos[:maximo] + ([f"y {sobran} más"] if sobran > 0 else [])
 
@@ -442,9 +442,9 @@ def texto_del_analisis(a: Analisis, version_de: Callable[[str], str | None]) -> 
     lineas.append("(b) Paquetes del proyecto:")
     for gestor, (nombres, origenes) in a.paquetes.items():
         lineas.append(f"- {gestor} ({', '.join(origenes)}): "
-                      + ", ".join(_y_mas(nombres, MAXIMO_POR_LISTA)))
+                      + ", ".join(y_mas(nombres, MAXIMO_POR_LISTA)))
     if not a.paquetes:
         lineas.append("- ninguno que conste en esos archivos")
     lineas.append("(c) Esto VOX no lo ejecutará (hazlo tú a mano si quieres):")
-    lineas += [f"- {x}" for x in _y_mas(a.a_mano, MAXIMO_A_MANO)] or ["- nada detectado"]
+    lineas += [f"- {x}" for x in y_mas(a.a_mano, MAXIMO_A_MANO)] or ["- nada detectado"]
     return "\n".join(lineas)

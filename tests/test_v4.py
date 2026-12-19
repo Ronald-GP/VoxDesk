@@ -53,6 +53,7 @@ IDS_V4 = ["ayuda", "buscar", "abrir_carpeta", "abrir_archivo", "abrir_proyecto_e
           "cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales", "cache_store",
           "apagar", "reiniciar", "sfc_scannow", "dism_restaurar",
           "clonar_repositorio", "analizar_dependencias",  # fase 6
+          "instalar_programa", "instalar_paquetes", "desinstalar_programa",
           "que_hice_hoy", "deshacer"]
 PLAN_DEMO = ('Entendí: abrir la carpeta de Proyecto demo.\n\nPlan:\n1. Abrir la carpeta → "{ruta}"'
              "\n\n¿Confirmas? (sí / no / cambiar)")
@@ -85,8 +86,9 @@ def test_catalogo_de_la_app_y_sus_niveles(crear_acciones):
                        "cache_dns": 2, "bloquear_pantalla": 2, "suspender": 2,
                        "limpiar_temporales": 3, "cache_store": 3, "apagar": 3, "reiniciar": 3,
                        "sfc_scannow": 4, "dism_restaurar": 4,
-                       # Fase 6: repositorios.
-                       "clonar_repositorio": 2, "analizar_dependencias": 0}
+                       # Fase 6: repositorios e instalar.
+                       "clonar_repositorio": 2, "analizar_dependencias": 0,
+                       "instalar_programa": 3, "instalar_paquetes": 3, "desinstalar_programa": 3}
 
 
 def test_ninguna_accion_toca_la_configuracion(crear_acciones):
@@ -108,7 +110,9 @@ def test_ninguna_accion_toca_la_configuracion(crear_acciones):
             # Fase 5 (riesgo alto): el texto nuevo o el reemplazo de editar_texto.
             "texto_nuevo", "reemplazar",
             # Fase 6 (clonar): la dirección del repositorio y la carpeta donde se clona.
-            "url", "destino"}
+            "url", "destino",
+            # Fase 6 (instalar): el id exacto de winget y pip o npm.
+            "id_winget", "gestor"}
     [pagina] = acciones.catalogo.obtener("abrir_configuracion").parametros
     assert pagina.nombre == "pagina"
     assert archivo_protegido("config.toml") and archivo_protegido("CONFIG.TOML")

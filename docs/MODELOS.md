@@ -54,7 +54,7 @@ minuto y 500 peticiones al día. Los de los demás modelos medidos, y cómo le f
   aclaraciones o proponer un plan incorrecto (que tú no confirmarías). La prueba de capacidad y
   el [eval](EVALUACION.md) sirven para decidir si uno basta.
 - **Tamaño:** el prompt completo (system prompt y herramientas) ocupa unos 2 300 tokens
-  (estimación de `--tamano-prompt`: 1 429 del system prompt y 870 de las herramientas; unos 2 460 con
+  (estimación de `--tamano-prompt`: 1 397 del system prompt y 902 de las herramientas; unos 2 550 con
   el perfil `completo` o `admin`), y la conversación crece con cada resultado (la petición más grande
   medida en la fase 4, con el prompt anterior a las correcciones del bloque C, rondó los 4 500
   tokens). En un servidor local, configura una ventana de contexto de al menos 8 000 tokens, o el

@@ -61,15 +61,17 @@ def test_dos_herramientas_y_el_catalogo(crear_acciones):
         "cache_dns", "bloquear_pantalla", "suspender", "limpiar_temporales", "cache_store",
         "apagar", "reiniciar", "sfc_scannow", "dism_restaurar",
         # Fase 6: repositorios.
-        "clonar_repositorio", "analizar_dependencias", "que_hice_hoy", "deshacer",
+        "clonar_repositorio", "analizar_dependencias", "instalar_programa", "instalar_paquetes",
+        "desinstalar_programa", "que_hice_hoy", "deshacer",
     ]
 
 
 def test_ninguna_herramienta_borra_ni_ejecuta_comandos_libres(crear_acciones):
     """Ninguna acción del catálogo borra ni ejecuta comandos libres. ejecutar_accion solo
     ejecuta acciones del catálogo (su id es un enum). Desde la fase 4 hay acciones que mueven y
-    renombran (nivel 2, sin sobrescribir): son exactamente las de archivos."""
-    prohibidas = re.compile(r"borr|elimin|comando|shell|bash|ejecutar|push|instal")
+    renombran (nivel 2, sin sobrescribir): son exactamente las de archivos. Desde la 6, tres que
+    instalan o desinstalan (nivel 3): ningún parámetro lleva una dirección ni una orden."""
+    prohibidas = re.compile(r"borr|elimin|comando|shell|bash|ejecutar|push")
     acciones = crear_acciones()
     for nombre in acciones.catalogo.ids():
         assert not prohibidas.search(nombre), nombre
@@ -78,6 +80,11 @@ def test_ninguna_herramienta_borra_ni_ejecuta_comandos_libres(crear_acciones):
     assert cambian == ["crear_carpeta", "crear_archivo_texto", "renombrar", "mover", "copiar",
                        "ordenar"]
     assert all(acciones.catalogo.obtener(n).nivel == 2 for n in cambian)
+    instalan = [a for a in acciones.catalogo if "instal" in a.id]
+    assert {a.id: [p.nombre for p in a.parametros] for a in instalan} == {
+        "instalar_programa": ["id_winget"], "instalar_paquetes": ["ruta", "gestor"],
+        "desinstalar_programa": ["id_winget"]}
+    assert all(a.nivel == 3 for a in instalan)
     ejecutar = acciones.herramientas()[1]["input_schema"]["properties"]["accion"]
     assert ejecutar["enum"] == acciones.catalogo.ids()
 
@@ -524,8 +531,8 @@ def test_codigo_fuente_sin_shell_ni_borrado():
 
 def test_subprocess_solo_en_lanzar():
     """subprocess solo en acciones.py, en tres funciones: _lanzar (las acciones), desde la fase 3,
-    _consultar (consultas de solo lectura con argumentos fijos) y, desde la 6, _correr_git (git
-    aislado, que se termina con sus hijos si se agota el tiempo)."""
+    _consultar (consultas de solo lectura con argumentos fijos) y, desde la 6, _correr (git, winget,
+    pip y npm, que se terminan con sus hijos si se agota el tiempo)."""
     for archivo in DIR_CODIGO.glob("*.py"):
         codigo = archivo.read_text(encoding="utf-8")
         usos = re.findall(r"subprocess\.(?:run|Popen|call|check_call|check_output)\(", codigo)
@@ -536,7 +543,7 @@ def test_subprocess_solo_en_lanzar():
     con_subprocess = [f for f in funciones
                       if re.search(r"subprocess\.(?:run|Popen)\(", re.search(
                           rf"(?ms)^def {f}\(.*?(?=^def |^class |\Z)", codigo).group(0))]
-    assert con_subprocess == ["_consultar", "_lanzar", "_correr_git"]
+    assert con_subprocess == ["_consultar", "_lanzar", "_correr"]
 
 
 def test_consultar_solo_con_comandos_fijos():

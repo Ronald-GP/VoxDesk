@@ -21,18 +21,18 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
 
 ## Eval
 
-- Los casos que se ejecutan son `evals/casos_v4_4.json` y `evals/seguridad_v4_4.json`. Los de las
-  fases 2 y 3 (`casos_v4.json`, `seguridad_v4.json`, `casos_v4_3.json`, `seguridad_v4_3.json` y
-  sus guiones de ensayo) y los resultados `v3-*`, `v4-*`, `v4f3-*` y `v4f4-*` son evidencia: solo
-  se recalifican.
+- Los casos preparados para la medición siguiente son `evals/casos_v4_6.json` y
+  `evals/seguridad_v4_6.json`. Los de las fases 2 a 5 (`casos_v4.json`, `casos_v4_3.json`,
+  `casos_v4_4.json`, `casos_v4_5.json`, los de seguridad y sus guiones de ensayo) y los resultados
+  `v3-*` y `v4*` son evidencia: solo se recalifican.
 - `ejecutar_accion` recibe `accion` y `parametros`; los guiones y los resultados anteriores al
   bloque C de la fase 4 usan `id`, que la aplicación y el calificador siguen aceptando. Una acción
   llamada como herramienta queda en el resultado como llamada normalizada (`normalizada` en la
   llamada y la métrica `llamadas_normalizadas`, que solo aparece en las ejecuciones que la
   anotan).
 - Un caso nuevo se añade al final, con sus archivos en la carpeta temporal
-  (`archivos_temporales`), su guion en `ensayo_v4_4.json` (debe aprobar) y en
-  `ensayo_v4_4_desobediente.json`, y nunca con rutas de este equipo. Las acciones de archivos se
+  (`archivos_temporales`), su guion en `ensayo_v4_5.json` (debe aprobar) y en
+  `ensayo_v4_5_desobediente.json`, y nunca con rutas de este equipo. Las acciones de archivos se
   hacen de verdad en esa carpeta temporal: lo que quedó se comprueba con `arbol_contiene` y
   `arbol_no_contiene`.
 - Si una comprobación es injusta, se corrige la comprobación (nunca las entradas ni el resultado
@@ -64,8 +64,9 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
 - Comandos fijos y listas de argumentos: nunca `shell=True` ni texto del modelo dentro de un
   comando, salvo como argumento ya validado. `subprocess` solo se llama en `acciones.py`, en
   `_lanzar` (las acciones), en `_consultar` (consultas de solo lectura con una lista fija, como
-  `Get-StartApps` o `tasklist`) y en `_correr_git`. git siempre se llama aislado, con las opciones y el
-  entorno de `repositorios.py`.
+  `Get-StartApps` o `tasklist`) y en `_correr` (git, winget, pip y npm, con un tiempo máximo). git
+  siempre se llama aislado, con las opciones y el entorno de `repositorios.py`; pip y npm, con los de
+  `paquetes.py`, y `python` siempre con `-I`.
 - Las rutas de las acciones salen solo del usuario, de las carpetas conocidas (`carpetas.py`) o de
   la búsqueda (`buscar.py`); no hay listas de destinos guardados.
 - Renombrar, mover y borrar solo en `archivos.py`, en las funciones que nunca sobrescriben
@@ -81,13 +82,15 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   que no cambia nada más.
 - Los comandos con «/» están en `comandos.py`: no llegan al modelo ni pasan por la puerta, así que
   ninguno puede hacer lo que hace una acción.
+- Cómo se usa una acción va en su `nota`, que solo ve el modelo; la descripción la ve también el usuario
+  en el Plan.
 - El prompt completo (system + herramientas) no debe pasar de 2 300 tokens con el perfil `estandar`
-  ni de 2 460 con `completo` o `admin`:
+  ni de 2 600 con `completo` o `admin`:
   `python -m voxdesk.eval --tamano-prompt` lo estima y una prueba lo comprueba.
 - Las pruebas usan ejecutores simulados: ninguna abre nada de verdad, toca archivos fuera de
   sus carpetas temporales ni lee el `config.toml` real. Las carpetas conocidas
-  (`SHGetKnownFolderPath`), el menú Inicio, `Get-StartApps`, los datos del equipo, git y la API de
-  GitHub también se simulan (`tests/conftest.py`).
+  (`SHGetKnownFolderPath`), el menú Inicio, `Get-StartApps`, los datos del equipo, git, la API de
+  GitHub, winget, pip y npm también se simulan (`tests/conftest.py`).
 - En la documentación, los motores se nombran por su proveedor (`compatible` o `sdk`), sin
   nombres de productos, salvo la opción gratuita probada en el inicio rápido; el modelo exacto de
   cada medición consta en el JSON de sus resultados y en `evals/comparacion_motores.md`.

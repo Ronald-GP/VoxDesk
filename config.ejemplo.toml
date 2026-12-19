@@ -55,7 +55,9 @@ argumentos_asistente = ["--permission-mode", "plan"]
 #   completo  niveles 0 a 3: además, con vista previa y «confirmo» escrito, editar archivos de
 #             texto (con copia de seguridad), enviar a la Papelera lo que creó VOX Desk y no
 #             cambió, vaciar la Papelera, limpiar los temporales de Windows, restablecer la
-#             caché de la Store, y apagar y reiniciar (con 30 s para cancelar)
+#             caché de la Store, apagar y reiniciar (con 30 s para cancelar), instalar programas
+#             con winget (y desinstalar los que instaló VOX Desk) e instalar los paquetes de un
+#             repositorio clonado
 #   admin     niveles 0 a 4: además reparar Windows con sfc /scannow y DISM, que piden permisos
 #             de administrador (la ventana de Windows, UAC) y se abren en una consola visible.
 #             No viene activado, ni lo activan una orden o /perfil: solo se activa escribiendo

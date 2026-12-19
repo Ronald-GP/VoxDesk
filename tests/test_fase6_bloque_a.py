@@ -11,6 +11,7 @@ import asyncio
 import builtins
 import io
 import json
+import re
 import subprocess
 import tomllib
 import urllib.error
@@ -207,13 +208,14 @@ def test_leer_el_estado_de_un_clon():
 # ================================================================ clonar_repositorio
 
 class Equipo:
-    """Documentos en la carpeta temporal, con git, GitHub y la Papelera simulados."""
+    """Documentos en la carpeta temporal, con git, GitHub y la Papelera simulados. `archivos`: los
+    del repositorio; `otros`, para `Acciones` (en el bloque B, winget y el instalador)."""
 
-    def __init__(self, base, github=None, perfil=None, respuestas=()):
+    def __init__(self, base, github=None, perfil=None, respuestas=(), archivos=None, **otros):
         self.docs = base / "Documentos"
         self.docs.mkdir()
         self.final = self.docs / "saludo-vox"
-        self.git = GitSimulado()
+        self.git = GitSimulado(archivos)
         self.consultas = []
         self.preguntas = []
         self.respuestas = list(respuestas)
@@ -226,7 +228,7 @@ class Equipo:
             self.confirmar, config=Configuracion(), perfil=perfil,
             registro=RegistroAcciones(None), papelera=self.papelera,
             resolver_carpetas=lambda clave: self.docs if clave == "documentos" else None,
-            git=self.git, github=consultar, version_de=lambda programa: None)
+            git=self.git, github=consultar, version_de=lambda programa: None, **otros)
 
     def confirmar(self, mensaje):
         self.preguntas.append(mensaje)
@@ -728,7 +730,9 @@ def test_que_hice_hoy_no_cuenta_los_analisis(tmp_path):
 def test_version_con_un_comando_fijo_fuera_del_proyecto(tmp_path, monkeypatch):
     pedidos = []
 
-    def consultar(argv, carpeta=None, limite=None):
+    def consultar(argv, carpeta=None, limite=None, entorno=None):
+        # El lanzador de Python de Windows instalaría uno si no hay ninguno: aquí, nunca solo.
+        assert entorno["PYTHON_MANAGER_AUTOMATIC_INSTALL"] == "false"
         pedidos.append((argv[1:], carpeta))
         return "git version 2.55.0.windows.3\n"
     monkeypatch.setattr(modulo_acciones, "_del_path", lambda nombre: str(tmp_path / nombre))
@@ -738,7 +742,7 @@ def test_version_con_un_comando_fijo_fuera_del_proyecto(tmp_path, monkeypatch):
 
 
 def test_programa_que_falta_o_que_no_responde(tmp_path, monkeypatch):
-    def falla(argv, carpeta=None, limite=None):
+    def falla(argv, carpeta=None, limite=None, entorno=None):
         raise OSError("código 9009")
     monkeypatch.setattr(modulo_acciones, "_consultar", falla)
     monkeypatch.setattr(modulo_acciones, "_del_path", lambda nombre: None)
@@ -1073,7 +1077,7 @@ def test_el_perfil_nuevo_manda_en_la_puerta_y_en_el_agente(tmp_path):
     assert agente.actualizar_perfil() is False and not agente.hay_plan()
     asyncio.run(agente.enviar("apaga el equipo"))
     (antes, acciones_antes), (despues, acciones_despues) = vistos
-    assert "<perfil>estandar (" in antes and "<perfil>completo (" in despues
+    assert "<perfil>estandar</perfil>" in antes and "<perfil>completo</perfil>" in despues
     assert "- apagar()" not in acciones_antes and "- apagar() [3]" in acciones_despues
     assert len(agente._mensajes) == 4  # ningún comando en el historial
 
@@ -1099,8 +1103,12 @@ def test_el_prompt_explica_el_perfil_y_el_destino():
     assert ("Esa acción está desactivada en tu perfil <perfil>; con /perfil <nombre> podrías "
             "hacerla") in prompt
     assert f'pregunta "{PREGUNTA}"' in prompt
-    assert prompt.endswith("<perfil>estandar (nivel: lectura 0, estandar 2, completo 3, admin 4)"
-                           "</perfil>")
+    assert prompt.endswith("<perfil>estandar</perfil>")
+    # Con qué perfil se activa cada una lo dice el catálogo, y ninguna está «aún no disponible».
+    assert "aún no está disponible" not in prompt
+    descripcion = Acciones(lambda m: "", perfil="estandar").herramientas()[1]["description"]
+    assert re.search(r"Con completo: [^.]*\binstalar_programa, instalar_paquetes, "
+                     r"desinstalar_programa\. Con admin: ", descripcion)
 
 
 def test_el_motor_sdk_se_reabre_con_la_misma_conversacion(tmp_path, monkeypatch):

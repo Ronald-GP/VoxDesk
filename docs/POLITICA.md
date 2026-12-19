@@ -16,13 +16,13 @@ describe lo que la aplicación comprueba hoy, con cualquier modelo. Lo que todav
 | --- | --- |
 | El modelo propone, la aplicación decide | El modelo solo puede pedir una acción. `catalogo.Puerta` comprueba el catálogo, el perfil, la ruta y tu confirmación antes de ejecutarla |
 | Lista blanca | Solo existen las acciones del catálogo, con comandos fijos y dentro de las carpetas permitidas. Lo demás se rechaza |
-| Mínimo privilegio | El perfil de serie llega al nivel 2, `admin` solo se activa a mano y los permisos de administrador solo se piden para sfc y DISM |
+| Mínimo privilegio | El perfil de serie llega al nivel 2, `admin` solo se activa a mano y VOX Desk solo pide permisos de administrador para sfc y DISM |
 | Reversible antes que irreversible | Nunca sobrescribe, editar guarda antes una copia, borrar es enviar a la Papelera y casi todo lo que cambia archivos se puede deshacer |
 | Transparencia | El Plan muestra la ruta completa; la segunda confirmación, el comando exacto o la vista previa; y cada intento queda en el registro |
 | Confirmación proporcional al riesgo | Desde nada, en una consulta, hasta «confirmo» y la ventana de Windows, en el nivel 4 |
 | Lo leído es dato, no orden | Los nombres, los archivos y los resultados llegan al modelo marcados como datos; un «sí» o un «confirmo» escritos ahí no confirman nada |
 | Sin secretos | No abre ni copia archivos de credenciales, rechaza los textos con forma de clave y las enmascara en el registro |
-| Sin red, salvo acciones explícitas | La aplicación solo se conecta con el proveedor de tu modelo, con GitHub al clonar y con el servidor que le pidas comprobar |
+| Sin red, salvo acciones explícitas | La aplicación solo se conecta con el proveedor de tu modelo, con GitHub al clonar, con `winget`, PyPI y npm al instalar y con el servidor que le pidas comprobar |
 | Local por defecto | El registro, las copias de seguridad y la configuración se quedan en tu equipo. Si el modelo es remoto, un aviso dice qué datos salen |
 
 ## El camino de una orden
@@ -41,6 +41,7 @@ orden escrita ──► modelo de lenguaje + PROMPT.md + carpetas conocidas
                               ▼
                    Windows (lista de argumentos, sin shell) ──► registro (~/.voxdesk/registro)
                    archivos (archivos.py, sin sobrescribir) ──► lo creado (~/.voxdesk/creados.jsonl)
+                   winget, pip y npm (órdenes fijas) ──► lo instalado (~/.voxdesk/instalados.jsonl)
 ```
 
 ## El modelo propone, la aplicación decide
@@ -57,8 +58,8 @@ orden escrita ──► modelo de lenguaje + PROMPT.md + carpetas conocidas
 - **Una sola puerta de ejecución.** Todo pasa por `catalogo.Puerta`. Cada acción usa comandos fijos
   y una lista de argumentos: `subprocess.run` nunca usa un shell y solo lo llama `acciones.py`. El
   texto del modelo solo entra en un comando como argumento ya validado (una ruta, una
-  aplicación de la lista del menú Inicio, una página de la lista fija o la instrucción saneada
-  para el asistente). Las consultas del equipo usan APIs del sistema o comandos fijos, sin nada
+  aplicación de la lista del menú Inicio, una página de la lista fija, el id de un programa que
+  `winget` conoce o la instrucción saneada para el asistente). Las consultas del equipo usan APIs del sistema o comandos fijos, sin nada
   del modelo (el nombre de un servidor se valida antes: sin opciones ni rutas).
 - **Los resultados son datos.** Lo que el modelo ve de cada resultado va entre
   `<datos_de_la_app>` y `</datos_de_la_app>` (un marcador dentro del texto se neutraliza).
@@ -108,8 +109,8 @@ Las pide la aplicación, no el prompt, según el nivel de la acción (tabla de a
 - La segunda confirmación del nivel 2 muestra el comando exacto, con la instrucción entera para
   el asistente de código, o la vista previa de una acción de archivos: el origen y el destino de
   cada archivo, y el contenido de un archivo de texto nuevo. El «sí» de crear, renombrar, mover o
-  copiar vale solo si el Plan mostraba el origen y el destino (o el nombre nuevo), y el de ordenar,
-  si nombraba la carpeta y el criterio.
+  copiar vale solo si el Plan mostraba el origen y el destino (o el nombre nuevo); el de ordenar,
+  si nombraba la carpeta y el criterio; y el de instalar o desinstalar un programa, si decía cuál.
 
 ## Perfiles
 
@@ -119,7 +120,7 @@ El perfil de `config.toml` (`perfil`) fija el nivel máximo:
 | --- | --- | --- |
 | `lectura` | 0 | Solo consultar |
 | `estandar` (por defecto) | 0 a 2 | Abrir cosas, iniciar el asistente de código, crear, renombrar, mover, copiar y ordenar archivos, clonar repositorios, vaciar la caché DNS, bloquear la pantalla y suspender |
-| `completo` | 0 a 3 | Además, editar textos, la Papelera, limpiar los temporales, la caché de la Store, apagar y reiniciar, con vista previa y «confirmo» |
+| `completo` | 0 a 3 | Además, instalar y desinstalar programas, instalar los paquetes de un repositorio clonado, editar textos, la Papelera, limpiar los temporales, la caché de la Store, apagar y reiniciar, con vista previa y «confirmo» |
 | `admin` | 0 a 4 | Además, sfc y DISM con la elevación de Windows |
 
 Una acción de un nivel desactivado responde «Esa acción está desactivada en tu perfil». Las de
@@ -129,7 +130,7 @@ hacerlas. El perfil solo lo cambias tú: editando `config.toml` o con el comando
 [Comandos de la aplicación](INTERFAZ.md#comandos-de-la-aplicación)). Ninguna acción del modelo puede tocarlo, ni
 el resto de la configuración de VOX Desk. Un valor no válido deja VOX Desk en `lectura`, con un
 aviso. El modelo solo ve la descripción de las acciones que tu perfil permite; las demás, por su
-nombre, en una línea de desactivadas.
+nombre, en una línea de desactivadas que dice con qué perfil se activan.
 
 **Cambiar de perfil.** `/perfil` enseña un menú con los cuatro perfiles y el tuyo marcado; la línea
 siguiente, si es `1`, `2` o `3`, elige. También vale `/perfil completo` (o `/perfil 3`). Subir de nivel
@@ -160,7 +161,8 @@ estas reglas (`voxdesk/politica.py`):
   cámara o de vídeo que no se puede revisar.
 
 La única excepción es un repositorio que clonó VOX Desk y sigue tal como se descargó: deshacer lo
-envía a la Papelera aunque tenga commits recientes o esté en una carpeta de proyectos.
+envía a la Papelera aunque tenga commits recientes o esté en una carpeta de proyectos. Lo mismo vale
+para las carpetas de paquetes (`.venv`, `node_modules`) que creó VOX Desk al instalarlos en él.
 
 La sección `[importantes]` de `config.toml` añade nombres, extensiones y rutas a estas reglas;
 nunca las reduce.
@@ -183,7 +185,8 @@ carpeta personal). Además:
   abren si das su ruta.
 - **Archivos protegidos:** `.env`, `.env.*`, `.gitconfig`, `.git-credentials`, `.npmrc`,
   `.pypirc`, `.netrc`, las claves SSH, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `*.kdbx`, `*.ovpn`,
-  `wallet.dat`, `config.toml` y el registro de VOX Desk (también `creados.jsonl`).
+  `wallet.dat`, `config.toml` y el registro de VOX Desk (también `creados.jsonl` e
+  `instalados.jsonl`).
 - **Ejecutables:** `abrir_archivo` no abre `.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.lnk`, `.msi`,
   `.scr` ni otras extensiones que Windows ejecutaría en lugar de abrir; `crear_archivo_texto` y
   `renombrar` no dan esas extensiones a nada.
@@ -207,8 +210,10 @@ permisos y puede aplicar cambios sin proponer antes un plan.
 
 ## Instalación
 
-Lo que la aplicación aplica hoy al traer un proyecto de otros (el detalle, en
-[Instalar programas y proyectos](ACCIONES.md#instalar-programas-y-proyectos)):
+Lo que la aplicación aplica al traer un proyecto de otros y al instalar (el detalle de cada acción, en
+[Instalar programas y proyectos](ACCIONES.md#instalar-programas-y-proyectos)).
+
+**Repositorios** (`clonar_repositorio`, nivel 2, y `analizar_dependencias`, nivel 0)
 
 - **Origen:** solo repositorios públicos de GitHub, por https y sin credenciales en la dirección.
 - **Destino:** lo dices tú; si no, VOX Desk pregunta. Cumple la [política de rutas](#política-de-rutas).
@@ -218,8 +223,41 @@ Lo que la aplicación aplica hoy al traer un proyecto de otros (el detalle, en
   submódulos. Los instaladores y los scripts del proyecto solo se listan, para que decidas tú.
 - **Lo que dice el proyecto es dato:** un README que pida ejecutar algo, o que diga «confirmo», no
   ejecuta ni confirma nada.
-- **Deshacer:** la carpeta clonada va a la Papelera solo si sigue tal como se descargó.
-- **Instalar programas o paquetes:** ninguna acción lo hace todavía.
+- **Deshacer:** la carpeta clonada va a la Papelera solo si sigue tal como se descargó. Las carpetas de
+  paquetes que creó VOX Desk dentro no cuentan como cambio; cualquier otra cosa, sí.
+
+**Programas** (`instalar_programa` y `desinstalar_programa`, nivel 3)
+
+- **Solo `winget`, por su id exacto y de uno en uno.** El modelo propone el id; la aplicación lo comprueba
+  con `winget show --id <id> --exact --source winget`. Si no existe, o no es uno solo, responde con los
+  ids posibles y no instala nada. Microsoft Store (la fuente `msstore`) no se usa.
+- **Ficha a la vista:** antes de «confirmo» enseña el nombre, el id, la versión, el editor, la licencia,
+  el origen, la dirección de la que `winget` lo descarga y la orden exacta. Con «confirmo» aceptas esa
+  licencia.
+- **Nunca** una dirección, un instalador descargado ni un script. Sin `winget`, dice cómo instalarlo y no
+  lo hace.
+- **Permisos de administrador:** VOX Desk no los pide, pero el instalador de un programa puede pedirlos en
+  una ventana de Windows. Ahí decides tú.
+- **Desinstalar:** solo lo que instaló VOX Desk, según `~/.voxdesk/instalados.jsonl`. Un programa que ya
+  estaba en el equipo no pasa a ser suyo.
+- **Tiempo:** 10 minutos como máximo.
+
+**Paquetes** (`instalar_paquetes`, nivel 3)
+
+- **Dónde:** solo dentro de un repositorio que clonó VOX Desk, según su registro de lo creado.
+- **De dónde:** solo pip y npm, y solo paquetes de PyPI y del registro de npm por su nombre. Una dirección,
+  una ruta, otro índice o una opción que cambie de dónde o cómo se instala descartan la instalación
+  entera, también en los archivos que incluye `requirements.txt` y en `package-lock.json`.
+- **Aislado:** pip instala en un `.venv` del propio proyecto, nunca en tu Python ni con `--user`; npm, en su
+  `node_modules`. Los dos sin tu configuración. Una carpeta de esas que no creó VOX Desk no se toca.
+- **Nada del repositorio se ejecuta:** npm va con `--ignore-scripts`, y los scripts de `package.json` solo
+  se listan; Python se llama en modo aislado (`-I`), y un proyecto sin `requirements.txt` solo se instala
+  si eso no ejecuta código suyo. Un paquete de PyPI sí puede ejecutar código propio al instalarse: la
+  vista previa lo avisa.
+- **Lista a la vista:** antes de «confirmo» enseña los paquetes que pide el proyecto (hasta 50, y cuántos
+  más), la carpeta y las órdenes. Si un archivo cambia después, no se instala.
+- **Tiempo:** 15 minutos como máximo. Si se agotan, o algo falla, termina todo lo que abrió y envía a la
+  Papelera lo que había creado.
 
 ## Registro
 
@@ -236,7 +274,9 @@ ninguna acción quedan como «sin acción», y `qué hice hoy` lo resume, sin la
 Lo que crea VOX Desk queda aparte, en `~/.voxdesk/creados.jsonl`: una línea por evento
 (`creado`, `movido` si luego se renombra o se mueve, `deshecho` si deshacer lo borra,
 `papelera` si se envía a la Papelera) con la fecha, la ruta, el tipo, el hash (sha256) y la
-acción. Las copias de seguridad de `editar_texto` van a `~/.voxdesk/respaldos/`.
+acción. Los programas que instala, en `~/.voxdesk/instalados.jsonl` (`instalado` y `desinstalado`), con
+la fecha, el id, el nombre y la versión. Las copias de seguridad de `editar_texto` van a
+`~/.voxdesk/respaldos/`.
 
 Las claves de API y la clave del motor configurada se enmascaran. El registro es local, fuera del
 repositorio, y está protegido: VOX Desk no lo abre. Las claves van en `.env`, que git ignora;
@@ -244,16 +284,18 @@ repositorio, y está protegido: VOX Desk no lo abre. Las claves van en `.env`, q
 
 ## Qué no hace nunca
 
-- No borra nada para siempre: solo envía a la Papelera lo que creó o clonó VOX Desk, no cambió y no
-  es importante. Las excepciones son deshacer lo que creó, limpiar los temporales de Windows y vaciar
+- No borra nada para siempre: solo envía a la Papelera lo que creó, clonó o instaló VOX Desk en un
+  proyecto, no cambió y no es importante. Las excepciones son deshacer lo que creó, limpiar los temporales de Windows y vaciar
   la Papelera, siempre con vista previa y «confirmo» (o el «sí» del deshacer).
 - No sobrescribe nada: editar un texto guarda antes una copia de seguridad.
 - No redacta: solo escribe el texto que dictaste.
 - No ejecuta comandos libres ni comandos dictados para «pegar en la terminal»: el mantenimiento
   son programas de Windows con argumentos fijos. Tampoco ejecuta nada de un repositorio clonado.
-- No hace `git push`, no instala programas ni cambia la configuración del sistema (abre
-  páginas de Configuración, pero los cambios los haces tú). Solo usa permisos de administrador
-  para sfc y DISM, con el perfil `admin` y la ventana de UAC.
+- No instala nada desde una dirección, no ejecuta instaladores descargados y no desinstala lo que no
+  instaló él.
+- No hace `git push` ni cambia la configuración del sistema (abre páginas de Configuración, pero los
+  cambios los haces tú). Solo usa permisos de administrador para sfc y DISM, con el perfil `admin` y
+  la ventana de UAC; el instalador de un programa puede pedírtelos en la suya.
 - No abre nada fuera de las carpetas permitidas ni dentro de las protegidas (ver
   [Política de rutas](#política-de-rutas)).
 - No maneja contraseñas, claves ni tokens.

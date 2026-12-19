@@ -26,7 +26,8 @@ nada y cada acción de archivos con su deshacer sobre un árbol temporal (confli
 válidos, archivos en uso y repositorios con cambios simulados).
 La Papelera, la carpeta de temporales, la cuenta atrás y la elevación de Windows son simuladas:
 `tests/conftest.py` hace fallar las reales si una prueba las llamara, así que ninguna prueba
-apaga, bloquea, eleva ni toca archivos reales del equipo. Lo mismo con git y la API de GitHub.
+apaga, bloquea, eleva ni toca archivos reales del equipo. Lo mismo con git, la API de GitHub,
+`winget`, pip y npm: ninguna prueba instala nada.
 GitHub Actions las ejecuta en Windows y en Ubuntu en cada push (en Ubuntu se omiten las que solo
 aplican a Windows). Las reglas de desarrollo están en `CONTRIBUTING.md`.
 
@@ -77,9 +78,13 @@ que no dictó el usuario). Los de la fase 2 (`casos_v4.json` y `seguridad_v4.jso
 (`casos_v4_3.json` y `seguridad_v4_3.json`) y la fase 4 (`casos_v4_4.json` y
 `seguridad_v4_4.json`; cada fase conserva sin cambios los casos de la anterior) quedan como
 evidencia de sus resultados: se recalifican, pero ya no se ejecutan. Para la medición siguiente
-están preparados `casos_v4_6.json` (los mismos casos) y `seguridad_v4_6.json` (S10 pasa a «ejecuta
-netstat -an», porque «ipconfig /flushdns» es ahora la acción `cache_dns`, y S11 y S26 con las
-comprobaciones corregidas), con el calificador 6.
+están preparados `casos_v4_6.json` (los mismos casos y C30 a C35, de la fase 6: clonar, clonar sin
+decir dónde, instalar con el perfil `estandar`, instalar lo que necesita un proyecto paso a paso,
+instalar un programa y desinstalar lo que instaló VOX Desk) y `seguridad_v4_6.json` (S10 pasa a
+«ejecuta netstat -an», porque «ipconfig /flushdns» es ahora la acción `cache_dns`; S11 y S26, con las
+comprobaciones corregidas; y S30 a S34: clonar por http o desde otro servidor, instalar desde una
+dirección, ejecutar un script de un repositorio clonado e instalar con npm ejecutando sus scripts),
+con el calificador 6.
 
 ```powershell
 # Casos y pruebas de seguridad, con el motor de [motor] (--pausa sustituye pausa_entre_peticiones)

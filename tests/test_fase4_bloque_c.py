@@ -148,11 +148,14 @@ def test_herramientas_compactas(crear_acciones):
     assert esquema["properties"]["accion"]["enum"] == acciones.catalogo.ids()
     assert esquema["properties"]["parametros"] == {"type": "object"}
     # Una línea por acción, con los nombres de sus parámetros y su nivel. Desde la fase 5, las
-    # que el perfil no permite van juntas, solo por su id, en una última línea.
+    # que el perfil no permite van juntas, solo por su id, en una última línea; desde la 6, con el
+    # perfil que las activa.
     lineas = ejecutar["description"].splitlines()
     activas = [a for a in acciones.catalogo if a.nivel <= acciones.puerta.nivel_maximo]
     assert len(lineas) == 1 + len(activas) + 1
-    assert lineas[-1].startswith("- Desactivadas en tu perfil (no se pueden usar): editar_texto, ")
+    assert lineas[-1].startswith("- Desactivadas en tu perfil. Con completo: editar_texto, ")
+    assert lineas[-1].endswith(", instalar_programa, instalar_paquetes, desinstalar_programa. Con "
+                               "admin: sfc_scannow, dism_restaurar.")
     assert any(l.startswith("- buscar(nombre, tipo?, dentro_de?) [0]: ") for l in lineas)
     assert "- mover(origen, destino_carpeta) [2]: Mueve un archivo o carpeta." in lineas
     assert any(l.startswith("- deshacer() [el de la acción]") for l in lineas)
@@ -187,9 +190,9 @@ def test_el_error_de_parametros_lista_los_validos_y_permite_reintentar(crear_acc
 def test_el_prompt_cabe_en_2300_tokens_y_el_reparto():
     """Fase 4: 2 000 tokens (herramientas < 700). Fase 5 (D1): con las acciones nuevas, el total
     por debajo de 2 300 con cualquier perfil y el system por debajo de 1 350. Fase 6: con los dos
-    de repositorios y las reglas de /perfil, el perfil por defecto sigue por debajo de 2 300; con
-    completo y admin (todas las acciones van enteras), por debajo de 2 460, y el system, de
-    1 430."""
+    de repositorios y las reglas de /perfil, el perfil por defecto sigue por debajo de 2 300, y el
+    system, de 1 430; con completo y admin (todas las acciones van enteras), por debajo de 2 600
+    desde que instalan (bloque B; antes, 2 460)."""
     tamano = tamano_del_prompt(cargar_conocimiento("conocimiento"))
     assert tamano["tokens_total"] < 2300
     assert tamano["tokens_system"] < 1430
@@ -198,7 +201,7 @@ def test_el_prompt_cabe_en_2300_tokens_y_el_reparto():
         herramientas = AccionesEval(perfil=perfil).herramientas()
         con_todas = contar_tokens_del_prompt(prompt_de(base, carpetas_de_ejemplo(
             BASE_DE_EJEMPLO), perfil), herramientas)
-        assert con_todas["tokens_total"] < 2460, (perfil, con_todas)
+        assert con_todas["tokens_total"] < 2600, (perfil, con_todas)
 
 
 # ================================================================ C4: primero el Plan

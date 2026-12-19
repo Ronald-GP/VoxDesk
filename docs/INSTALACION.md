@@ -20,10 +20,13 @@ La instalación completa, la configuración campo a campo y qué hacer si algo f
   por defecto; si el tuyo es otro, indícalo en `comando_asistente`.
 - Windows Terminal (`wt`), incluido en Windows 11. Para ver el logo como imagen hace
   falta la versión 1.22 o posterior; con una anterior, o en otra terminal, se ve en texto.
+- `winget`, para que VOX Desk pueda instalar programas. Viene con Windows 11 y con las versiones recientes
+  de Windows 10, dentro de «Instalador de aplicación». Para instalar paquetes de un proyecto hacen falta
+  además Python o Node.js (que trae npm), según lo que use.
 - Un modelo de lenguaje con llamadas a herramientas (ver [Modelos](MODELOS.md)).
 
-El editor y el asistente de código son opcionales: sin ellos VOX Desk arranca igual, y solo fallan las
-acciones que los usan, con un mensaje que dice qué falta.
+El editor, el asistente de código y `winget` son opcionales: sin ellos VOX Desk arranca igual, y solo
+fallan las acciones que los usan, con un mensaje que dice qué falta.
 
 ## Instalación paso a paso
 
@@ -200,6 +203,8 @@ VoxDesk/
 │   │                         /perfil y /exit
 │   ├── repositorios.py       repositorios de GitHub: dirección, ficha y git aislado
 │   ├── dependencias.py       qué necesita un proyecto (solo lectura)
+│   ├── winget.py             programas de winget: qué se le pide y cómo se lee lo que contesta
+│   ├── paquetes.py           paquetes de un repositorio clonado: qué se instala y con qué órdenes
 │   ├── archivos.py           archivos sin sobrescribir: nombres, mover, copiar, ordenar,
 │   │                         editar en su sitio y limpiar los temporales
 │   ├── papelera.py           Papelera de reciclaje de Windows (y la simulada)
@@ -217,7 +222,7 @@ VoxDesk/
 │   ├── interfaz_base.py      base de la interfaz: cabecera, logo animado, caja y medidor
 │   ├── transcripcion.py      la transcripción: líneas, desplazamiento y marcas de las órdenes
 │   ├── eval.py               eval reproducible: python -m voxdesk.eval
-│   └── registro.py           registro de acciones y de lo que crea VOX Desk
+│   └── registro.py           registro de acciones y de lo que crea e instala VOX Desk
 ├── conocimiento/             PROMPT.md (prompt principal)
 ├── evals/                    casos fijos, guiones del ensayo, comparación de motores y resultados
 │   └── confiabilidad/        arnés de confiabilidad y ataque en simulación (fase 5b) e INFORME.md
@@ -250,4 +255,6 @@ al trabajar en este repositorio.
 | El logo se ve en texto | La terminal no dice que admite imágenes Sixel: hace falta Windows Terminal 1.22 o posterior, o `terminal.integrated.enableImages` en VS Code. `/logo` dice cómo se ve; con menos de 60 columnas va en una línea, y con la variable `NO_COLOR`, en texto. Ver [Terminales compatibles](INTERFAZ.md#terminales-compatibles) |
 | `config.toml` tiene un error de sintaxis | El mensaje dice la línea. Corrígelo, o bórralo para que VOX Desk lo vuelva a crear |
 | No encuentra el editor o el asistente de código | Pon su nombre del PATH o su ruta absoluta en `comando_editor` o `comando_asistente` |
-| Clonar falla detrás de un proxy | `git` se ejecuta sin tu configuración: pon el proxy en la variable de entorno `HTTPS_PROXY` |
+| Clonar o instalar paquetes falla detrás de un proxy | `git`, pip y npm se ejecutan sin tu configuración: pon el proxy en la variable de entorno `HTTPS_PROXY` |
+| «winget no está instalado en este equipo» | Instala o actualiza «Instalador de aplicación» desde Microsoft Store |
+| «falta aceptar las condiciones de Microsoft Store en winget» | Escribe `winget list` en una terminal y acéptalas |

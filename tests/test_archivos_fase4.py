@@ -125,7 +125,7 @@ def test_nombres_con_extension_ejecutable(nombre):
 
 
 @pytest.mark.parametrize("nombre", [".env", ".ssh", "AppData", "id_rsa", "clave.pem",
-                                    "config.toml", "creados.jsonl", ".git"])
+                                    "config.toml", "creados.jsonl", "instalados.jsonl", ".git"])
 def test_nombres_protegidos(nombre):
     with pytest.raises(AccionRechazada, match="protegido"):
         validar_nombre(nombre)

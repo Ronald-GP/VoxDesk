@@ -25,8 +25,9 @@ from .comandos import Comandos
 from .config import SALIR, Configuracion, ErrorConfiguracion, activar
 from .motor import ErrorMotor
 from .primer_arranque import es_interactivo, preparar_configuracion
-from .registro import (RegistroAcciones, RegistroCreados, anotar_sin_accion, archivo_de_creados,
-                       carpeta_de_datos, carpeta_de_registro)
+from .registro import (RegistroAcciones, RegistroCreados, RegistroInstalados, anotar_sin_accion,
+                       archivo_de_creados, archivo_de_instalados, carpeta_de_datos,
+                       carpeta_de_registro)
 
 DIR_APP = Path(__file__).resolve().parent.parent
 
@@ -54,12 +55,13 @@ def crear_acciones(config: Configuracion,
                    confirmar: Callable[[str], str] = confirmar_en_consola,
                    cuenta_atras: Callable[[int, str], bool] | None = None) -> Acciones:
     """Las acciones de la app: raíces, comandos y perfil de config.toml, nada más (sin raíces
-    del eval), con el registro en ~/.voxdesk/registro y lo que crea VOX Desk en
-    ~/.voxdesk/creados.jsonl. `confirmar` y `cuenta_atras`: las de la consola o las de la
-    interfaz."""
+    del eval), con el registro en ~/.voxdesk/registro, lo que crea VOX Desk en
+    ~/.voxdesk/creados.jsonl y lo que instala en ~/.voxdesk/instalados.jsonl. `confirmar` y
+    `cuenta_atras`: las de la consola o las de la interfaz."""
     return Acciones(confirmar=confirmar, config=config,
                     registro=RegistroAcciones(carpeta_de_registro()),
-                    creados=RegistroCreados(archivo_de_creados()), cuenta_atras=cuenta_atras)
+                    creados=RegistroCreados(archivo_de_creados()), cuenta_atras=cuenta_atras,
+                    instalados=RegistroInstalados(archivo_de_instalados()))
 
 
 def lineas_del_banner(agente: Any, config: Configuracion,
