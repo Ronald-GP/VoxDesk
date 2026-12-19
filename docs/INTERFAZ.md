@@ -36,6 +36,10 @@ El logo dice qué está haciendo VOX Desk:
 | Ejecutando | Hay una acción en marcha |
 | Esperando | Te toca contestar: un Plan, una pregunta o una confirmación |
 
+El logo es «Trazo»: una V a medio escribir con un cursor. Sus archivos están en
+[`docs/identidad/`](identidad/): `logo-trazo.svg` (fijo) y `logo-trazo-animado.svg`, la coreografía de
+arranque en bucle (5 s), que es la que se ve al principio del README.
+
 ### La marca de las órdenes
 
 Cada orden tuya lleva delante el logo en pequeño, para distinguirla de las

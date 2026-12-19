@@ -1,4 +1,8 @@
-# VOX Desk
+<p align="center">
+  <img src="docs/identidad/logo-trazo-animado.svg" width="128" height="128" alt="Logo de VOX Desk: una V a medio escribir con un cursor, que se traza sola en bucle">
+</p>
+
+<h1 align="center">VOX Desk</h1>
 
 **Asistente de escritorio para Windows: escribes una orden con tus palabras y la convierte en acciones
 seguras sobre tu equipo.**
