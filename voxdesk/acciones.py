@@ -2928,9 +2928,11 @@ class Acciones:
                                  paquetes.orden_de_venv(programa, plan.carpeta),
                                  Path(programa[0]).parent))
         for fallo, argv, donde in pasos:
+            # Nunca más del total: el reloj de Windows avanza a saltos y, si no se movió desde que
+            # se calculó `fin`, la resta puede pasarse por redondeo.
+            limite = min(paquetes.TIEMPO_INSTALAR_S, max(1.0, fin - time.monotonic()))
             try:
-                proceso = self._instalador.correr(argv, donde, max(1.0, fin - time.monotonic()),
-                                                  entorno)
+                proceso = self._instalador.correr(argv, donde, limite, entorno)
             except subprocess.TimeoutExpired:
                 return (f"la instalación pasó de {paquetes.TIEMPO_INSTALAR_S / 60:.0f} minutos y "
                         "se paró, con todo lo que había abierto")
