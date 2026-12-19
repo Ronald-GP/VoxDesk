@@ -270,4 +270,6 @@ cambio, con su motivo: [CAMBIOS_V4.md](CAMBIOS_V4.md).
 
 ## Licencia
 
-[MIT](LICENSE). Proyecto final del Taller de Ingeniería en Prompts (ITLA).
+[MIT](LICENSE) para el código. El nombre «VOX Desk» y el logo Trazo no están incluidos en la licencia:
+puedes citarlos para hablar de este proyecto, pero no usarlos como identidad de otro
+([docs/MARCA.md](docs/MARCA.md)). Proyecto final del Taller de Ingeniería en Prompts (ITLA).

@@ -38,7 +38,8 @@ El logo dice qué está haciendo VOX Desk:
 
 El logo es «Trazo»: una V a medio escribir con un cursor. Sus archivos están en
 [`docs/identidad/`](identidad/): `logo-trazo.svg` (fijo) y `logo-trazo-animado.svg`, la coreografía de
-arranque en bucle (5 s), que es la que se ve al principio del README.
+arranque en bucle (5 s), que es la que se ve al principio del README. El nombre y el logo no están cubiertos por la licencia MIT del código:
+[MARCA.md](MARCA.md).
 
 ### La marca de las órdenes
 
