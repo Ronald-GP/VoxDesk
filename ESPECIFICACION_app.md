@@ -160,6 +160,7 @@ voxdesk-app/
 ├── tests/                 # pruebas con ejecutores simulados: política de rutas, carpetas conocidas, búsqueda, aplicaciones, catálogo, confirmaciones, perfiles, deshacer, registro, Papelera, temporales, cuenta atrás y elevación simuladas
 ├── config.ejemplo.toml    # configuración de ejemplo, con la sección [motor] (proveedor, url_base, modelo, clave)
 ├── .env.example           # claves opcionales (la clave nunca va en el código, en config.toml ni en git)
+├── docs/                  # documentación completa (instalación, acciones, política, interfaz, modelos y evaluación) y capturas
 ├── requirements.txt       # openai (proveedor compatible), python-dotenv y las dependencias de voz; el motor por defecto va en el extra [sdk]
 └── README.md
 ```

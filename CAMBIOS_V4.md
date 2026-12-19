@@ -1441,3 +1441,20 @@ lo había quitado de la pantalla: los temporizadores de la aplicación se paran 
 Ahora los del medidor son de su propio texto, que los para al cerrarse, y escribir sin él no hace nada.
 Salir con `/exit` no lo provocaba; sí dos pruebas, que fallaban a veces con el equipo cargado y ya no
 dependen de cuándo salta el temporizador.
+
+### README corto y documentación en `docs/`
+
+El README pasa de 1 154 líneas a menos de 300, para leerlo en cinco minutos: qué es, cómo empezar, qué
+hace, cómo protege y los resultados, con capturas. El detalle está en `docs/`, con el mismo texto:
+
+| Antes, en el README | Ahora |
+| --- | --- |
+| Requisitos, Instalación, Configuración, Comando `vox` y Estructura del repositorio | [`docs/INSTALACION.md`](docs/INSTALACION.md), que añade `config.toml` campo a campo y la solución de problemas |
+| Qué hace hoy, Navegación, Archivos, Archivos de riesgo alto, Mantenimiento, Instalar programas y proyectos, Deshacer y los ejemplos de Uso | [`docs/ACCIONES.md`](docs/ACCIONES.md) |
+| Cómo protege y «No hace» | [`docs/POLITICA.md`](docs/POLITICA.md), la referencia de lo que el código permite, con los principios y la instalación |
+| Comandos de la aplicación, Opciones de arranque e Interfaz | [`docs/INTERFAZ.md`](docs/INTERFAZ.md) |
+| Modelos | [`docs/MODELOS.md`](docs/MODELOS.md) |
+| Pruebas, Evaluación, Confiabilidad y lo que trajo cada fase | [`docs/EVALUACION.md`](docs/EVALUACION.md), con todas las cifras |
+
+Las menciones al README en las fases anteriores de este archivo se refieren al README de entonces. El
+código no cambia.

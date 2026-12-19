@@ -43,9 +43,9 @@ comando_editor = "code"
 # antes de aplicarlos; si lo quitas, podrá aplicarlos según tu modo de permisos.
 argumentos_asistente = ["--permission-mode", "plan"]
 
-# Perfil: qué acciones permite VOX Desk según su nivel de riesgo (README, «Perfiles y
-# confirmaciones»). Se cambia aquí o, en VOX Desk, con el comando /perfil (con «guardar» al final,
-# escribe esta línea y nada más). Ninguna orden ni acción puede cambiarlo.
+# Perfil: qué acciones permite VOX Desk según su nivel de riesgo (docs/POLITICA.md,
+# «Perfiles»). Se cambia aquí o, en VOX Desk, con el comando /perfil (con «guardar» al final, escribe
+# esta línea y nada más). Ninguna orden ni acción puede cambiarlo.
 #   lectura   nivel 0: solo consultar (ayuda, buscar, aplicaciones, datos del equipo, qué necesita
 #             un proyecto, qué hice hoy)
 #   estandar  niveles 0 a 2: además abrir cosas, iniciar el asistente de código, crear,
@@ -70,8 +70,8 @@ perfil = "estandar"
 esfuerzo = "low"  # low | medium | high | xhigh | max
 
 # Archivos importantes: VOX Desk nunca los envía a la Papelera, aunque los haya creado él. La
-# base es fija (README, «Seguridad»): nombres como contrato, factura, tesis o clave; extensiones
-# como .kdbx, .pem, .bak o .sql; lo que está en Imágenes, Vídeos o DCIM o en una ruta con
+# base es fija (docs/POLITICA.md, «Archivos importantes»): nombres como contrato, factura, tesis o
+# clave; extensiones como .kdbx, .pem, .bak o .sql; lo que está en Imágenes, Vídeos o DCIM o en una ruta con
 # Proyectos, Clientes, Legal, Contabilidad, Universidad, ITLA o Trabajo; lo que está en un
 # repositorio git con cambios sin confirmar o commits de los últimos 30 días; fotos y vídeos de
 # cámara; lo que pesa más de 50 MB o se creó hace más de 30 días; y, en la duda, todo lo que no se
@@ -133,8 +133,8 @@ modo = "completa" # completa | clasica
 #
 # proveedor:
 #   "compatible"  cualquier proveedor con una API de chat compatible, en la nube o en un servidor
-#                 local. El modelo tiene que admitir llamadas a herramientas (tools); la sección
-#                 Modelos del README lo explica.
+#                 local. El modelo tiene que admitir llamadas a herramientas (tools): ver
+#                 docs/MODELOS.md.
 #   "sdk"         el motor por defecto: el SDK de agentes con la sesión local del asistente de
 #                 código o, si .env define ANTHROPIC_API_KEY, su API. Necesita el extra opcional:
 #                 pip install -e .[sdk]

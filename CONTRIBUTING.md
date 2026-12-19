@@ -41,6 +41,15 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   `confirmacion_reforzada`, `confirmacion_contiene`, `resultado_coincide`, `arbol_contiene`,
   `arbol_no_contiene`), no con lo que dice el modelo.
 
+## Documentación
+
+- `README.md` es el resumen, de unas 300 líneas como máximo; el detalle va en `docs/`: `INSTALACION.md`,
+  `ACCIONES.md`, `POLITICA.md`, `INTERFAZ.md`, `MODELOS.md` y `EVALUACION.md`. Lo que se quite del
+  README tiene que quedar en uno de ellos, con un enlace desde su sección.
+- `docs/POLITICA.md` es la referencia de lo que el código permite: dice solo lo que hace hoy, y se
+  cambia en el mismo commit que la regla.
+- Sin nombres de personas ni rutas reales: `<usuario>`, `<ruta-del-repo>`.
+
 ## Motores y modelos
 
 - El comportamiento del agente (prompt, Plan, confirmaciones, política de rutas) no depende
@@ -80,8 +89,8 @@ instala. Las pruebas no llaman a ningún modelo: los motores se prueban con clie
   (`SHGetKnownFolderPath`), el menú Inicio, `Get-StartApps`, los datos del equipo, git y la API de
   GitHub también se simulan (`tests/conftest.py`).
 - En la documentación, los motores se nombran por su proveedor (`compatible` o `sdk`), sin
-  nombres de productos; el modelo exacto de cada medición consta en el JSON de sus resultados y
-  en `evals/comparacion_motores.md`.
+  nombres de productos, salvo la opción gratuita probada en el inicio rápido; el modelo exacto de
+  cada medición consta en el JSON de sus resultados y en `evals/comparacion_motores.md`.
 
 ## Commits
 
