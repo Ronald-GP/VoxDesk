@@ -1524,4 +1524,17 @@ resultados, caso a caso.
 `postinstall` hostiles, que no se ejecutaron; qué deja cada uno en la carpeta y que después se puede
 deshacer (con la Papelera simulada); y el tiempo agotado, que termina también los programas hijos.
 
-**Pendiente:** instalar y desinstalar un programa de verdad con `winget`, en un equipo real.
+**Probado en un equipo real**, con la consola clásica, un modelo en la nube, `winget`, pip y npm: instalar
+jq 1.8.2 y desinstalarlo con «desinstala lo que instalaste hoy»; clonar un repositorio, instalar sus
+paquetes con pip y ejecutar el programa; otro con npm; y deshacerlo todo, también la negativa cuando hay un
+archivo nuevo en el clon. Con `estandar`, un programa que ya estaba, uno que no instaló VOX Desk y una
+dirección, no instala ni desinstala nada. Dos cosas que se vieron:
+
+- **La lista de scripts de npm no llega a la pantalla** (tres de tres veces): la aplicación la da en el
+  resultado y queda en el registro, pero el modelo contesta solo «hecho», que es el formato que pide el
+  prompt.
+- **`winget` deja en el PATH del usuario la carpeta de un programa portátil que desinstala**, si al
+  instalarlo no pudo crear su enlace («Preserving unverified portable PATH entries», en su registro). La
+  carpeta ya no existe, así que no tiene efecto.
+
+**Pendiente:** un programa cuyo instalador pida permiso de administrador.
